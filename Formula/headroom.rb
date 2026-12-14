@@ -1,8 +1,8 @@
 class Headroom < Formula
   desc "Shows coding agents the memory, CPU, disk and battery left; queues heavy work"
   homepage "https://github.com/BuildBias/headroom"
-  url "https://github.com/BuildBias/headroom/releases/download/v0.1.0/headroom-0.1.0-macos.tar.gz"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  url "https://github.com/BuildBias/headroom/releases/download/v0.2.0/headroom-0.2.0-macos.tar.gz"
+  sha256 "f201c0a6b40d4e00605815984ccc9b823b0bcffe1a603961249de2427e43217c"
   license "MIT"
 
   depends_on :macos
