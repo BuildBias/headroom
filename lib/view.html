@@ -116,6 +116,8 @@ section[hidden] { display: none; }
 .cmd { color: var(--ink); }
 .headroom { color: var(--muted); flex: none; }
 .glyph { width: 1rem; text-align: center; color: var(--muted); flex: none; }
+.done-mark { font-size: 0.75rem; }
+.done-peak { color: var(--muted); opacity: 0.6; }
 .ic { display: inline-block; flex: none; width: 1em; height: 1em; background: currentColor; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; vertical-align: -0.125em; }
 .row .ic { align-self: center; }
 .vg { display: inline-flex; align-items: flex-end; gap: 1px; height: 0.75em; margin-right: 0.3em; vertical-align: -0.05em; }
@@ -384,14 +386,14 @@ function cols(cpu, mem, age, ageCls, lead, ageTip) {
 }
 
 function recentRow(x, tree) {
-  const name = x.name || (x.headroom ? x.headroom.type : 'command')
+  const name = x.name || (x.gate ? x.gate.type : 'command')
   const r = el('div', 'row done')
   r.dataset.copy = 'Headroom · task "' + name + '" · ' + (x.failed ? 'failed' : 'finished') + (x.endedAt ? ' ' + hm(x.endedAt) : '') + ' · took ' + dur(x.tookS) + (x.peakMB != null ? ' · peak ' + Math.round(x.peakCpu || 0) + '% CPU ' + mb(x.peakMB) : '') + ' · ' + curWho + ' · id ' + x.id
-  const ic = icon(x.headroom ? TYPE_ICON[x.headroom.type] || 'terminal' : 'terminal', x.failed ? 'bi' : 'm')
-  if (ic) ic.dataset.tip = (x.failed ? 'failed' : 'finished') + (x.headroom ? ' · Headroom' : '')
-  return put(r, treeEl(tree), ic, el('span', 'cut' + (x.failed ? ' bi' : ' m'), (x.failed ? '✕ ' : '') + name, name),
-    el('span', 'num sm res', x.peakCpu >= 1 ? Math.round(x.peakCpu) + '%' : '', x.peakCpu != null ? 'peak CPU' : 'not measured'),
-    el('span', 'num sm res', x.peakMB >= 10 ? mb(x.peakMB) : '', x.peakMB != null ? 'peak memory' : 'not measured'),
+  const ic = el('span', 'glyph done-mark' + (x.failed ? ' bi' : ''), x.failed ? '✕' : '✓', (x.failed ? 'failed' : 'finished') + (x.gate ? ' · Headroom' : ''))
+  const peak = rows('Peak', [['CPU', x.peakCpu != null ? Math.round(x.peakCpu) + '%' : null], ['memory', x.peakMB != null ? mb(x.peakMB) : null]])
+  return put(r, treeEl(tree), ic, el('span', 'cut' + (x.failed ? ' bi' : ' m'), name, name),
+    el('span', 'num sm res'),
+    el('span', 'num sm res done-peak', x.peakMB >= 10 ? mb(x.peakMB) : '', x.peakMB != null || x.peakCpu != null ? peak : 'not measured'),
     el('span', 'num sm age m', short(x.tookS), rows(null, [[x.failed ? 'failed' : 'finished', x.endedAt ? hm(x.endedAt) : null, x.failed ? 'b' : ''], ['took', dur(x.tookS)]])))
 }
 const RECENT_SESSION = 5, RECENT_SUB = 3
