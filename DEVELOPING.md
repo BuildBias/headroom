@@ -2,13 +2,19 @@
 
 ## Folder map
 
-- `headroom.mjs`: the CLI; parses flags, calls `lib/`.
+- `native/`: the `headroom` binary in Swift; `native/PORT.md` maps each `lib/` file to its Swift file.
+- `headroom.mjs`, `lib/`, `test/`: the Node version, kept as reference until the port is done, then removed.
 - `hooks/pretool.sh`: PreToolUse hook; keyword check in shell built-ins, then `headroom hook`.
 - `hooks/session-start.sh`: tells a new session about Headroom, last verdict, notes.
 - `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `events/` in the state folder.
 - `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
 - `SETUP.md`: setup steps for a user's coding agent.
+- `install.sh`: the one-line installer; `~/.headroom/{bin,hooks}`, link in `~/.local/bin`, then `headroom install`.
+- `packaging/package.sh`: release tarball and `.sha256` into `dist/`.
+- `packaging/fetch-bin.sh`: puts the release binary into the plugin folder's `bin/`.
+- `Formula/headroom.rb`: Homebrew formula, tapped from this repo; `packaging/homebrew/update.sh` fills url and sha256.
+- `.github/workflows/`: `ci.yml` (Swift and Node tests), `release.yml` (tag to release).
 - `app/`: Swift menu bar app (`HeadroomBar.swift`, `Info.plist`, `build.sh`).
 - `test/`: `node:test` files; `cases.mjs` holds shared fixtures.
 - State folder: `~/Library/Application Support/Headroom` (`HEADROOM_STATE` overrides); SQLite (`headroom.db`) and small text files.
@@ -77,18 +83,43 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 - Runs `headroom view --port 0` and shows the page in a panel.
 - Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.
 
+## Build
+
+```sh
+cd native
+swift build
+sh build.sh
+```
+
+- `swift build`: debug binary at `native/.build/debug/headroom`.
+- `sh build.sh`: universal binary (arm64 + x86_64) at `native/build/headroom`.
+- Xcode with Swift 6; links system `libsqlite3` and IOKit, no packages.
+
 ## Tests
 
 ```sh
+cd native && swift test
 node --test test/*.test.js
 ```
+
+- Swift tests compare text with the Node version: Node 24+ on `PATH`.
 
 Test env: `HEADROOM_STATE`, `HEADROOM_FAKE_READING`, `HEADROOM_VM_DIR`, `HEADROOM_POLL_SECONDS`, `HEADROOM_TMP_ROOT`,
 `HEADROOM_CLAUDE_PROJECTS`.
 
+## Release
+
+1. Bump `version` in `.claude-plugin/plugin.json`; commit to `main`.
+2. `git tag v<version> && git push origin v<version>`.
+3. `release.yml`: build, `swift test`, `headroom-<version>-macos.tar.gz` and `.sha256` on the GitHub release.
+4. `sh packaging/homebrew/update.sh <version>`; commit `Formula/headroom.rb`, push.
+5. Check: `install.sh` on a clean user, `brew upgrade headroom`, a new plugin session.
+
+Plugin binary: `packaging/fetch-bin.sh` downloads it once per plugin version, sha256 checked; git holds no binaries.
+
 ## Rules
 
-- Zero dependencies; Node built-ins and `node:sqlite` only.
+- Zero dependencies: Swift with system libraries; Node built-ins only in the reference version.
 - No code comments.
 - A test for every rule.
 - Hooks use shell built-ins and always exit 0.

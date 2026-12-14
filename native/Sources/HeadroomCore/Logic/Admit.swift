@@ -1,0 +1,113 @@
+import Foundation
+
+public enum Admit {
+  public static let FALLBACK: JSON = ["memMB": 500, "cpu": 2, "minutes": 2, "diskMB": 100]
+
+  public static func estOf(_ estimates: JSON, _ j: JSON) -> JSON {
+    Estimate.estimateOf(estimates, j["type"].jsText, j["project"]).or(FALLBACK)
+  }
+
+  public static func inLine(_ a: JSON, _ b: JSON) -> Double {
+    let p = b["priority"].or(0).jsNum - a["priority"].or(0).jsNum
+    if p != 0 && !p.isNaN { return p }
+    let t = a["arrivedAt"].jsNum - b["arrivedAt"].jsNum
+    if t != 0 && !t.isNaN { return t }
+    return a["id"].jsNum - b["id"].jsNum
+  }
+
+  public static func decide(waiting: [JSON] = [], running: [JSON] = [], reading: JSON, verdict: JSON, estimates: JSON = .emptyObject, limits: JSON, now: Double = nowMs()) -> JSON {
+    let q = limits["queue"]
+    let est = { (j: JSON) in estOf(estimates, j) }
+    let line = jsSort(waiting, inLine)
+    var admit: [JSON] = [], because = JSONObject(), blocked = JSONObject(), need = JSONObject()
+    func hold(_ j: JSON, _ why: String, _ kind: String) { because[j["id"].jsText] = .string(why); blocked[j["id"].jsText] = .string(kind) }
+    func result() -> JSON { ["admit": .array(admit), "because": .object(because), "blocked": .object(blocked), "need": .object(need)] }
+    if verdict.asString == "stop" {
+      for j in line { hold(j, "the Mac says stop", "mac") }
+      return result()
+    }
+    let m = reading["memory"], cores = reading["cpu"]["cores"].asDouble, freeGB = reading["disk"]["freeGB"].asDouble
+    var room: Double? = m["freePercent"].isNull || !m["totalBytes"].truthy ? nil : (m["totalBytes"].jsNum / 1048576) * (m["freePercent"].jsNum - q["reserveFreePercent"].jsNum) / 100
+    if room != nil { for j in running where now - j["startedAt"].jsNum < q["rampSeconds"].jsNum * 1000 { room! -= est(j)["memMB"].jsNum } }
+    let diskRoom: Double? = freeGB.map { ($0 - limits["stop"]["diskFreeGB"].jsNum) * 1000 }
+    let roomAfter: Double? = room.map { r in r + running.reduce(0.0) { $0 + est($1)["memMB"].jsNum } }
+    let diskAfter: Double? = diskRoom.map { r in r + running.reduce(0.0) { $0 + est($1)["diskMB"].jsNum } }
+    let bat = reading["battery"]
+    let batteryHold = limits["hold"]["batteryPercent"].asDouble
+    let discharging = bat["present"].truthy && bat["state"].asString == "discharging"
+    let batteryLeft: Double? = discharging && (bat["minutesRemaining"].asDouble ?? 0) > 0 ? bat["minutesRemaining"].asDouble : nil
+    var heavyN = running.filter { $0["heavy"].truthy }.count
+    var lightN = running.count - heavyN
+    var cpu = running.reduce(0.0) { $0 + est($1)["cpu"].jsNum }
+    var heavyHeld = false, alone = false
+    var starved: JSON? = nil
+    func take(_ j: JSON, _ why: String) {
+      admit.append(j["id"])
+      because[j["id"].jsText] = .string(why)
+      if j["heavy"].truthy { heavyN += 1 } else { lightN += 1 }
+      cpu += est(j)["cpu"].jsNum
+      if room != nil { room! -= est(j)["memMB"].jsNum }
+    }
+    func busy() -> Bool { running.count + admit.count > 0 }
+    func r0(_ v: Double) -> JSON { .number(jsRound(v)) }
+    for (i, j) in line.enumerated() {
+      let e = est(j)
+      let heavy = j["heavy"].truthy
+      if j["force"].truthy { take(j, "forced"); continue }
+      var why: String? = nil, kind = "queue", size = false
+      let maxHeavy = q["maxHeavy"].jsNum, maxLight = q["maxLight"].jsNum
+      let eDisk = e["diskMB"].jsNum, eMem = e["memMB"].jsNum, eCpu = e["cpu"].jsNum
+      if alone { why = "a job too big to share is running alone" }
+      else if !heavy, let s = starved { why = "a heavy \(s["type"]) job has waited \(Format.roughSpan(s["queueWaitedS"])) for its turn, later light jobs let it go first" }
+      else if heavy && heavyHeld { why = "behind an earlier heavy job" }
+      else if heavy && Double(heavyN) >= maxHeavy { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, at most \(q["maxHeavy"])" }
+      else if !heavy && Double(lightN) >= maxLight { why = "\(lightN) light jobs running, at most \(q["maxLight"])" }
+      else if diskRoom == nil { why = "disk free unknown"; kind = "mac" }
+      else if eDisk > diskAfter! {
+        why = "stuck: needs \(e["diskMB"]) MB disk, \(max(0, jsRound(diskAfter!)).js) MB above the stop floor even after Headroom jobs end"; kind = "stuck"
+        need[j["id"].jsText] = ["resource": "disk", "needMB": e["diskMB"], "roomMB": r0(diskRoom!), "afterMB": r0(diskAfter!)]
+      }
+      else if eDisk > diskRoom! {
+        why = "needs \(e["diskMB"]) MB disk, \(max(0, jsRound(diskRoom!)).js) MB left above the stop floor"; kind = "mac"
+        need[j["id"].jsText] = ["resource": "disk", "needMB": e["diskMB"], "roomMB": r0(diskRoom!), "afterMB": r0(diskAfter!)]
+      }
+      else if heavy, let bh = batteryHold, discharging, let pct = bat["percent"].asDouble, pct < bh { why = "battery \(bat["percent"])%, heavy work held below \(limits["hold"]["batteryPercent"])% (your setting)"; kind = "mac" }
+      else if let left = batteryLeft, e["minutes"].jsNum + limits["stop"]["batteryMinutes"].jsNum > left { why = "battery \(left.js) min left, needs \(e["minutes"].jsNum.rounded(.up).js) + \(limits["stop"]["batteryMinutes"]) min floor"; kind = "mac" }
+      else if cores == nil { why = "core count unknown"; kind = "mac" }
+      else if cpu + eCpu > cores! { why = "needs \(e["cpu"]) cores, Headroom jobs already use \(cpu.js) of \(cores!.js)"; size = true }
+      else if room == nil { why = "memory free unknown"; kind = "mac" }
+      else if eMem > roomAfter! {
+        why = "stuck: needs \(e["memMB"]) MB, room for \(max(0, jsRound(roomAfter!)).js) MB even after Headroom jobs end"; size = true; kind = "stuck"
+        need[j["id"].jsText] = ["resource": "memory", "needMB": e["memMB"], "roomMB": r0(room!), "afterMB": r0(roomAfter!)]
+      }
+      else if eMem > room! {
+        why = "needs \(e["memMB"]) MB, room for \(max(0, jsRound(room!)).js) MB"; size = true; kind = busy() ? "queue" : "mac"
+        need[j["id"].jsText] = ["resource": "memory", "needMB": e["memMB"], "roomMB": r0(room!), "afterMB": r0(roomAfter!)]
+      }
+      if let w = why, size, i == 0, !busy(), verdict.asString == "go" {
+        alone = true
+        take(j, "alone: \(re("^stuck: ").replace(w, "")), nothing else running")
+        continue
+      }
+      guard let w = why else { take(j, "fits"); continue }
+      hold(j, w, kind)
+      if heavy && kind != "stuck" { heavyHeld = true }
+      if heavy && kind == "queue" && starved == nil && j["queueWaitedS"].or(0).jsNum >= q["heavyPatienceSeconds"].jsNum { starved = j }
+    }
+    return result()
+  }
+
+  public static func remaining(_ job: JSON, _ estimates: JSON, _ now: Double) -> Double {
+    max(0, estOf(estimates, job)["minutes"].jsNum * 60 - (now - job["startedAt"].jsNum) / 1000)
+  }
+
+  public static func expectedWait(_ job: JSON, waiting: [JSON] = [], running: [JSON] = [], estimates: JSON = .emptyObject, decision: JSON, now: Double = nowMs()) -> Double? {
+    if decision["admit"].array.contains(job["id"]) { return 0 }
+    if decision["blocked"][job["id"].jsText].asString != "queue" { return nil }
+    let left = running.map { remaining($0, estimates, now) }
+    if !job["heavy"].truthy { return left.min() ?? 0 }
+    let ahead = jsSort(waiting, inLine).filter { $0["heavy"].truthy && $0["id"] != job["id"] && inLine($0, job) < 0 }
+    let sum = running.filter { $0["heavy"].truthy }.reduce(0.0) { $0 + remaining($1, estimates, now) } + ahead.reduce(0.0) { $0 + estOf(estimates, $1)["minutes"].jsNum * 60 }
+    return sum != 0 && !sum.isNaN ? sum : (left.max() ?? 0)
+  }
+}

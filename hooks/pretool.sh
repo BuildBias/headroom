@@ -1,5 +1,6 @@
 #!/bin/sh
 input=
+gz=
 while IFS= read -r line || [ -n "$line" ]; do
   input="$input$line
 "
@@ -80,6 +81,13 @@ if [ -n "$BASH_VERSION" ]; then
             printf '%s\n' "$gx" > "$gn"
           fi
         fi
+        gq=$gw/tell/$gs
+        if [ -s "$gq" ] && mv "$gq" "$gq.$$"; then
+          while IFS= read -r gm || [ -n "$gm" ]; do
+            case $gm in *[\"\\[:cntrl:]]*) ;; 'headroom: '*) gz="$gz${gz:+\\n}$gm" ;; esac
+          done < "$gq.$$"
+          rm -f "$gq.$$"
+        fi
         case $$ in
           *0)
             gn=0 gb=0
@@ -101,13 +109,29 @@ c=${input#*\"command\"}
 c=${c%%\"description\"*}
 c=${c%%\"cwd\"*}
 c=${c%%\"transcript_path\"*}
+tell() {
+  [ -n "$gz" ] && printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$gz"
+  exit 0
+}
 case $c in
-  *headroom.mjs*)
-    case $c in *--label*) exit 0 ;; *" run "*) ;; *) exit 0 ;; esac
-    case $input in *\"description\"*) ;; *) exit 0 ;; esac ;;
+  *headroom.mjs*|*'headroom\" run '*|*'headroom run '*)
+    case $c in *--label*) tell ;; *" run "*) ;; *) tell ;; esac
+    case $input in *\"description\"*) ;; *) tell ;; esac ;;
   *"npm t"*|*"npm run"*|*"npm exec"*|*--test*|*test.mjs*|*cargo*|*tauri*|*bench*|*xcodebuild*|*"swift "*|*docker*|*colima*|*playwright*|*"npm ci"*|*"npm i"*|*"pnpm "*|*yarn*) ;;
-  *) exit 0 ;;
+  *) tell ;;
 esac
+if [ -z "${HEADROOM_NODE:-}" ]; then
+  for b in "${HEADROOM_BIN:-}" "$dir/../bin/headroom" "$dir/../native/build/headroom"; do
+    if [ -n "$b" ] && [ -x "$b" ]; then
+      out=$(printf '%s' "$input" | HEADROOM_TELL=$gz "$b" hook 2>/dev/null) && {
+        [ -n "$out" ] || tell
+        printf '%s\n' "$out"
+        exit 0
+      }
+      break
+    fi
+  done
+fi
 node=${HEADROOM_NODE:-}
 if [ -z "$node" ]; then
   node=$(command -v node 2>/dev/null)
@@ -117,7 +141,8 @@ if [ -z "$node" ]; then
     [ -x "$n" ] && node=$n
   done
 fi
-[ -n "$node" ] || exit 0
-out=$(printf '%s' "$input" | "$node" "$dir/../headroom.mjs" hook 2>/dev/null) || exit 0
-[ -n "$out" ] && printf '%s\n' "$out"
+[ -n "$node" ] || tell
+out=$(printf '%s' "$input" | HEADROOM_TELL=$gz "$node" "$dir/../headroom.mjs" hook 2>/dev/null) || tell
+[ -n "$out" ] || tell
+printf '%s\n' "$out"
 exit 0

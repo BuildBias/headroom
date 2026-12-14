@@ -1,0 +1,387 @@
+import Testing
+@testable import HeadroomCore
+
+final class JobIds {
+  var n = 0
+  func next() -> Int { n += 1; return n }
+}
+
+@Suite struct AdmitTests {
+  let NOW: Double = 1_000_000_000
+  let EST: JSON = [
+    "heavy": ["memMB": 1500, "cpu": 4, "minutes": 10, "diskMB": 400],
+    "big": ["memMB": 2500, "cpu": 6, "minutes": 8, "diskMB": 3000],
+    "huge": ["memMB": 9000, "cpu": 4, "minutes": 5, "diskMB": 100],
+    "light": ["memMB": 400, "cpu": 1, "minutes": 1, "diskMB": 100],
+    "disky": ["memMB": 400, "cpu": 1, "minutes": 1, "diskMB": 60000],
+  ]
+  let defaults = Limits.defaults
+  let counter = JobIds()
+  let minute: Double = 60_000
+
+  func reading(_ freePercent: Double = 60, _ freeGB: Double = 50, _ cores: Double = 8) -> JSON {
+    ["memory": ["totalBytes": .number(8 * 1073741824), "freePercent": .number(freePercent)], "cpu": ["cores": .number(cores)], "disk": ["freeGB": .number(freeGB)]]
+  }
+
+  func job(_ type: String, _ extra: JSON = .emptyObject) -> JSON {
+    let n = counter.next()
+    var j: JSON = ["id": .number(Double(n)), "type": .string(type), "heavy": .bool(["heavy", "big", "huge"].contains(type)), "priority": 0, "arrivedAt": .number(NOW - 1000 + Double(n))]
+    for (k, v) in extra.entries { j[k] = v }
+    return j
+  }
+
+  func run(_ type: String, _ extra: JSON = .emptyObject) -> JSON {
+    var e: JSON = ["startedAt": .number(NOW - 600_000)]
+    for (k, v) in extra.entries { e[k] = v }
+    return job(type, e)
+  }
+
+  func go(waiting: [JSON] = [], running: [JSON] = [], reading r: JSON? = nil, verdict: JSON = "go", limits: JSON? = nil) -> JSON {
+    Admit.decide(waiting: waiting, running: running, reading: r ?? reading(), verdict: verdict, estimates: EST, limits: limits ?? defaults, now: NOW)
+  }
+
+  func ids(_ js: [JSON]) -> JSON { .array(js.map { $0["id"] }) }
+  func k(_ j: JSON) -> String { j["id"].jsText }
+
+  @Test("rule 1: stop admits nothing, not even forced jobs") func rule1() {
+    let w = [job("light"), job("heavy", ["force": true])]
+    let d = go(waiting: w, verdict: "stop")
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(w[0])] == "the Mac says stop")
+    #expect(d["blocked"][k(w[1])] == "mac")
+  }
+
+  @Test("rule 2: priority, then arrival; heavy never overtaken by a later heavy") func rule2() {
+    let a = job("heavy"), b = job("heavy", ["priority": 5])
+    #expect(go(waiting: [a, b])["admit"] == ids([b]))
+    let first = job("big"), later = job("heavy")
+    let d = go(waiting: [first, later], running: [run("light")], reading: reading(42))
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(first)].jsText.contains("needs 2500 MB"))
+    #expect(d["because"][k(later)] == "behind an earlier heavy job")
+  }
+
+  @Test("rule 2: light jobs may pass a waiting heavy job") func rule2Light() {
+    let h = job("big"), l = job("light")
+    let d = go(waiting: [h, l], running: [run("light")], reading: reading(42))
+    #expect(d["admit"] == ids([l]))
+    #expect(d["blocked"][k(h)] == "queue")
+  }
+
+  @Test("rule 3: at most maxHeavy heavy and maxLight light") func rule3() {
+    let h = job("heavy")
+    let d = go(waiting: [h], running: [run("heavy")])
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(h)] == "1 heavy job running, at most 1")
+    let ls = [job("light"), job("light"), job("light"), job("light"), job("light")]
+    let d2 = go(waiting: ls)
+    #expect(d2["admit"] == ids(Array(ls[0..<4])))
+    #expect(d2["because"][k(ls[4])] == "4 light jobs running, at most 4")
+    let two = Limits.mergeLimits(defaults, ["queue": ["maxHeavy": 2]])
+    #expect(go(waiting: [job("heavy")], running: [run("heavy")], limits: two)["admit"].array.count == 1)
+  }
+
+  @Test("rule 4: memory room minus jobs still ramping up") func rule4() {
+    let h = job("heavy")
+    #expect(go(waiting: [h], reading: reading(35))["admit"] == ids([h]))
+    let ramping = run("light", ["startedAt": .number(NOW - 10_000)])
+    let l = job("heavy")
+    let d = go(waiting: [l], running: [ramping], reading: reading(35), limits: Limits.mergeLimits(defaults, ["queue": ["maxHeavy": 2]]))
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(l)] == "needs 1500 MB, room for 1238 MB")
+    let old = run("light", ["startedAt": .number(NOW - 100_000)])
+    #expect(go(waiting: [job("heavy")], running: [old], reading: reading(35))["admit"].array.count == 1)
+    let ls = [job("light"), job("light"), job("light")]
+    #expect(go(waiting: ls, reading: reading(25))["admit"] == ids(Array(ls[0..<2])))
+  }
+
+  @Test("rule 4: a job bigger than the room runs alone when nothing runs and the verdict is go") func rule4Alone() {
+    let big = job("huge"), l = job("light")
+    let d = go(waiting: [big, l])
+    #expect(d["admit"] == ids([big]))
+    #expect(d["because"][k(big)].jsText.hasPrefix("alone: needs 9000 MB"))
+    #expect(d["because"][k(l)] == "a job too big to share is running alone")
+    #expect(go(waiting: [job("huge")], running: [run("light")])["admit"] == [])
+    #expect(go(waiting: [job("light"), job("huge")], reading: reading(20))["admit"].array.count == 1)
+    let second = job("huge")
+    let d2 = go(waiting: [job("light", ["priority": 1]), second], reading: reading(17))
+    #expect(!d2["admit"].array.contains(second["id"]))
+  }
+
+  @Test("rule 5: Headroom jobs share the cores") func rule5() {
+    let h = job("big")
+    let d = go(waiting: [h], running: [run("light"), run("light"), run("light")])
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(h)] == "needs 6 cores, Headroom jobs already use 3 of 8")
+    #expect(go(waiting: [job("big")], running: [run("light"), run("light")])["admit"].array.count == 1)
+  }
+
+  @Test("rule 6: disk above the stop floor") func rule6() {
+    let j = job("disky"), b = job("big")
+    let d = go(waiting: [j, b], reading: reading(60, 7))
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(j)] == "stuck: needs 60000 MB disk, 2000 MB above the stop floor even after Headroom jobs end")
+    #expect(d["blocked"][k(b)] == "stuck")
+    let queued = job("disky"), r = run("disky", ["startedAt": .number(NOW - 600_000)])
+    let d2 = go(waiting: [queued], running: [r], reading: reading(60, 64))
+    #expect(d2["blocked"][k(queued)] == "mac")
+    #expect(d2["need"][k(queued)] == ["resource": "disk", "needMB": 60000, "roomMB": 59000, "afterMB": 119000])
+  }
+
+  @Test("rule 7: a light verdict does not hold jobs that fit; size and disk still do") func rule7() {
+    let h = job("heavy"), l = job("light")
+    #expect(go(waiting: [h, l], verdict: "light")["admit"] == ids([h, l]))
+    #expect(go(waiting: [job("huge")], verdict: "light")["admit"] == [])
+    #expect(go(waiting: [job("disky")], reading: reading(60, 7), verdict: "light")["admit"] == [])
+  }
+
+  @Test("rule 8: forced jobs skip 3 to 7") func rule8() {
+    let f = job("big", ["force": true])
+    let d = go(waiting: [f], running: [run("heavy"), run("heavy")], reading: reading(16, 6), verdict: "light")
+    #expect(d["admit"] == ids([f]))
+    #expect(d["because"][k(f)] == "forced")
+  }
+
+  @Test("unknown readings hold jobs") func unknownReadings() {
+    let l = job("light")
+    #expect(go(waiting: [l], reading: ["cpu": ["cores": 8], "disk": ["freeGB": 50]])["because"][k(l)] == "memory free unknown")
+    #expect(go(waiting: [l], reading: ["memory": ["totalBytes": 8e9, "freePercent": 60], "cpu": ["cores": 8]])["because"][k(l)] == "disk free unknown")
+  }
+
+  @Test("expected wait") func expectedWait() {
+    let r = run("heavy", ["startedAt": .number(NOW - 120_000)])
+    let a = job("heavy"), b = job("heavy"), l = job("light")
+    let waiting = [a, b, l]
+    let running = [r, run("light", ["startedAt": .number(NOW - 30_000)])]
+    let decision = Admit.decide(waiting: waiting, running: running, reading: reading(), verdict: "go", estimates: EST, limits: Limits.mergeLimits(defaults, ["queue": ["maxLight": 1]]), now: NOW)
+    func ew(_ j: JSON, _ d: JSON) -> Double? { Admit.expectedWait(j, waiting: waiting, running: running, estimates: EST, decision: d, now: NOW) }
+    #expect(ew(a, decision) == 480)
+    #expect(ew(b, decision) == Double(480 + 600))
+    #expect(ew(l, decision) == 30)
+    let held = Admit.decide(waiting: waiting, running: running, reading: reading(), verdict: "stop", estimates: EST, limits: defaults, now: NOW)
+    #expect(ew(a, held) == nil)
+  }
+
+  @Test("percentiles") func percentiles() {
+    #expect(Estimate.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90) == 9)
+    #expect(Estimate.percentile([5, 1, 3], 90) == 5)
+    #expect(Estimate.percentile([], 90) == nil)
+    #expect(Estimate.median([3, 1, 2]) == 2)
+    #expect(Estimate.median([4, 1, 3, 2]) == 2.5)
+    #expect(Estimate.median([nil, 7]) == 7)
+  }
+
+  @Test("estimates: measured from the first successful run, with its basis") func estimatesMeasured() throws {
+    let types = try Types.buildTypes()
+    let t = types.list.first { $0.name == "test-suite" }!
+    #expect(Estimate.estimateFor(t, []) == ["memMB": 1500, "cpu": 4, "minutes": 10, "diskMB": 400, "source": "guess", "runs": 0, "failed": 0, "basis": "guess"])
+    #expect(Estimate.estimateFor(t, [], failed: 2)["basis"] == "guess (2 failed runs)")
+    let one: [JSON] = [["durationS": 240, "peakMB": 900, "cpuS": 480, "diskPeakMB": 850, "diskPeakSwapMB": 300, "loadAvg": 0.5]]
+    #expect(Estimate.estimateFor(t, one) == [
+      "memMB": 900, "cpu": 2, "minutes": 4, "diskMB": 550, "source": "measured", "runs": 1, "failed": 0, "minS": nil, "maxS": nil, "load": nil, "diskGuessed": false, "basis": "1 run",
+    ])
+    let mixed: [JSON] = [["durationS": 60, "peakMB": 900, "cpuS": 60, "loadAvg": 0.8], ["durationS": 600, "peakMB": 1100, "cpuS": 600, "loadAvg": 4]]
+    let m = Estimate.estimateFor(t, mixed)
+    #expect(m["minutes"] == 1)
+    #expect(m["memMB"] == 1100)
+    #expect(m["diskMB"] == 400)
+    #expect(m["basis"] == "2 runs, 1m00s to 10m00s, disk a guess")
+    let loaded = Estimate.estimateFor(t, mixed.map { var r = $0; r["loadAvg"] = 3; return r })
+    #expect(loaded["minutes"] == 5.5)
+    #expect(loaded["basis"].jsText.contains("measured under load"))
+    let five: [JSON] = [100, 200, 300, 400, 5000].map { (p: Double) -> JSON in ["durationS": 10, "peakMB": .number(p), "cpuS": 0, "diskPeakMB": .number(p), "loadAvg": 1] }
+    #expect(Estimate.estimateFor(t, Array(five[0..<4]))["memMB"] == 400)
+    #expect(Estimate.estimateFor(t, five)["memMB"] == 5000)
+    let ten = (five + five).enumerated().map { (i, r) -> JSON in var x = r; x["peakMB"] = .number(Double(i + 1) * 100); return x }
+    #expect(Estimate.estimateFor(t, ten)["memMB"] == 900)
+    #expect(Estimate.estimateFor(t, five)["cpu"] == 1)
+    let all = Estimate.estimates(types, ["test-suite": ["projects": ["code": ["ok": .array(one), "failed": 1]]], "rust-build": ["projects": ["code": ["ok": [], "failed": 3]]]])
+    #expect(Estimate.estimateOf(all, "test-suite", "code")["source"] == "measured")
+    #expect(Estimate.estimateOf(all, "test-suite", "code")["failed"] == 1)
+    #expect(Estimate.estimateOf(all, "rust-build", "code")["basis"] == "guess (3 failed runs)")
+    #expect(Estimate.estimateOf(all, "other", "code")["memMB"] == 500)
+    #expect(Estimate.estimateOf(all, "test-suite", "code")["heavy"] == true)
+  }
+
+  @Test("estimates: per type and project; another project gets the guess, not those runs") func estimatesPerProject() throws {
+    let types = try Types.buildTypes()
+    func r(_ durationS: Double, _ peakMB: Double) -> JSON { ["durationS": .number(durationS), "peakMB": .number(peakMB), "cpuS": .number(durationS), "diskPeakMB": 50, "loadAvg": 0.5] }
+    let all = Estimate.estimates(types, [
+      "test-suite": ["projects": ["tiny": ["ok": [r(11, 200)], "n": 1, "failed": 0], "shop": ["ok": [r(600, 1400), r(620, 1500)], "n": 2, "failed": 2]]],
+      "rust-build": ["projects": ["app": ["ok": [], "n": 0, "failed": 1]]],
+    ])
+    let tiny = Estimate.estimateOf(all, "test-suite", "tiny"), big = Estimate.estimateOf(all, "test-suite", "shop")
+    #expect(tiny["source"] == "measured")
+    #expect(jsRound(tiny["minutes"].jsNum * 60) == 11)
+    #expect(tiny["basis"] == "1 run")
+    #expect(big["source"] == "measured")
+    #expect(jsRound(big["minutes"].jsNum * 60) == 610)
+    #expect(big["failed"] == 2)
+    let other = Estimate.estimateOf(all, "test-suite", "headroom")
+    #expect(other["source"] == "guess")
+    #expect(other["minutes"] == 10)
+    #expect(other["memMB"] == 1500)
+    #expect(other["basis"] == "guess (no runs in headroom yet; 3 runs elsewhere)")
+    #expect(Estimate.estimateOf(all, "rust-build", "app")["basis"] == "guess (1 failed run)")
+    #expect(Estimate.estimateOf(all, "rust-build", "web")["basis"] == "guess")
+    #expect(Estimate.estimateOf(all, "test-suite", nil)["basis"] == "guess (no runs in this project yet; 3 runs elsewhere)")
+    let scaled = Estimate.adjust(all, 2)
+    #expect(Estimate.estimateOf(scaled, "test-suite", "headroom")["minutes"] == 20)
+    #expect(Estimate.estimateOf(scaled, "test-suite", "tiny")["factor"] == 2)
+    let slow = job("heavy", ["type": "test-suite", "project": "shop", "startedAt": .number(NOW - 60_000)])
+    var fast = slow
+    fast["project"] = "tiny"
+    #expect(jsRound(Admit.remaining(slow, all, NOW)) == 550)
+    #expect(Admit.remaining(fast, all, NOW) == 0)
+  }
+
+  @Test("forecasts scale with the load, capped at 5x") func forecasts() {
+    let e: JSON = ["minutes": 4, "source": "measured"]
+    #expect(Estimate.slowdown(["cpu": ["cores": 8, "load": [24, 10, 8]]]) == 3)
+    #expect(Estimate.slowdown(["cpu": ["cores": 8, "load": [4, 10, 8]]]) == 1)
+    #expect(Estimate.slowdown(["cpu": ["cores": 8, "load": [80, 10, 8]]]) == 5)
+    #expect(Estimate.slowdown(nil) == 1)
+    let a = Estimate.adjust(["x": e], 3)["x"]
+    #expect(a["minutes"] == 12)
+    #expect(Estimate.forecast(a) == "about 12m00s (usual 4m00s, Mac 3.0x overbooked)")
+    #expect(Estimate.adjust(Estimate.adjust(["x": e], 3), 2)["x"]["minutes"] == 8)
+    #expect(Estimate.forecast(Estimate.adjust(["x": e], 1)["x"]) == "about 4m00s")
+  }
+
+  @Test("starvation: a heavy job kept waiting by the queue holds later light jobs") func starvation() {
+    let patient = job("big", ["queueWaitedS": 400]), l = job("light")
+    let d = go(waiting: [patient, l], running: [run("heavy")])
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(l)] == "a heavy big job has waited 7m for its turn, later light jobs let it go first")
+    #expect(d["blocked"][k(l)] == "queue")
+    let early = job("light", ["priority": 1])
+    #expect(go(waiting: [patient, early], running: [run("heavy")])["admit"] == ids([early]))
+    let fresh = job("big", ["queueWaitedS": 100]), l2 = job("light")
+    #expect(go(waiting: [fresh, l2], running: [run("heavy")])["admit"] == ids([l2]))
+    let held = job("big", ["queueWaitedS": 900]), l3 = job("light")
+    #expect(go(waiting: [held, l3], verdict: "light")["admit"] == ids([held, l3]))
+  }
+
+  func healthy(_ freeGB: Double = 50) -> JSON {
+    [
+      "memory": ["totalBytes": 8589934592, "freePercent": 60, "pressureLevel": 1, "swapUsedMB": 100, "swapTotalMB": 1024],
+      "cpu": ["cores": 8, "load": [2, 2, 2], "perCore": 0.25],
+      "disk": ["freeGB": .number(freeGB)],
+      "battery": ["present": false],
+      "thermal": ["speedLimit": nil],
+      "network": ["defaultRoute": true],
+      "processes": [:],
+    ]
+  }
+
+  @Test("trend: steady disk stays go") func trendSteady() {
+    let history: [JSON] = [["at": .number(NOW - 9 * minute), "freeGB": 50.4], ["at": .number(NOW - 5 * minute), "freeGB": 50.2]]
+    #expect(Verdict.judge(healthy(50), defaults, history: history, now: NOW) == ["verdict": "go", "reasons": []])
+    #expect(Verdict.judge(healthy(50), defaults, history: [["at": .number(NOW - 20 * minute), "freeGB": 60]], now: NOW)["verdict"] == "go")
+  }
+
+  @Test("trend: falling disk is light") func trendFalling() {
+    let history: [JSON] = [["at": .number(NOW - 9 * minute), "freeGB": 51.5], ["at": .number(NOW - 4 * minute), "freeGB": 51]]
+    #expect(Verdict.judge(healthy(50), defaults, history: history, now: NOW) == ["verdict": "light", "reasons": ["disk fell 1.5 GB in 10 min"]])
+  }
+
+  @Test("trend: a fall that reaches the floor soon is stop") func trendStop() {
+    let history: [JSON] = [["at": .number(NOW - 5 * minute), "freeGB": 25]]
+    #expect(Verdict.judge(healthy(17), defaults, history: history, now: NOW) == ["verdict": "stop", "reasons": ["disk fell 8 GB in 10 min, 5 GB floor in 8 min at this rate"]])
+    #expect(Verdict.diskFall(17, history, now: NOW) == ["gb": 8, "minutes": 5])
+    #expect(Verdict.diskFall(nil, history, now: NOW) == nil)
+  }
+
+  @Test("cpu overload rules") func cpuOverload() {
+    func cpu(_ load: [Double]) -> JSON {
+      var r = healthy()
+      r["cpu"] = ["cores": 8, "load": JSON(load), "perCore": .number(jsRound(load[0] / 8 * 100) / 100)]
+      return r
+    }
+    #expect(Verdict.judge(cpu([24, 10, 8]), defaults) == ["verdict": "light", "reasons": ["load 24 on 8 cores"]])
+    #expect(Verdict.judge(cpu([56, 20, 10]), defaults) == [
+      "verdict": "light", "reasons": ["cpu overbooked 7.0x (load 56 on 8 cores): runs will be several times slower, expect timeouts and false test failures"],
+    ])
+    #expect(Verdict.judge(cpu([10, 36.8, 20]), defaults) == ["verdict": "light", "reasons": ["cpu overbooked 4.6x for 5 minutes: anything started now will crawl", "load 10 on 8 cores"]])
+    #expect(Verdict.judge(cpu([60, 30, 30]), defaults)["verdict"] == "light")
+    #expect(Verdict.judge(cpu([2, 40, 2]), Limits.mergeLimits(defaults, ["light": ["load5PerCore": 6]]))["verdict"] == "go")
+  }
+
+  @Test("spinning processes are a note that leaves the verdict alone") func spinning() {
+    var two = healthy(), zero = healthy()
+    two["leftovers"] = ["spinningCount": 2]
+    zero["leftovers"] = ["spinningCount": 0]
+    #expect(Verdict.judge(two, defaults) == ["verdict": "go", "reasons": ["note: 2 processes spinning for over 10 min (headroom procs)"]])
+    #expect(Verdict.judge(zero, defaults) == ["verdict": "go", "reasons": []])
+  }
+
+  @Test("battery: a job runs only if minutes left cover it plus the stop floor") func battery() {
+    func bat(_ m: Double) -> JSON { var r = reading(); r["battery"] = ["present": true, "state": "discharging", "percent": 38, "minutesRemaining": .number(m)]; return r }
+    let a = job("heavy")
+    #expect(go(waiting: [a], reading: bat(60))["admit"] == ids([a]))
+    let b = job("heavy")
+    let d = go(waiting: [b], reading: bat(35))
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(b)] == "battery 35 min left, needs 10 + 30 min floor")
+    #expect(d["blocked"][k(b)] == "mac")
+    let c = job("heavy", ["force": true])
+    #expect(go(waiting: [c], reading: bat(35))["admit"] == ids([c]))
+  }
+
+  @Test("battery hold setting: heavy jobs wait below the chosen percent, light jobs do not") func batteryHold() {
+    let limits = Limits.mergeLimits(defaults, ["hold": ["batteryPercent": 40]])
+    var r = reading()
+    r["battery"] = ["present": true, "state": "discharging", "percent": 35, "minutesRemaining": 300]
+    let h = job("heavy"), l = job("light")
+    let d = Admit.decide(waiting: [h, l], running: [], reading: r, verdict: "go", estimates: EST, limits: limits, now: NOW)
+    #expect(d["admit"] == ids([l]))
+    #expect(d["because"][k(h)] == "battery 35%, heavy work held below 40% (your setting)")
+    #expect(go(waiting: [job("heavy")], reading: r)["admit"].array.count == 1)
+  }
+
+  @Test("incident 944: a stuck heavy job at the head lets later jobs that fit start") func incident944Stuck() {
+    let xcode = job("big", ["queueWaitedS": 3110]), l = job("light"), h = job("heavy")
+    let d = go(waiting: [xcode, l, h], reading: reading(40), verdict: "light")
+    #expect(d["admit"] == ids([l, h]))
+    #expect(d["blocked"][k(xcode)] == "stuck")
+    #expect(d["because"][k(xcode)] == "stuck: needs 2500 MB, room for 2048 MB even after Headroom jobs end")
+    #expect(d["need"][k(xcode)] == ["resource": "memory", "needMB": 2500, "roomMB": 2048, "afterMB": 2048])
+    #expect(Admit.expectedWait(xcode, waiting: [xcode, l, h], running: [], estimates: EST, decision: d, now: NOW) == nil)
+    let busy = go(waiting: [xcode, job("light"), job("heavy")], running: [run("light")], reading: reading(40), verdict: "light")
+    #expect(busy["blocked"][k(xcode)] == "stuck")
+    #expect(busy["admit"].array.count == 2)
+  }
+
+  @Test("incident 944: a stuck job sets no starvation; a merely queued one still does") func incident944Starvation() {
+    let stuck = job("big", ["queueWaitedS": 900]), l = job("light")
+    #expect(go(waiting: [stuck, l], running: [run("light")], reading: reading(40))["admit"] == ids([l]))
+    let queued = job("big", ["queueWaitedS": 900]), l2 = job("light"), h2 = job("heavy")
+    let d = go(waiting: [queued, l2, h2], running: [run("light")], reading: reading(42))
+    #expect(d["blocked"][k(queued)] == "queue")
+    #expect(d["admit"] == [])
+    #expect(d["because"][k(l2)].jsText.hasPrefix("a heavy big job has waited 15m for its turn"))
+    #expect(d["because"][k(h2)] == "behind an earlier heavy job")
+    let ramp = run("light", ["startedAt": .number(NOW - 10_000)])
+    let q2 = job("big", ["queueWaitedS": 900])
+    #expect(go(waiting: [q2], running: [ramp], reading: reading(46))["blocked"][k(q2)] == "queue")
+  }
+
+  @Test("memory holders: top 3 outside Headroom jobs, with the owning session when known") func memoryHolders() {
+    let rows: [JSON] = [
+      ["pid": 10, "ppid": 1, "rssMB": 300, "name": "claude"],
+      ["pid": 11, "ppid": 10, "rssMB": 20, "name": "zsh"],
+      ["pid": 12, "ppid": 11, "rssMB": 30, "name": "node"],
+      ["pid": 13, "ppid": 12, "rssMB": 1800, "name": "swift-frontend"],
+      ["pid": 14, "ppid": 11, "rssMB": 900, "name": "node"],
+    ]
+    let groups: [JSON] = [["name": "swift-frontend", "mb": 1800], ["name": "Simulator", "mb": 1400], ["name": "node", "mb": 1300], ["name": "claude", "mb": 300]]
+    let sessions: [JSON] = [["sid": "abcdef1234567890", "ppids": [10], "project": "ios", "lastT": 1]]
+    let list = Holders.memHolders(groups: groups, rows: rows, jobs: [["pid": 12, "childPid": 13]], sessions: sessions)
+    #expect(list == [
+      ["name": "Simulator", "mb": 1400, "session": nil, "project": nil],
+      ["name": "node", "mb": 900, "session": "abcdef12", "project": "ios"],
+      ["name": "node", "mb": 370, "session": nil, "project": nil],
+    ])
+    #expect(Holders.memHolders(groups: groups, rows: rows, jobs: [], sessions: [])[0] == ["name": "swift-frontend", "mb": 1800, "session": nil, "project": nil])
+  }
+}

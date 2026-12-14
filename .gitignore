@@ -3,3 +3,8 @@ app/build/
 .DS_Store
 node_modules/
 headroom.config.json
+native/build/
+native/.build*/
+/bin/
+/dist/
+/.fetch-lock/

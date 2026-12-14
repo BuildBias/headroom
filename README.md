@@ -31,8 +31,7 @@ and holds heavy work until it fits.
 
 ## Requirements
 
-- macOS
-- Node 24+
+- macOS (Apple silicon or Intel)
 - Claude Code or Codex
 
 ## Install
@@ -45,6 +44,22 @@ Tell Claude Code or Codex:
 Set up Headroom for me by following https://github.com/BuildBias/headroom/blob/main/SETUP.md
 ```
 
+### One line
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh
+```
+
+Update: run it again. Remove: `curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall`
+
+### Homebrew
+
+```sh
+brew tap buildbias/headroom https://github.com/BuildBias/headroom
+brew install headroom
+headroom install
+```
+
 ### Claude Code plugin
 
 ```sh
@@ -54,20 +69,11 @@ claude plugin install headroom@headroom
 
 Start a new session.
 
-### Manual
+### Menu bar app (optional)
 
 ```sh
 git clone https://github.com/BuildBias/headroom.git
-cd headroom
-node headroom.mjs install --print
-```
-
-Paste the printed hooks into `~/.claude/settings.json` (Claude Code) or `~/.codex/hooks.json` (Codex).
-
-Menu bar app (optional):
-
-```sh
-sh app/build.sh && open app/build/Headroom.app
+sh headroom/app/build.sh && open headroom/app/build/Headroom.app
 ```
 
 ## Use
@@ -85,7 +91,7 @@ sh app/build.sh && open app/build/Headroom.app
 | `headroom status` / `check` | one line per resource; `go`, `light` or `stop` |
 | `headroom ledger` / `residue` / `procs` / `view` | per-type history, files left behind, stray processes, live page |
 
-`headroom` = `node headroom.mjs`, or `npm link` once. `headroom run` exits with the command's exit code; 75 when `--max-wait` runs out.
+`headroom run` exits with the command's exit code; 75 when `--max-wait` runs out.
 
 ## Job types
 
@@ -104,7 +110,7 @@ Guesses until a project has its own runs; then measured.
 
 ## Configure
 
-`~/Library/Application Support/Headroom/headroom.config.json`, else beside `headroom.mjs` (or the file in `HEADROOM_CONFIG`):
+`~/Library/Application Support/Headroom/headroom.config.json` (or the file in `HEADROOM_CONFIG`):
 
 ```json
 {

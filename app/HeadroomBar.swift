@@ -6,20 +6,14 @@ func findHeadroomDir() -> String {
   let fm = FileManager.default
   let env = ProcessInfo.processInfo.environment
   let home = fm.homeDirectoryForCurrentUser.path
-  let has = { (dir: String) in fm.fileExists(atPath: "\(dir)/headroom.mjs") }
+  let has = { (dir: String) in fm.fileExists(atPath: "\(dir)/headroom.mjs") || fm.isExecutableFile(atPath: "\(dir)/bin/headroom") }
   if let dir = env["HEADROOM_DIR"], has(dir) { return dir }
   var url = Bundle.main.bundleURL.deletingLastPathComponent()
   while url.path != "/" {
     if has(url.path) { UserDefaults.standard.set(url.path, forKey: "headroomDir"); return url.path }
     url = url.deletingLastPathComponent()
   }
-  let plugins = env["CLAUDE_CODE_PLUGIN_CACHE_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(home)/.claude/plugins"
-  let cache = "\(plugins)/cache/headroom/headroom"
-  let cached = ((try? fm.contentsOfDirectory(atPath: cache)) ?? [])
-    .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-    .map { "\(cache)/\($0)" }
-    .filter { !fm.fileExists(atPath: "\($0)/.orphaned_at") }
-  for dir in cached + ["\(home)/.headroom/headroom"] where has(dir) { return dir }
+  for dir in pluginDirs() + ["\(home)/.headroom", "\(home)/.headroom/headroom"] where has(dir) { return dir }
   if let saved = UserDefaults.standard.string(forKey: "headroomDir"), has(saved) { return saved }
   return Bundle.main.bundleURL.deletingLastPathComponent().path
 }
@@ -47,8 +41,31 @@ func findNode() -> String? {
   return (["/opt/homebrew/bin/node", "/usr/local/bin/node"] + versions).first { fm.isExecutableFile(atPath: $0) }
 }
 
+func pluginDirs() -> [String] {
+  let fm = FileManager.default
+  let env = ProcessInfo.processInfo.environment
+  let plugins = env["CLAUDE_CODE_PLUGIN_CACHE_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(fm.homeDirectoryForCurrentUser.path)/.claude/plugins"
+  let cache = "\(plugins)/cache/headroom/headroom"
+  return ((try? fm.contentsOfDirectory(atPath: cache)) ?? [])
+    .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+    .map { "\(cache)/\($0)" }
+    .filter { !fm.fileExists(atPath: "\($0)/.orphaned_at") }
+}
+
+func findBinary(_ dir: String) -> String? {
+  let fm = FileManager.default
+  let env = ProcessInfo.processInfo.environment
+  let home = fm.homeDirectoryForCurrentUser.path
+  let app = Bundle.main.bundleURL
+  var list = [env["HEADROOM_BIN"] ?? "", app.appendingPathComponent("Contents/Resources/headroom").path, app.deletingLastPathComponent().appendingPathComponent("headroom").path]
+  list += ["\(dir)/bin/headroom", "\(dir)/native/build/headroom"]
+  list += pluginDirs().map { "\($0)/bin/headroom" } + ["\(home)/.headroom/bin/headroom"]
+  let path = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/bin"]
+  list += path.map { "\($0)/headroom" }
+  return list.first { !$0.isEmpty && fm.isExecutableFile(atPath: $0) }
+}
+
 var headroomDir = findHeadroomDir()
-let nodePath = findNode()
 
 struct Vitals { var mem: Double; var memLevel: Int; var cpu: Double; var cpuLevel: Int; var disk: Double; var diskLevel: Int }
 struct Task { var symbol: String; var count: Int; var level: Int }
@@ -321,7 +338,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func startServer() {
     headroomDir = findHeadroomDir()
     let p = Process()
-    if let node = nodePath { p.executableURL = URL(fileURLWithPath: node); p.arguments = ["\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
+    if let bin = findBinary(headroomDir) { p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["view", "--port", "0"] }
+    else if let node = findNode() { p.executableURL = URL(fileURLWithPath: node); p.arguments = ["\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
     else { p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["node", "\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
     p.currentDirectoryURL = URL(fileURLWithPath: headroomDir)
     let out = Pipe()

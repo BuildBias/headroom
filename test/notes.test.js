@@ -167,7 +167,7 @@ test('session-start.sh prints notes.txt and how to post', () => {
   const state = path.join(dir, 'prepared')
   mkdirSync(state)
   writeFileSync(path.join(state, 'notes.txt'), `code: note from session 92272bf7, 3m ago ${LABEL}: tests broken until 15:00\n`)
-  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { encoding: 'utf8', env: { ...env, HEADROOM_STATE: state } })
+  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { encoding: 'utf8', env: { ...env, HEADROOM_STATE: state, HEADROOM_NODE: process.execPath } })
   assert.equal(r.status, 0)
   const lines = r.stdout.trim().split('\n')
   assert.equal(lines.at(-2), `code: note from session 92272bf7, 3m ago ${LABEL}: tests broken until 15:00`)

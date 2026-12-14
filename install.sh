@@ -1,0 +1,100 @@
+#!/bin/sh
+set -eu
+
+REPO=BuildBias/headroom
+API=${HEADROOM_API:-https://api.github.com}
+DEST=$HOME/.headroom
+LINK_DIR=$HOME/.local/bin
+
+say() { printf 'headroom: %s\n' "$*"; }
+die() { printf 'headroom: %s\n' "$*" >&2; exit 1; }
+
+run_headroom() {
+  if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then
+    "$DEST/bin/headroom" "$@" </dev/tty
+  else
+    "$DEST/bin/headroom" "$@"
+  fi
+}
+
+uninstall() {
+  if [ -x "$DEST/bin/headroom" ]; then
+    run_headroom uninstall || die "headroom uninstall failed; nothing removed"
+  fi
+  if [ -L "$LINK_DIR/headroom" ]; then
+    case $(readlink "$LINK_DIR/headroom") in
+      "$DEST"/*) rm -f "$LINK_DIR/headroom" ;;
+    esac
+  fi
+  rm -rf "$DEST"
+  say "removed $DEST"
+  say "data: $HOME/Library/Application Support/Headroom"
+  exit 0
+}
+
+[ "$(uname -s)" = Darwin ] || die "macOS only"
+case $(uname -m) in arm64|x86_64) ;; *) die "unsupported CPU: $(uname -m)" ;; esac
+command -v curl >/dev/null || die "curl missing"
+command -v shasum >/dev/null || die "shasum missing"
+
+case ${1:-} in
+  --uninstall) uninstall ;;
+  '') ;;
+  *) die "usage: install.sh [--uninstall]" ;;
+esac
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/headroom.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+curl -fsSL -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/releases/latest" -o "$tmp/release.json" \
+  || die "no release found at $API"
+urls=$(tr ',' '\n' < "$tmp/release.json" | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+tar_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz$' | head -1 || true)
+sum_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz\.sha256$' | head -1 || true)
+[ -n "$tar_url" ] && [ -n "$sum_url" ] || die "release has no macOS tarball"
+name=${tar_url##*/}
+
+say "downloading $name"
+curl -fsSL "$tar_url" -o "$tmp/$name" || die "download failed: $tar_url"
+curl -fsSL "$sum_url" -o "$tmp/$name.sha256" || die "download failed: $sum_url"
+want=$(awk '{print $1; exit}' "$tmp/$name.sha256")
+got=$(shasum -a 256 "$tmp/$name" | awk '{print $1}')
+[ -n "$want" ] && [ "$want" = "$got" ] || die "sha256 mismatch: $got, expected $want"
+say "sha256 $got"
+
+mkdir "$tmp/x"
+tar -xzf "$tmp/$name" -C "$tmp/x"
+src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
+[ -n "$src" ] && [ -x "$src/bin/headroom" ] && [ -d "$src/hooks" ] || die "tarball is missing bin/headroom or hooks/"
+
+mkdir -p "$DEST"
+for part in bin hooks; do
+  rm -rf "$DEST/$part.new"
+  cp -R "$src/$part" "$DEST/$part.new"
+  rm -rf "$DEST/$part.old"
+  if [ -e "$DEST/$part" ]; then mv "$DEST/$part" "$DEST/$part.old"; fi
+  mv "$DEST/$part.new" "$DEST/$part"
+  rm -rf "$DEST/$part.old"
+done
+for f in LICENSE README.md; do
+  if [ -f "$src/$f" ]; then cp "$src/$f" "$DEST/$f"; fi
+done
+say "installed $DEST/bin/headroom"
+
+mkdir -p "$LINK_DIR"
+if [ -e "$LINK_DIR/headroom" ] && [ ! -L "$LINK_DIR/headroom" ]; then
+  say "$LINK_DIR/headroom exists, not linked"
+else
+  ln -sf "$DEST/bin/headroom" "$LINK_DIR/headroom"
+  say "linked $LINK_DIR/headroom"
+fi
+case ":$PATH:" in
+  *":$LINK_DIR:"*) ;;
+  *) say "add to PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
+esac
+
+if run_headroom install; then
+  say "done; start a new agent session"
+else
+  say "hooks not set up; run: headroom install"
+fi
