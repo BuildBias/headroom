@@ -1,0 +1,25 @@
+#!/bin/sh
+case $0 in
+  */*) dir=${0%/*} ;;
+  *) dir=. ;;
+esac
+root=$(cd "$dir/.." 2>/dev/null && pwd -P) || exit 0
+state=${HEADROOM_STATE:-$root/state}
+headroom="node \"$root/headroom.mjs\""
+echo "Headroom is active: it tells the agents on this Mac what they can run now and what runs cost, and queues heavy work so memory and disk do not run out."
+echo "Run heavy commands (tests, builds, sweeps, benches) through: $headroom run -- <command> (it reports time, memory, CPU, disk and files left behind)."
+echo "Before: $headroom plan -- <command> (what it would cost now). After: $headroom last (what your runs cost)."
+echo "$headroom board shows who runs what and who waits; $headroom room shows how many more of each kind fit now."
+echo "Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last)."
+if [ -f "$state/last.txt" ] && [ -n "$(find "$state/last.txt" -mmin -10 2>/dev/null)" ]; then
+  IFS= read -r last < "$state/last.txt" && echo "Last reading: $last"
+fi
+if [ -s "$state/notes.txt" ]; then
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ "$n" -lt 5 ] || break
+    [ -n "$line" ] && printf '%s\n' "$line" && n=$((n + 1))
+  done < "$state/notes.txt"
+fi
+printf '%s\n' "Warn other agents about a broken folder or a long job: $headroom note \"<text>\""
+exit 0

@@ -1,0 +1,7 @@
+{
+  "name": "headroom",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "headroom": "headroom.mjs" },
+  "scripts": { "test": "node --test test/*.test.js" }
+}

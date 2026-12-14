@@ -1,0 +1,5 @@
+state/
+app/build/
+.DS_Store
+node_modules/
+headroom.config.json

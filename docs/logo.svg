@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256" width="256" height="256"><defs>
+    <pattern id="haz" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="40" height="40" fill="#ff8a00"/><rect width="20" height="40" fill="#141414"/>
+    </pattern>
+    <pattern id="hazW" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="40" height="40" fill="#f5f5f2"/><rect width="20" height="40" fill="#ff8a00"/>
+    </pattern>
+    <pattern id="hazS" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="22" height="22" fill="#ff8a00"/><rect width="11" height="22" fill="#141414"/>
+    </pattern>
+    <linearGradient id="cyl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.08"/>
+      <stop offset="0.7" stop-color="#000" stop-opacity="0.15"/><stop offset="1" stop-color="#000" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="cylV" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000" stop-opacity="0.45"/><stop offset="0.3" stop-color="#fff" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.05"/><stop offset="1" stop-color="#000" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="tileDark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a3e"/><stop offset="1" stop-color="#0e0e10"/></linearGradient>
+    <linearGradient id="tileLight" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9d9d4"/></linearGradient>
+    <linearGradient id="tileOrange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#e86a00"/></linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d6d72"/><stop offset="0.45" stop-color="#e9e9ec"/><stop offset="1" stop-color="#58585d"/></linearGradient>
+    <linearGradient id="chipTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4a50"/><stop offset="1" stop-color="#1a1a1d"/></linearGradient>
+    <linearGradient id="pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2b2f"/><stop offset="1" stop-color="#111113"/></linearGradient>
+    <radialGradient id="signFace" cx="0.4" cy="0.35" r="0.8"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dcdcd6"/></radialGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#000" flood-opacity="0.5"/></filter>
+    <filter id="shS" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000" flood-opacity="0.45"/></filter>
+    <filter id="inner"><feOffset dy="2"/><feGaussianBlur stdDeviation="2" result="o"/><feComposite in="SourceGraphic" in2="o" operator="over"/></filter>
+    <symbol id="chain" viewBox="0 0 12 60"><g fill="none" stroke="url(#metal)" stroke-width="3"><rect x="2" y="1" width="8" height="14" rx="4"/><rect x="2" y="23" width="8" height="14" rx="4"/><rect x="2" y="45" width="8" height="14" rx="4"/></g><g stroke="#9a9aa0" stroke-width="3"><line x1="6" y1="12" x2="6" y2="26"/><line x1="6" y1="34" x2="6" y2="48"/></g></symbol>
+    <symbol id="ram" viewBox="0 0 160 52">
+      <rect x="0" y="0" width="160" height="40" rx="3" fill="#1f6b3a"/><rect x="0" y="0" width="160" height="40" rx="3" fill="url(#gloss)"/>
+      <g fill="url(#chipTop)"><rect x="10" y="8" width="26" height="22" rx="2"/><rect x="44" y="8" width="26" height="22" rx="2"/><rect x="90" y="8" width="26" height="22" rx="2"/><rect x="124" y="8" width="26" height="22" rx="2"/></g>
+      <g fill="#e8b84a"><rect x="4" y="40" width="70" height="10"/><rect x="82" y="40" width="74" height="10"/></g>
+      <g fill="#1f6b3a"><rect x="10" y="40" width="2" height="10"/><rect x="18" y="40" width="2" height="10"/><rect x="26" y="40" width="2" height="10"/><rect x="34" y="40" width="2" height="10"/><rect x="42" y="40" width="2" height="10"/><rect x="50" y="40" width="2" height="10"/><rect x="58" y="40" width="2" height="10"/><rect x="66" y="40" width="2" height="10"/><rect x="90" y="40" width="2" height="10"/><rect x="98" y="40" width="2" height="10"/><rect x="106" y="40" width="2" height="10"/><rect x="114" y="40" width="2" height="10"/><rect x="122" y="40" width="2" height="10"/><rect x="130" y="40" width="2" height="10"/><rect x="138" y="40" width="2" height="10"/><rect x="146" y="40" width="2" height="10"/></g>
+    </symbol>
+    <symbol id="cpu" viewBox="0 0 100 100">
+      <g fill="#c9c9cc"><rect x="18" y="2" width="6" height="14"/><rect x="34" y="2" width="6" height="14"/><rect x="50" y="2" width="6" height="14"/><rect x="66" y="2" width="6" height="14"/><rect x="18" y="84" width="6" height="14"/><rect x="34" y="84" width="6" height="14"/><rect x="50" y="84" width="6" height="14"/><rect x="66" y="84" width="6" height="14"/><rect x="2" y="18" width="14" height="6"/><rect x="2" y="34" width="14" height="6"/><rect x="2" y="50" width="14" height="6"/><rect x="2" y="66" width="14" height="6"/><rect x="84" y="18" width="14" height="6"/><rect x="84" y="34" width="14" height="6"/><rect x="84" y="50" width="14" height="6"/><rect x="84" y="66" width="14" height="6"/></g>
+      <rect x="12" y="12" width="76" height="76" rx="8" fill="url(#chipTop)"/>
+      <rect x="24" y="24" width="52" height="52" rx="4" fill="url(#metal)"/>
+      <rect x="24" y="24" width="52" height="52" rx="4" fill="url(#gloss)"/>
+    </symbol>
+  </defs><rect width="256" height="256" rx="56" fill="url(#tileOrange)"/><use href="#chain" x="62" y="0" width="12" height="62"/><use href="#chain" x="182" y="0" width="12" height="62"/><g filter="url(#sh)"><rect x="34" y="58" width="188" height="70" rx="10" fill="#141414"/><rect x="40" y="64" width="176" height="58" rx="6" fill="none" stroke="#f5f5f2" stroke-width="3"/><rect x="34" y="58" width="188" height="70" rx="10" fill="url(#gloss)"/><text x="128.0" y="102.36" text-anchor="middle" font-family="SF Pro Display, Helvetica, Arial" font-weight="900" font-size="26" letter-spacing="1" fill="#f5f5f2">HEADROOM</text></g><g filter="url(#sh)"><rect x="34" y="140" width="188" height="22" rx="11.0" fill="url(#haz)"/><rect x="34" y="140" width="188" height="22" rx="11.0" fill="url(#cyl)"/></g><use href="#cpu" x="96" y="172" width="64" height="64" filter="url(#shS)"/></svg>

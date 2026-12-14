@@ -1,0 +1,354 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { decide, expectedWait, remaining } from '../lib/admit.mjs'
+import { adjust, estimateFor, estimateOf, estimates, forecast, percentile, median, slowdown } from '../lib/estimate.mjs'
+import { buildTypes } from '../lib/types.mjs'
+import { judge, diskFall } from '../lib/verdict.mjs'
+import { defaults, mergeLimits } from '../lib/limits.mjs'
+import { memHolders } from '../lib/holders.mjs'
+
+const NOW = 1_000_000_000
+const EST = {
+  heavy: { memMB: 1500, cpu: 4, minutes: 10, diskMB: 400 },
+  big: { memMB: 2500, cpu: 6, minutes: 8, diskMB: 3000 },
+  huge: { memMB: 9000, cpu: 4, minutes: 5, diskMB: 100 },
+  light: { memMB: 400, cpu: 1, minutes: 1, diskMB: 100 },
+  disky: { memMB: 400, cpu: 1, minutes: 1, diskMB: 60000 },
+}
+const reading = (freePercent = 60, freeGB = 50, cores = 8) => ({ memory: { totalBytes: 8 * 2 ** 30, freePercent }, cpu: { cores }, disk: { freeGB } })
+let n = 0
+const job = (type, extra = {}) => ({ id: ++n, type, heavy: type === 'heavy' || type === 'big' || type === 'huge', priority: 0, arrivedAt: NOW - 1000 + n, ...extra })
+const run = (type, extra = {}) => job(type, { startedAt: NOW - 600_000, ...extra })
+const go = (input) => decide({ reading: reading(), verdict: 'go', estimates: EST, limits: defaults, now: NOW, waiting: [], running: [], ...input })
+
+test('rule 1: stop admits nothing, not even forced jobs', () => {
+  const w = [job('light'), job('heavy', { force: true })]
+  const d = go({ waiting: w, verdict: 'stop' })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[w[0].id], 'the Mac says stop')
+  assert.equal(d.blocked[w[1].id], 'mac')
+})
+
+test('rule 2: priority, then arrival; heavy never overtaken by a later heavy', () => {
+  const a = job('heavy'), b = job('heavy', { priority: 5 })
+  assert.deepEqual(go({ waiting: [a, b] }).admit, [b.id])
+  const first = job('big'), later = job('heavy')
+  const d = go({ waiting: [first, later], reading: reading(42), running: [run('light')] })
+  assert.deepEqual(d.admit, [])
+  assert.match(d.because[first.id], /needs 2500 MB/)
+  assert.equal(d.because[later.id], 'behind an earlier heavy job')
+})
+
+test('rule 2: light jobs may pass a waiting heavy job', () => {
+  const h = job('big'), l = job('light')
+  const d = go({ waiting: [h, l], reading: reading(42), running: [run('light')] })
+  assert.deepEqual(d.admit, [l.id])
+  assert.equal(d.blocked[h.id], 'queue')
+})
+
+test('rule 3: at most maxHeavy heavy and maxLight light', () => {
+  const h = job('heavy')
+  const d = go({ waiting: [h], running: [run('heavy')] })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[h.id], '1 heavy job running, at most 1')
+  const ls = [job('light'), job('light'), job('light'), job('light'), job('light')]
+  const d2 = go({ waiting: ls })
+  assert.deepEqual(d2.admit, ls.slice(0, 4).map(j => j.id))
+  assert.equal(d2.because[ls[4].id], '4 light jobs running, at most 4')
+  const two = mergeLimits(defaults, { queue: { maxHeavy: 2 } })
+  assert.equal(go({ waiting: [job('heavy')], running: [run('heavy')], limits: two }).admit.length, 1)
+})
+
+test('rule 4: memory room minus jobs still ramping up', () => {
+  const h = job('heavy')
+  assert.deepEqual(go({ waiting: [h], reading: reading(35) }).admit, [h.id])
+  const ramping = run('light', { startedAt: NOW - 10_000 })
+  const l = job('heavy')
+  const d = go({ waiting: [l], reading: reading(35), running: [ramping], limits: mergeLimits(defaults, { queue: { maxHeavy: 2 } }) })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[l.id], 'needs 1500 MB, room for 1238 MB')
+  const old = run('light', { startedAt: NOW - 100_000 })
+  assert.equal(go({ waiting: [job('heavy')], reading: reading(35), running: [old] }).admit.length, 1)
+  const ls = [job('light'), job('light'), job('light')]
+  assert.deepEqual(go({ waiting: ls, reading: reading(25) }).admit, ls.slice(0, 2).map(j => j.id))
+})
+
+test('rule 4: a job bigger than the room runs alone when nothing runs and the verdict is go', () => {
+  const big = job('huge'), l = job('light')
+  const d = go({ waiting: [big, l] })
+  assert.deepEqual(d.admit, [big.id])
+  assert.match(d.because[big.id], /^alone: needs 9000 MB/)
+  assert.equal(d.because[l.id], 'a job too big to share is running alone')
+  assert.deepEqual(go({ waiting: [job('huge')], running: [run('light')] }).admit, [])
+  assert.deepEqual(go({ waiting: [job('light'), job('huge')], reading: reading(20) }).admit.length, 1)
+  const second = job('huge')
+  const d2 = go({ waiting: [job('light', { priority: 1 }), second], reading: reading(17) })
+  assert.ok(!d2.admit.includes(second.id))
+})
+
+test('rule 5: Headroom jobs share the cores', () => {
+  const h = job('big')
+  const d = go({ waiting: [h], running: [run('light'), run('light'), run('light')] })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[h.id], 'needs 6 cores, Headroom jobs already use 3 of 8')
+  assert.equal(go({ waiting: [job('big')], running: [run('light'), run('light')] }).admit.length, 1)
+})
+
+test('rule 6: disk above the stop floor', () => {
+  const j = job('disky'), b = job('big')
+  const d = go({ waiting: [j, b], reading: reading(60, 7) })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[j.id], 'stuck: needs 60000 MB disk, 2000 MB above the stop floor even after Headroom jobs end')
+  assert.equal(d.blocked[b.id], 'stuck')
+  const queued = job('disky'), r = run('disky', { startedAt: NOW - 600_000 })
+  const d2 = go({ waiting: [queued], reading: reading(60, 64), running: [r] })
+  assert.equal(d2.blocked[queued.id], 'mac')
+  assert.deepEqual(d2.need[queued.id], { resource: 'disk', needMB: 60000, roomMB: 59000, afterMB: 119000 })
+})
+
+test('rule 7: a light verdict does not hold jobs that fit; size and disk still do', () => {
+  const h = job('heavy'), l = job('light')
+  assert.deepEqual(go({ waiting: [h, l], verdict: 'light' }).admit, [h.id, l.id])
+  assert.deepEqual(go({ waiting: [job('huge')], verdict: 'light' }).admit, [])
+  assert.deepEqual(go({ waiting: [job('disky')], verdict: 'light', reading: reading(60, 7) }).admit, [])
+})
+
+test('rule 8: forced jobs skip 3 to 7', () => {
+  const f = job('big', { force: true })
+  const d = go({ waiting: [f], verdict: 'light', reading: reading(16, 6), running: [run('heavy'), run('heavy')] })
+  assert.deepEqual(d.admit, [f.id])
+  assert.equal(d.because[f.id], 'forced')
+})
+
+test('unknown readings hold jobs', () => {
+  const l = job('light')
+  assert.equal(go({ waiting: [l], reading: { cpu: { cores: 8 }, disk: { freeGB: 50 } } }).because[l.id], 'memory free unknown')
+  assert.equal(go({ waiting: [l], reading: { memory: { totalBytes: 8e9, freePercent: 60 }, cpu: { cores: 8 } } }).because[l.id], 'disk free unknown')
+})
+
+test('expected wait', () => {
+  const r = run('heavy', { startedAt: NOW - 120_000 })
+  const a = job('heavy'), b = job('heavy'), l = job('light')
+  const waiting = [a, b, l]
+  const ctx = { waiting, running: [r, run('light', { startedAt: NOW - 30_000 })], estimates: EST, now: NOW }
+  ctx.decision = decide({ ...ctx, reading: reading(), verdict: 'go', limits: mergeLimits(defaults, { queue: { maxLight: 1 } }) })
+  assert.equal(expectedWait(a, ctx), 480)
+  assert.equal(expectedWait(b, ctx), 480 + 600)
+  assert.equal(expectedWait(l, ctx), 30)
+  const held = { ...ctx, decision: decide({ ...ctx, reading: reading(), verdict: 'stop', limits: defaults }) }
+  assert.equal(expectedWait(a, held), null)
+})
+
+test('percentiles', () => {
+  assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90), 9)
+  assert.equal(percentile([5, 1, 3], 90), 5)
+  assert.equal(percentile([], 90), null)
+  assert.equal(median([3, 1, 2]), 2)
+  assert.equal(median([4, 1, 3, 2]), 2.5)
+  assert.equal(median([null, 7]), 7)
+})
+
+test('estimates: measured from the first successful run, with its basis', () => {
+  const types = buildTypes()
+  const t = types.list.find(x => x.name === 'test-suite')
+  assert.deepEqual(estimateFor(t, []), { memMB: 1500, cpu: 4, minutes: 10, diskMB: 400, source: 'guess', runs: 0, failed: 0, basis: 'guess' })
+  assert.equal(estimateFor(t, [], { failed: 2 }).basis, 'guess (2 failed runs)')
+  const one = [{ durationS: 240, peakMB: 900, cpuS: 480, diskPeakMB: 850, diskPeakSwapMB: 300, loadAvg: 0.5 }]
+  assert.deepEqual(estimateFor(t, one), {
+    memMB: 900, cpu: 2, minutes: 4, diskMB: 550, source: 'measured', runs: 1, failed: 0, minS: null, maxS: null, load: null, diskGuessed: false, basis: '1 run',
+  })
+  const mixed = [{ durationS: 60, peakMB: 900, cpuS: 60, loadAvg: 0.8 }, { durationS: 600, peakMB: 1100, cpuS: 600, loadAvg: 4 }]
+  const m = estimateFor(t, mixed)
+  assert.equal(m.minutes, 1)
+  assert.equal(m.memMB, 1100)
+  assert.equal(m.diskMB, 400)
+  assert.equal(m.basis, '2 runs, 1m00s to 10m00s, disk a guess')
+  const loaded = estimateFor(t, mixed.map(r => ({ ...r, loadAvg: 3 })))
+  assert.equal(loaded.minutes, 5.5)
+  assert.match(loaded.basis, /measured under load/)
+  const five = [100, 200, 300, 400, 5000].map(p => ({ durationS: 10, peakMB: p, cpuS: 0, diskPeakMB: p, loadAvg: 1 }))
+  assert.equal(estimateFor(t, five.slice(0, 4)).memMB, 400)
+  assert.equal(estimateFor(t, five).memMB, 5000)
+  const ten = [...five, ...five].map((r, i) => ({ ...r, peakMB: (i + 1) * 100 }))
+  assert.equal(estimateFor(t, ten).memMB, 900)
+  assert.equal(estimateFor(t, five).cpu, 1)
+  const all = estimates(types, { 'test-suite': { projects: { code: { ok: one, failed: 1 } } }, 'rust-build': { projects: { code: { ok: [], failed: 3 } } } })
+  assert.equal(estimateOf(all, 'test-suite', 'code').source, 'measured')
+  assert.equal(estimateOf(all, 'test-suite', 'code').failed, 1)
+  assert.equal(estimateOf(all, 'rust-build', 'code').basis, 'guess (3 failed runs)')
+  assert.equal(estimateOf(all, 'other', 'code').memMB, 500)
+  assert.equal(estimateOf(all, 'test-suite', 'code').heavy, true)
+})
+
+test('estimates: per type and project; another project gets the guess, not those runs', () => {
+  const types = buildTypes()
+  const run = (durationS, peakMB) => ({ durationS, peakMB, cpuS: durationS, diskPeakMB: 50, loadAvg: 0.5 })
+  const all = estimates(types, {
+    'test-suite': { projects: { tiny: { ok: [run(11, 200)], n: 1, failed: 0 }, shop: { ok: [run(600, 1400), run(620, 1500)], n: 2, failed: 2 } } },
+    'rust-build': { projects: { app: { ok: [], n: 0, failed: 1 } } },
+  })
+  const tiny = estimateOf(all, 'test-suite', 'tiny'), big = estimateOf(all, 'test-suite', 'shop')
+  assert.equal(tiny.source, 'measured')
+  assert.equal(Math.round(tiny.minutes * 60), 11)
+  assert.equal(tiny.basis, '1 run')
+  assert.equal(big.source, 'measured')
+  assert.equal(Math.round(big.minutes * 60), 610)
+  assert.equal(big.failed, 2)
+  const other = estimateOf(all, 'test-suite', 'headroom')
+  assert.equal(other.source, 'guess')
+  assert.equal(other.minutes, 10)
+  assert.equal(other.memMB, 1500)
+  assert.equal(other.basis, 'guess (no runs in headroom yet; 3 runs elsewhere)')
+  assert.equal(estimateOf(all, 'rust-build', 'app').basis, 'guess (1 failed run)')
+  assert.equal(estimateOf(all, 'rust-build', 'web').basis, 'guess')
+  assert.equal(estimateOf(all, 'test-suite', null).basis, 'guess (no runs in this project yet; 3 runs elsewhere)')
+  const scaled = adjust(all, 2)
+  assert.equal(estimateOf(scaled, 'test-suite', 'headroom').minutes, 20)
+  assert.equal(estimateOf(scaled, 'test-suite', 'tiny').factor, 2)
+  const slow = job('heavy', { type: 'test-suite', project: 'shop', startedAt: NOW - 60_000 })
+  const fast = { ...slow, project: 'tiny' }
+  assert.equal(Math.round(remaining(slow, all, NOW)), 550)
+  assert.equal(remaining(fast, all, NOW), 0)
+})
+
+test('forecasts scale with the load, capped at 5x', () => {
+  const e = { minutes: 4, source: 'measured' }
+  assert.equal(slowdown({ cpu: { cores: 8, load: [24, 10, 8] } }), 3)
+  assert.equal(slowdown({ cpu: { cores: 8, load: [4, 10, 8] } }), 1)
+  assert.equal(slowdown({ cpu: { cores: 8, load: [80, 10, 8] } }), 5)
+  assert.equal(slowdown(null), 1)
+  const a = adjust({ x: e }, 3).x
+  assert.equal(a.minutes, 12)
+  assert.equal(forecast(a), 'about 12m00s (usual 4m00s, Mac 3.0x overbooked)')
+  assert.equal(adjust(adjust({ x: e }, 3), 2).x.minutes, 8)
+  assert.equal(forecast(adjust({ x: e }, 1).x), 'about 4m00s')
+})
+
+test('starvation: a heavy job kept waiting by the queue holds later light jobs', () => {
+  const patient = job('big', { queueWaitedS: 400 }), l = job('light')
+  const d = go({ waiting: [patient, l], running: [run('heavy')] })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[l.id], 'a heavy big job has waited 7m for its turn, later light jobs let it go first')
+  assert.equal(d.blocked[l.id], 'queue')
+  const early = job('light', { priority: 1 })
+  assert.deepEqual(go({ waiting: [patient, early], running: [run('heavy')] }).admit, [early.id])
+  const fresh = job('big', { queueWaitedS: 100 }), l2 = job('light')
+  assert.deepEqual(go({ waiting: [fresh, l2], running: [run('heavy')] }).admit, [l2.id])
+  const held = job('big', { queueWaitedS: 900 }), l3 = job('light')
+  assert.deepEqual(go({ waiting: [held, l3], verdict: 'light' }).admit, [held.id, l3.id])
+})
+
+const healthy = (freeGB = 50) => ({
+  memory: { totalBytes: 8589934592, freePercent: 60, pressureLevel: 1, swapUsedMB: 100, swapTotalMB: 1024 },
+  cpu: { cores: 8, load: [2, 2, 2], perCore: 0.25 },
+  disk: { freeGB },
+  battery: { present: false },
+  thermal: { speedLimit: null },
+  network: { defaultRoute: true },
+  processes: {},
+})
+const min = 60_000
+
+test('trend: steady disk stays go', () => {
+  const history = [{ at: NOW - 9 * min, freeGB: 50.4 }, { at: NOW - 5 * min, freeGB: 50.2 }]
+  assert.deepEqual(judge(healthy(50), defaults, { history, now: NOW }), { verdict: 'go', reasons: [] })
+  assert.deepEqual(judge(healthy(50), defaults, { history: [{ at: NOW - 20 * min, freeGB: 60 }], now: NOW }).verdict, 'go')
+})
+
+test('trend: falling disk is light', () => {
+  const history = [{ at: NOW - 9 * min, freeGB: 51.5 }, { at: NOW - 4 * min, freeGB: 51 }]
+  assert.deepEqual(judge(healthy(50), defaults, { history, now: NOW }), { verdict: 'light', reasons: ['disk fell 1.5 GB in 10 min'] })
+})
+
+test('trend: a fall that reaches the floor soon is stop', () => {
+  const history = [{ at: NOW - 5 * min, freeGB: 25 }]
+  assert.deepEqual(judge(healthy(17), defaults, { history, now: NOW }), { verdict: 'stop', reasons: ['disk fell 8 GB in 10 min, 5 GB floor in 8 min at this rate'] })
+  assert.deepEqual(diskFall(17, history, NOW), { gb: 8, minutes: 5 })
+  assert.equal(diskFall(null, history, NOW), null)
+})
+
+test('cpu overload rules', () => {
+  const cpu = load => ({ ...healthy(), cpu: { cores: 8, load, perCore: Math.round((load[0] / 8) * 100) / 100 } })
+  assert.deepEqual(judge(cpu([24, 10, 8]), defaults), { verdict: 'light', reasons: ['load 24 on 8 cores'] })
+  assert.deepEqual(judge(cpu([56, 20, 10]), defaults), {
+    verdict: 'light', reasons: ['cpu overbooked 7.0x (load 56 on 8 cores): runs will be several times slower, expect timeouts and false test failures'],
+  })
+  assert.deepEqual(judge(cpu([10, 36.8, 20]), defaults), { verdict: 'light', reasons: ['cpu overbooked 4.6x for 5 minutes: anything started now will crawl', 'load 10 on 8 cores'] })
+  assert.equal(judge(cpu([60, 30, 30]), defaults).verdict, 'light')
+  assert.equal(judge(cpu([2, 40, 2]), mergeLimits(defaults, { light: { load5PerCore: 6 } })).verdict, 'go')
+})
+
+test('spinning processes are a note that leaves the verdict alone', () => {
+  assert.deepEqual(judge({ ...healthy(), leftovers: { spinningCount: 2 } }, defaults), { verdict: 'go', reasons: ['note: 2 processes spinning for over 10 min (headroom procs)'] })
+  assert.deepEqual(judge({ ...healthy(), leftovers: { spinningCount: 0 } }, defaults), { verdict: 'go', reasons: [] })
+})
+
+test('battery: a job runs only if minutes left cover it plus the stop floor', () => {
+  const bat = m => ({ ...reading(), battery: { present: true, state: 'discharging', percent: 38, minutesRemaining: m } })
+  const a = job('heavy')
+  assert.deepEqual(go({ waiting: [a], reading: bat(60) }).admit, [a.id])
+  const b = job('heavy')
+  const d = go({ waiting: [b], reading: bat(35) })
+  assert.deepEqual(d.admit, [])
+  assert.equal(d.because[b.id], 'battery 35 min left, needs 10 + 30 min floor')
+  assert.equal(d.blocked[b.id], 'mac')
+  const c = job('heavy', { force: true })
+  assert.deepEqual(go({ waiting: [c], reading: bat(35) }).admit, [c.id])
+})
+
+test('battery hold setting: heavy jobs wait below the chosen percent, light jobs do not', () => {
+  const limits = mergeLimits(defaults, { hold: { batteryPercent: 40 } })
+  const r = { ...reading(), battery: { present: true, state: 'discharging', percent: 35, minutesRemaining: 300 } }
+  const h = job('heavy'), l = job('light')
+  const d = decide({ reading: r, verdict: 'go', estimates: EST, limits, now: NOW, waiting: [h, l], running: [] })
+  assert.deepEqual(d.admit, [l.id])
+  assert.equal(d.because[h.id], 'battery 35%, heavy work held below 40% (your setting)')
+  assert.deepEqual(go({ waiting: [job('heavy')], reading: r }).admit.length, 1)
+})
+
+test('incident 944: a stuck heavy job at the head lets later jobs that fit start', () => {
+  const xcode = job('big', { queueWaitedS: 3110 }), l = job('light'), h = job('heavy')
+  const d = go({ waiting: [xcode, l, h], verdict: 'light', reading: reading(40) })
+  assert.deepEqual(d.admit, [l.id, h.id])
+  assert.equal(d.blocked[xcode.id], 'stuck')
+  assert.equal(d.because[xcode.id], 'stuck: needs 2500 MB, room for 2048 MB even after Headroom jobs end')
+  assert.deepEqual(d.need[xcode.id], { resource: 'memory', needMB: 2500, roomMB: 2048, afterMB: 2048 })
+  const ctx = { waiting: [xcode, l, h], running: [], estimates: EST, decision: d, now: NOW }
+  assert.equal(expectedWait(xcode, ctx), null)
+  const busy = go({ waiting: [xcode, job('light'), job('heavy')], verdict: 'light', reading: reading(40), running: [run('light')] })
+  assert.equal(busy.blocked[xcode.id], 'stuck')
+  assert.equal(busy.admit.length, 2)
+})
+
+test('incident 944: a stuck job sets no starvation; a merely queued one still does', () => {
+  const stuck = job('big', { queueWaitedS: 900 }), l = job('light')
+  assert.deepEqual(go({ waiting: [stuck, l], reading: reading(40), running: [run('light')] }).admit, [l.id])
+  const queued = job('big', { queueWaitedS: 900 }), l2 = job('light'), h2 = job('heavy')
+  const d = go({ waiting: [queued, l2, h2], reading: reading(42), running: [run('light')] })
+  assert.equal(d.blocked[queued.id], 'queue')
+  assert.deepEqual(d.admit, [])
+  assert.match(d.because[l2.id], /^a heavy big job has waited 15m for its turn/)
+  assert.equal(d.because[h2.id], 'behind an earlier heavy job')
+  const ramp = run('light', { startedAt: NOW - 10_000 })
+  const q2 = job('big', { queueWaitedS: 900 })
+  assert.equal(go({ waiting: [q2], reading: reading(46), running: [ramp] }).blocked[q2.id], 'queue')
+})
+
+test('memory holders: top 3 outside Headroom jobs, with the owning session when known', () => {
+  const rows = [
+    { pid: 10, ppid: 1, rssMB: 300, name: 'claude' },
+    { pid: 11, ppid: 10, rssMB: 20, name: 'zsh' },
+    { pid: 12, ppid: 11, rssMB: 30, name: 'node' },
+    { pid: 13, ppid: 12, rssMB: 1800, name: 'swift-frontend' },
+    { pid: 14, ppid: 11, rssMB: 900, name: 'node' },
+  ]
+  const groups = [{ name: 'swift-frontend', mb: 1800 }, { name: 'Simulator', mb: 1400 }, { name: 'node', mb: 1300 }, { name: 'claude', mb: 300 }]
+  const sessions = [{ sid: 'abcdef1234567890', ppids: [10], project: 'ios', lastT: 1 }]
+  const list = memHolders({ groups, rows, jobs: [{ pid: 12, childPid: 13 }], sessions })
+  assert.deepEqual(list, [
+    { name: 'Simulator', mb: 1400, session: null, project: null },
+    { name: 'node', mb: 900, session: 'abcdef12', project: 'ios' },
+    { name: 'node', mb: 370, session: null, project: null },
+  ])
+  assert.deepEqual(memHolders({ groups, rows, jobs: [], sessions: [] })[0], { name: 'swift-frontend', mb: 1800, session: null, project: null })
+})
