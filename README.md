@@ -50,8 +50,6 @@ Set up Headroom for me by following https://github.com/BuildBias/headroom/blob/m
 curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh
 ```
 
-Update: run it again. Remove: `curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall`
-
 ### Homebrew
 
 ```sh
@@ -74,6 +72,12 @@ Start a new session.
 ```sh
 git clone https://github.com/BuildBias/headroom.git
 sh headroom/app/build.sh && open headroom/app/build/Headroom.app
+```
+
+### Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall
 ```
 
 ## Use
