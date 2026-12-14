@@ -4,6 +4,17 @@
 
 <p align="center"><b>Run as much as your Mac can handle.</b></p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-Apple_silicon-f5f5f2?style=for-the-badge&labelColor=24292e" alt="macOS, Apple silicon">
+  <a href="https://claude.com/claude-code"><img src="https://img.shields.io/badge/Claude_Code-plugin-D97757?style=for-the-badge&logo=claude&logoColor=white&labelColor=24292e" alt="Claude Code plugin"></a>
+  <img src="https://img.shields.io/badge/Codex-hooks-f5f5f2?style=for-the-badge&labelColor=24292e" alt="Codex hooks">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/BuildBias/headroom?style=for-the-badge&label=License&labelColor=24292e&color=22c55e" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#let-your-agent-do-it"><img src="https://img.shields.io/badge/Set_up_with_your_agent-%E2%86%92-ff8a00?style=for-the-badge&labelColor=141414" alt="Set up with your agent"></a>
+</p>
+
 <p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar panel: running, queued and stuck jobs"></p>
 
 Coding agents start tests, builds and browsers side by side. Too many at once and the Mac runs out of memory: swap,
@@ -25,6 +36,25 @@ and holds heavy work until it fits.
 - Claude Code or Codex
 
 ## Install
+
+### Let your agent do it
+
+Tell Claude Code or Codex:
+
+```text
+Set up Headroom for me by following https://github.com/BuildBias/headroom/blob/main/SETUP.md
+```
+
+### Claude Code plugin
+
+```sh
+claude plugin marketplace add BuildBias/headroom
+claude plugin install headroom@headroom
+```
+
+Start a new session.
+
+### Manual
 
 ```sh
 git clone https://github.com/BuildBias/headroom.git
@@ -74,7 +104,7 @@ Guesses until a project has its own runs; then measured.
 
 ## Configure
 
-`headroom.config.json` beside `headroom.mjs` (or the file in `HEADROOM_CONFIG`):
+`~/Library/Application Support/Headroom/headroom.config.json`, else beside `headroom.mjs` (or the file in `HEADROOM_CONFIG`):
 
 ```json
 {

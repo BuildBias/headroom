@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { readAll } from './lib/read.mjs'
 import { judge } from './lib/verdict.mjs'
@@ -9,7 +10,7 @@ import { decide, expectedWait } from './lib/admit.mjs'
 import { estimateOf, forecast, projectKey } from './lib/estimate.mjs'
 import { instantFails, loadEstimates, open, queue, reading, rows, stateDir, sweep, tmpRoot, tx, verdictLine } from './lib/store.mjs'
 import { run as headroomRun, slowNote, step } from './lib/run.mjs'
-import { answer, hookSees, installText } from './lib/hook.mjs'
+import { answer, hookConfig, hookSees, installText, mergeHooks } from './lib/hook.mjs'
 import { diskEffect, instantHereText, lastText, ledgerText, procList, typeSummary } from './lib/report.mjs'
 import { active, checkNote, cleanSession, listLine, noteJson, noteLines, post, remove, scope, touch, writeFile } from './lib/notes.mjs'
 import { agentList, boardData, sessionRows } from './lib/board.mjs'
@@ -45,7 +46,9 @@ const USAGE = `usage: node headroom.mjs <command>
   view [--port N] [--stay]
                     a live page on 127.0.0.1 (port 4700): the Mac's resources, Headroom's jobs, what eats the most; read-only, stops after 15 min unused
   hook              PreToolUse hook: reads the agent's JSON on stdin, denies heavy commands with a headroom run line
-  install --print   print the hook settings for Claude Code and Codex; writes nothing`
+  install --print [claude|codex] [--into FILE [--remove]]
+                    print the hook settings for Claude Code and Codex; with an agent, its JSON only;
+                    --into: FILE with Headroom's hooks merged in (--remove: taken out); writes nothing`
 
 const CODES = { go: 0, light: 10, stop: 20 }
 const PRESSURE = { 1: 'normal', 2: 'warning', 4: 'critical' }
@@ -382,8 +385,22 @@ if (cmd === 'status' || cmd === 'check') {
     serve({ port: +port, stay: flags.includes('--stay'), limits, types })
   }
 } else if (cmd === 'install') {
-  if (flags.includes('--print')) console.log(installText())
-  else fail('install only prints: use node headroom.mjs install --print')
+  const agent = ['claude', 'codex'].find(a => flags.includes(a))
+  const at = flags.indexOf('--into')
+  if (!flags.includes('--print')) fail('install only prints: use node headroom.mjs install --print')
+  else if (at >= 0 && (!agent || !flags[at + 1])) fail('install --print --into needs an agent and a file: install --print codex --into ~/.codex/hooks.json')
+  else if (!agent) console.log(installText())
+  else if (at < 0) console.log(JSON.stringify(hookConfig(undefined, agent), null, 2))
+  else {
+    let current = {}
+    try {
+      if (existsSync(flags[at + 1])) current = JSON.parse(readFileSync(flags[at + 1], 'utf8') || '{}')
+    } catch (e) {
+      current = null
+      fail(`${flags[at + 1]} is not valid JSON: ${e.message}`)
+    }
+    if (current) console.log(JSON.stringify(mergeHooks(current, flags.includes('--remove') ? { hooks: {} } : hookConfig(undefined, agent)), null, 2))
+  }
 } else {
   console.log(USAGE)
   process.exitCode = !cmd || cmd === '--help' || cmd === '-h' || cmd === 'help' ? 0 : 2

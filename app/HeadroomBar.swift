@@ -4,13 +4,22 @@ import ServiceManagement
 
 func findHeadroomDir() -> String {
   let fm = FileManager.default
+  let env = ProcessInfo.processInfo.environment
+  let home = fm.homeDirectoryForCurrentUser.path
   let has = { (dir: String) in fm.fileExists(atPath: "\(dir)/headroom.mjs") }
-  if let env = ProcessInfo.processInfo.environment["HEADROOM_DIR"], has(env) { return env }
+  if let dir = env["HEADROOM_DIR"], has(dir) { return dir }
   var url = Bundle.main.bundleURL.deletingLastPathComponent()
   while url.path != "/" {
     if has(url.path) { UserDefaults.standard.set(url.path, forKey: "headroomDir"); return url.path }
     url = url.deletingLastPathComponent()
   }
+  let plugins = env["CLAUDE_CODE_PLUGIN_CACHE_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "\(home)/.claude/plugins"
+  let cache = "\(plugins)/cache/headroom/headroom"
+  let cached = ((try? fm.contentsOfDirectory(atPath: cache)) ?? [])
+    .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+    .map { "\(cache)/\($0)" }
+    .filter { !fm.fileExists(atPath: "\($0)/.orphaned_at") }
+  for dir in cached + ["\(home)/.headroom/headroom"] where has(dir) { return dir }
   if let saved = UserDefaults.standard.string(forKey: "headroomDir"), has(saved) { return saved }
   return Bundle.main.bundleURL.deletingLastPathComponent().path
 }
@@ -38,7 +47,7 @@ func findNode() -> String? {
   return (["/opt/homebrew/bin/node", "/usr/local/bin/node"] + versions).first { fm.isExecutableFile(atPath: $0) }
 }
 
-let headroomDir = findHeadroomDir()
+var headroomDir = findHeadroomDir()
 let nodePath = findNode()
 
 struct Vitals { var mem: Double; var memLevel: Int; var cpu: Double; var cpuLevel: Int; var disk: Double; var diskLevel: Int }
@@ -270,15 +279,25 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   @objc func toggleTop() { onTop.toggle() }
-  static let configURL = URL(fileURLWithPath: "\(headroomDir)/headroom.config.json")
+  static var configURL: URL {
+    let env = ProcessInfo.processInfo.environment
+    if let c = env["HEADROOM_CONFIG"], !c.isEmpty { return URL(fileURLWithPath: c) }
+    let state = env["HEADROOM_STATE"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Headroom")
+    let inState = state.appendingPathComponent("headroom.config.json")
+    let beside = URL(fileURLWithPath: "\(headroomDir)/headroom.config.json")
+    let fm = FileManager.default
+    return !fm.fileExists(atPath: inState.path) && fm.fileExists(atPath: beside.path) ? beside : inState
+  }
   static func holdPercent() -> Int? {
     guard let d = try? Data(contentsOf: configURL), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
           let h = j["hold"] as? [String: Any], let v = h["batteryPercent"] as? Int else { return nil }
     return v
   }
   @objc func setHold(_ sender: NSMenuItem) {
+    let url = HeadroomBar.configURL
     var j: [String: Any] = [:]
-    if let d = try? Data(contentsOf: HeadroomBar.configURL) {
+    if let d = try? Data(contentsOf: url) {
       guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { NSSound.beep(); return }
       j = o
     }
@@ -286,9 +305,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     h["batteryPercent"] = sender.tag == 0 ? NSNull() : sender.tag
     j["hold"] = h
     guard let out = try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys]) else { return }
-    let tmp = HeadroomBar.configURL.appendingPathExtension("tmp")
-    do { try out.write(to: tmp); _ = try FileManager.default.replaceItemAt(HeadroomBar.configURL, withItemAt: tmp) } catch {
-      do { try FileManager.default.moveItem(at: tmp, to: HeadroomBar.configURL) } catch { NSSound.beep() }
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let tmp = url.appendingPathExtension("tmp")
+    do { try out.write(to: tmp); _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp) } catch {
+      do { try FileManager.default.moveItem(at: tmp, to: url) } catch { NSSound.beep() }
     }
   }
   @objc func toggleLogin() {
@@ -299,6 +319,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc func openBrowser() { if let u = base { NSWorkspace.shared.open(u) } }
 
   func startServer() {
+    headroomDir = findHeadroomDir()
     let p = Process()
     if let node = nodePath { p.executableURL = URL(fileURLWithPath: node); p.arguments = ["\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
     else { p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["node", "\(headroomDir)/headroom.mjs", "view", "--port", "0"] }

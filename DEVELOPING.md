@@ -5,10 +5,13 @@
 - `headroom.mjs`: the CLI; parses flags, calls `lib/`.
 - `hooks/pretool.sh`: PreToolUse hook; keyword check in shell built-ins, then `headroom hook`.
 - `hooks/session-start.sh`: tells a new session about Headroom, last verdict, notes.
-- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `state/events/`.
+- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `events/` in the state folder.
+- `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
+- `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
+- `SETUP.md`: setup steps for a user's coding agent.
 - `app/`: Swift menu bar app (`HeadroomBar.swift`, `Info.plist`, `build.sh`).
 - `test/`: `node:test` files; `cases.mjs` holds shared fixtures.
-- `state/`: SQLite (`headroom.db`) and small text files; created at run time, never committed.
+- State folder: `~/Library/Application Support/Headroom` (`HEADROOM_STATE` overrides); SQLite (`headroom.db`) and small text files.
 
 | lib file | role |
 | --- | --- |
@@ -18,8 +21,9 @@
 | `format.mjs` | spans, sizes, job names |
 | `hints.mjs` | remembers the agent's description for a command |
 | `holders.mjs` | top memory users outside Headroom |
-| `hook.mjs` | PreToolUse answer, `HOOK_KEYWORDS`, `install --print` text |
+| `hook.mjs` | PreToolUse answer, `HOOK_KEYWORDS`, hook config for `install --print` and `hooks/hooks.json` |
 | `limits.mjs` | every number; loads `headroom.config.json` |
+| `paths.mjs` | state folder, config file lookup |
 | `measure.mjs` | swap size, temp folder walk, `du`, quiet stretches |
 | `notes.mjs` | notes board |
 | `now.mjs` | command names written by `pretool.sh` |
@@ -62,15 +66,16 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 
 - Defaults: `defaults` in `lib/limits.mjs` (`stop`, `light`, `queue`, `hold`).
 - Overrides: `headroom.config.json`, merged per section by `mergeLimits`.
+- Config file: `HEADROOM_CONFIG`, else the state folder, else beside `headroom.mjs`; the first found wins.
 - Limits follow measurements: change a number with the run data that shows why.
 
 ## Menu bar app
 
 - `sh app/build.sh` builds `app/build/Headroom.app` (swiftc, ad-hoc signed).
-- Finds the tool folder: `HEADROOM_DIR`, else up from the app to `headroom.mjs`.
+- Finds the tool folder: `HEADROOM_DIR`, up from the app, newest Claude plugin cache, `~/.headroom/headroom`.
 - Finds node: `HEADROOM_NODE`, login shell `PATH`, Homebrew, `/usr/local`, newest nvm.
 - Runs `headroom view --port 0` and shows the page in a panel.
-- Battery hold menu writes `hold.batteryPercent` to `headroom.config.json`.
+- Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.
 
 ## Tests
 

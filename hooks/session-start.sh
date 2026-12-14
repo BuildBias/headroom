@@ -4,7 +4,7 @@ case $0 in
   *) dir=. ;;
 esac
 root=$(cd "$dir/.." 2>/dev/null && pwd -P) || exit 0
-state=${HEADROOM_STATE:-$root/state}
+state=${HEADROOM_STATE:-$HOME/Library/Application Support/Headroom}
 headroom="node \"$root/headroom.mjs\""
 echo "Headroom is active: it tells the agents on this Mac what they can run now and what runs cost, and queues heavy work so memory and disk do not run out."
 echo "Run heavy commands (tests, builds, sweeps, benches) through: $headroom run -- <command> (it reports time, memory, CPU, disk and files left behind)."

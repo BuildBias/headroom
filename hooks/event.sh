@@ -1,8 +1,4 @@
 #!/bin/bash
-case $0 in
-  */*) dir=${0%/*} ;;
-  *) dir=. ;;
-esac
 if [ -n "$BASH_VERSION" ]; then
   {
     eh= er= et= ev= ex= es= ek= v=
@@ -48,8 +44,8 @@ if [ -n "$BASH_VERSION" ]; then
           case $v in ''|?????????????*) ;; *) ex="$ex d=$v" ;; esac
           [ "$ev" = PostToolUseFailure ] && ex="$ex f=1"
           eh= et=
-          ed=${HEADROOM_STATE:-$dir/../state}/events
-          [ -d "$ed" ] || mkdir "$ed"
+          ed=${HEADROOM_STATE:-$HOME/Library/Application Support/Headroom}/events
+          [ -d "$ed" ] || mkdir -p "$ed"
           ef=$ed/$es
           { PS4='\D{%s} $PPID $ev	'; set -x; : $ex; } 2>>"$ef"
           { set +x; } 2>/dev/null

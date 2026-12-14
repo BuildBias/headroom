@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "headroom",
+  "description": "Shows every coding agent the memory, CPU, disk and battery left, and holds heavy work until it fits.",
+  "owner": {
+    "name": "BuildBias",
+    "url": "https://github.com/BuildBias"
+  },
+  "plugins": [
+    {
+      "name": "headroom",
+      "description": "Shows every coding agent the memory, CPU, disk and battery left, and holds heavy work until it fits.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
