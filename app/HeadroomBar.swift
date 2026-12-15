@@ -203,7 +203,18 @@ struct BarState: Equatable {
                           elapsed: num(j["elapsedS"]) ?? 0, usual: num(j["usualS"]) ?? 0, overdue: overdue,
                           quiet: (num(j["quietSeconds"]) ?? 0) > 0), i))
     }
-    st.running = jobs.count
+    var plain: [(BarJob, Int)] = []
+    for a in s["agents"] as? [[String: Any]] ?? [] {
+      var cmds = a["commands"] as? [[String: Any]] ?? []
+      for sub in a["subagents"] as? [[String: Any]] ?? [] { cmds += sub["commands"] as? [[String: Any]] ?? [] }
+      for c in cmds where c["headroom"] == nil || c["headroom"] is NSNull {
+        if c["loop"] as? Bool == true { continue }
+        guard let n = c["name"] as? String, !n.isEmpty else { continue }
+        plain.append((BarJob(kind: "other", heavy: false, label: n, elapsed: num(c["ageS"]) ?? 0, usual: 0, overdue: false, quiet: false), jobs.count + plain.count))
+      }
+    }
+    st.running = jobs.count + plain.count
+    if jobs.isEmpty { jobs = plain }
     st.job = jobs.sorted { a, b in
       if a.0.heavy != b.0.heavy { return a.0.heavy }
       if a.0.elapsed != b.0.elapsed { return a.0.elapsed > b.0.elapsed }
