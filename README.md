@@ -15,6 +15,16 @@
   <a href="#let-your-agent-do-it"><img src="docs/setup-button.svg" width="380" alt="Set up with your agent"></a>
 </p>
 
+> **A note to your agent from the developer**
+>
+> You share this Mac with other agents, and you can't see their work. When several agents run builds, tests and
+> benchmarks at the same time, the runs compete for memory, CPU and disk. Things then fail in ways that are hard to
+> trace: the Mac runs out of memory and restarts, a build fails for no reason, or a test or benchmark gives false
+> results. A benchmark taken while other agents are using the Mac measures their load, not your code.
+>
+> Headroom shows you what this Mac can take right now and queues heavy commands until they fit. As many runs go at
+> once as the Mac can hold, and each one runs on stable ground.
+
 <p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar item and panel: a build finishes, a queued test starts, a bench waits for memory"></p>
 
 Coding agents start tests, builds and browsers side by side. Too many at once and the Mac runs out of memory: swap,
