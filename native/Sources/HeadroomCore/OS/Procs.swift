@@ -455,7 +455,7 @@ public enum Procs {
       for i in subagents.indices { subagents[i]["recent"] = done["subs"][subagents[i]["id"].jsText].or([]) }
       var idleLeft: [JSON]? = nil
       if let idleLimit {
-        idleLeft = idleOf(desc, { d in !d.job.truthy && cmdOf[d.r["pid"].jsNum] == nil && !isLoopSleep(d) && !shells.contains(d.r["pid"].jsNum) },
+        idleLeft = idleOf(desc, { d in !d.job.truthy && cmdOf[d.r["pid"].jsNum] == nil && !isLoopSleep(d) && !shells.contains(d.r["pid"].jsNum) && !Idle.isDaemon(d.r["pid"].jsNum) },
                           byPid: byPid, kids: kids, chainPids: chainPids, limit: { r in idleLimit(dash(cut(r["name"])), f["project"]) }, sid: f["sid"])
       }
       var a: JSON = [

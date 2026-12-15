@@ -156,6 +156,12 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     #expect(Idle.parseListen("p12\nf3\np40\n") == [12, 40])
   }
 
+  @Test("idle: processes started as daemons are never leftovers") func daemons() {
+    #expect(Idle.isDaemon(9_000_001, args: { _ in "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run" }))
+    #expect(!Idle.isDaemon(9_000_002, args: { _ in "/usr/bin/tail -f out.log" }))
+    #expect(!Idle.isDaemon(9_000_003, args: { _ in nil }))
+  }
+
   @Test("idle: limit is overdueFactor x the type's usual minutes, floored at overdueMinSeconds") func limit() {
     let q = defaults["queue"]
     #expect(Idle.idleLimit("upload-symbols", "P", types: types, queue: q) == max(q["overdueMinSeconds"].jsNum, q["overdueFactor"].jsNum * 2 * 60))
@@ -183,6 +189,10 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     var later = ctx
     later.at = T0 + 401000
     #expect(try Idle.tellIdle(db, later) == [])
+    var drift = ctx
+    drift.at = T0 + 404000
+    drift.rows = second.map { r in var r = r; r["start"] = .null; return r }
+    #expect(try Idle.tellIdle(db, drift) == [])
     db.close()
     let file = state + "/tell/" + SID
     let lines = readText(file) ?? ""

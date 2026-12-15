@@ -111,6 +111,27 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
 
   static let unsafeName = re("[^\\w.+-]", "g")
 
+  nonisolated(unsafe) static var daemonCache: [Double: Bool] = [:]
+  static let daemonLock = NSLock()
+
+  public static func argsText(_ pid: Double) -> String? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
+    var size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return nil }
+    return String(decoding: buf[4..<size].map { $0 == 0 ? 32 : $0 }, as: UTF8.self)
+  }
+
+  public static func isDaemon(_ pid: Double, args: (Double) -> String? = argsText) -> Bool {
+    daemonLock.lock()
+    defer { daemonLock.unlock() }
+    if let v = daemonCache[pid] { return v }
+    let v = (args(pid) ?? "").contains("--daemon")
+    daemonCache[pid] = v
+    return v
+  }
+
   public static func tellLine(_ x: JSON) -> String {
     "headroom: your leftover \(unsafeName.replace(x["name"].jsText, "?").jsSlice(0, 40)) (pid \(x["pid"])) idle \(Format.span(x["idleS"])); stop it if it's yours"
   }
@@ -157,12 +178,14 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
   public static func tellIdle(_ db: Database, _ c: TellCtx) throws -> [JSON] {
     try ensure(db)
     let floor = c.limits["queue"]["overdueMinSeconds"].jsNum
-    let told = Set(try db.prepare("SELECT pid, start FROM told").all().map { "\($0["pid"]):\($0["start"])" })
+    var toldAt: [Double: [Double]] = [:]
+    for r in try db.prepare("SELECT pid, start FROM told").all() { toldAt[r["pid"].jsNum, default: []].append(r["start"].jsNum) }
+    let slack = c.limits["queue"]["pollSeconds"].jsNum
     func startOf(_ r: JSON) -> Double { r["start"].asDouble ?? jsRound(c.at / 1000 - r["ageS"].jsNum) }
-    func key(_ pid: JSON, _ start: Double) -> String { "\(pid):\(jsNumber(start))" }
+    func wasTold(_ pid: JSON, _ start: Double) -> Bool { (toldAt[pid.jsNum] ?? []).contains { abs($0 - start) <= slack } }
     let rooted = shellRooted(c.rows)
     let fresh = c.rows.filter { r in
-      r["idleS"].jsNum >= floor && !r["listen"].truthy && !Procs.SHELLS.contains(Procs.cut(r["name"])) && !told.contains(key(r["pid"], startOf(r))) && rooted(r)
+      r["idleS"].jsNum >= floor && !r["listen"].truthy && !Procs.SHELLS.contains(Procs.cut(r["name"])) && !wasTold(r["pid"], startOf(r)) && !isDaemon(r["pid"].jsNum) && rooted(r)
     }
     let live = Set(c.rows.map { $0["pid"].jsNum })
     for r in try db.prepare("SELECT pid FROM told").all() where !live.contains(r["pid"].jsNum) {
@@ -182,8 +205,9 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
       for x in a["idleLeft"].array {
         guard let sid = x["sid"].asString, SID.test(sid) else { continue }
         let start = startOf(x)
-        if told.contains(key(x["pid"], start)) { continue }
+        if wasTold(x["pid"], start) { continue }
         if try add.run(.string(sid), x["pid"], .number(start), .number(c.at)).changes == 0 { continue }
+        toldAt[x["pid"].jsNum, default: []].append(start)
         try mkdirp(tellDir)
         let line = tellLine(x)
         let path = joinPath(tellDir, sid)
