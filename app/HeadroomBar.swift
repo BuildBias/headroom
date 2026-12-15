@@ -286,6 +286,18 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     hold.submenu = sub
     m.addItem(hold)
+    let margin = NSMenuItem(title: "Memory Margin", action: nil, keyEquivalent: "")
+    let msub = NSMenu()
+    let mcur = HeadroomBar.marginPercent()
+    for v in [0, 10, 15, 25] {
+      let it = NSMenuItem(title: "\(v)%", action: #selector(setMargin(_:)), keyEquivalent: "")
+      it.tag = v
+      it.target = self
+      it.state = mcur == v ? .on : .off
+      msub.addItem(it)
+    }
+    margin.submenu = msub
+    m.addItem(margin)
     let browser = NSMenuItem(title: "Open in Browser", action: #selector(openBrowser), keyEquivalent: "")
     browser.target = self
     browser.isEnabled = base != nil
@@ -313,6 +325,29 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return !fm.fileExists(atPath: inState.path) && fm.fileExists(atPath: beside.path) ? beside : inState
   }
   static let stopFloor = 20
+  static let marginDefault = 15
+  static func marginPercent() -> Int {
+    guard let d = try? Data(contentsOf: configURL), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let q = j["queue"] as? [String: Any], let v = q["reserveFreePercent"] as? Int else { return marginDefault }
+    return v
+  }
+  @objc func setMargin(_ sender: NSMenuItem) {
+    let url = HeadroomBar.configURL
+    var j: [String: Any] = [:]
+    if let d = try? Data(contentsOf: url) {
+      guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { NSSound.beep(); return }
+      j = o
+    }
+    var q = j["queue"] as? [String: Any] ?? [:]
+    if sender.tag == HeadroomBar.marginDefault { q.removeValue(forKey: "reserveFreePercent") } else { q["reserveFreePercent"] = sender.tag }
+    if q.isEmpty { j.removeValue(forKey: "queue") } else { j["queue"] = q }
+    guard let out = try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys]) else { return }
+    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let tmp = url.appendingPathExtension("tmp")
+    do { try out.write(to: tmp); _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp) } catch {
+      do { try FileManager.default.moveItem(at: tmp, to: url) } catch { NSSound.beep() }
+    }
+  }
   static func holdPercent() -> Int? {
     guard let d = try? Data(contentsOf: configURL), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
           let h = j["hold"] as? [String: Any], let v = h["batteryPercent"] as? Int else { return nil }
