@@ -277,7 +277,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let hold = NSMenuItem(title: "Hold Heavy Work on Battery", action: nil, keyEquivalent: "")
     let sub = NSMenu()
     let current = HeadroomBar.holdPercent()
-    for v in [0, 20, 30, 40, 50] {
+    for v in [0, 5, 10, 20, 30, 40, 50] {
       let it = NSMenuItem(title: v == 0 ? "Off" : "Below \(v)%", action: #selector(setHold(_:)), keyEquivalent: "")
       it.tag = v
       it.target = self
@@ -312,6 +312,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let fm = FileManager.default
     return !fm.fileExists(atPath: inState.path) && fm.fileExists(atPath: beside.path) ? beside : inState
   }
+  static let stopFloor = 20
   static func holdPercent() -> Int? {
     guard let d = try? Data(contentsOf: configURL), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
           let h = j["hold"] as? [String: Any], let v = h["batteryPercent"] as? Int else { return nil }
@@ -327,6 +328,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var h = j["hold"] as? [String: Any] ?? [:]
     h["batteryPercent"] = sender.tag == 0 ? NSNull() : sender.tag
     j["hold"] = h
+    var st = j["stop"] as? [String: Any] ?? [:]
+    if sender.tag > 0 && sender.tag < HeadroomBar.stopFloor { st["batteryPercent"] = sender.tag } else { st.removeValue(forKey: "batteryPercent") }
+    if st.isEmpty { j.removeValue(forKey: "stop") } else { j["stop"] = st }
     guard let out = try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys]) else { return }
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let tmp = url.appendingPathExtension("tmp")
