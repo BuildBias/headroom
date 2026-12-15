@@ -7,6 +7,8 @@ public enum Admit {
     Estimate.estimateOf(estimates, j["type"].jsText, j["project"], shape: j["shape"].asString).or(FALLBACK)
   }
 
+  public static func isBench(_ j: JSON) -> Bool { j["type"].asString == "bench" }
+
   public static func inLine(_ a: JSON, _ b: JSON) -> Double {
     let p = b["priority"].or(0).jsNum - a["priority"].or(0).jsNum
     if p != 0 && !p.isNaN { return p }
@@ -39,12 +41,14 @@ public enum Admit {
     var heavyN = running.filter { $0["heavy"].truthy }.count
     var lightN = running.count - heavyN
     var cpu = running.reduce(0.0) { $0 + est($1)["cpu"].jsNum }
-    var heavyHeld = false, alone = false
+    let perCore = limits["light"]["overbookedPerCore"].asDouble ?? 1
+    var heavyHeld = false, alone = false, benchOn = running.contains(where: isBench)
     var starved: JSON? = nil
     func take(_ j: JSON, _ why: String) {
       admit.append(j["id"])
       because[j["id"].jsText] = .string(why)
       if j["heavy"].truthy { heavyN += 1 } else { lightN += 1 }
+      if isBench(j) { benchOn = true }
       cpu += est(j)["cpu"].jsNum
       if room != nil { room! -= est(j)["memMB"].jsNum }
     }
@@ -55,13 +59,15 @@ public enum Admit {
       let heavy = j["heavy"].truthy
       if j["force"].truthy { take(j, "forced"); continue }
       var why: String? = nil, kind = "queue", size = false
-      let maxHeavy = q["maxHeavy"].jsNum, maxLight = q["maxLight"].jsNum
+      let bench = isBench(j)
       let eDisk = e["diskMB"].jsNum, eMem = e["memMB"].jsNum, eCpu = e["cpu"].jsNum
       if alone { why = "a job too big to share is running alone" }
       else if !heavy, let s = starved { why = "a heavy \(s["type"]) job has waited \(Format.roughSpan(s["queueWaitedS"])) for its turn, later light jobs let it go first" }
       else if heavy && heavyHeld { why = "behind an earlier heavy job" }
-      else if heavy && Double(heavyN) >= maxHeavy { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, at most \(q["maxHeavy"])" }
-      else if !heavy && Double(lightN) >= maxLight { why = "\(lightN) light jobs running, at most \(q["maxLight"])" }
+      else if heavy && benchOn { why = "a bench is running alone" }
+      else if heavy, let mh = q["maxHeavy"].asDouble, Double(heavyN) >= mh { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, at most \(mh.js) (your setting)" }
+      else if !heavy, let ml = q["maxLight"].asDouble, Double(lightN) >= ml { why = "\(lightN) light jobs running, at most \(ml.js) (your setting)" }
+      else if bench && heavyN > 0 { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, a bench runs alone" }
       else if diskRoom == nil { why = "disk free unknown"; kind = "mac" }
       else if eDisk > diskAfter! {
         why = "stuck: needs \(e["diskMB"]) MB disk, \(max(0, jsRound(diskAfter!)).js) MB above the stop floor even after Headroom jobs end"; kind = "stuck"
@@ -74,7 +80,8 @@ public enum Admit {
       else if heavy, let bh = batteryHold, discharging, let pct = bat["percent"].asDouble, pct < bh { why = "battery \(bat["percent"])%, heavy work held below \(limits["hold"]["batteryPercent"])% (your setting)"; kind = "mac" }
       else if let left = batteryLeft, e["minutes"].jsNum + limits["stop"]["batteryMinutes"].jsNum > left { why = "battery \(left.js) min left, needs \(e["minutes"].jsNum.rounded(.up).js) + \(limits["stop"]["batteryMinutes"]) min floor"; kind = "mac" }
       else if cores == nil { why = "core count unknown"; kind = "mac" }
-      else if cpu + eCpu > cores! { why = "needs \(e["cpu"]) cores, Headroom jobs already use \(cpu.js) of \(cores!.js)"; size = true }
+      else if bench && cpu + eCpu > cores! { why = "needs \(e["cpu"]) cores, Headroom jobs use \(cpu.js) of \(cores!.js), a bench runs alone"; size = true }
+      else if cpu + eCpu > cores! * perCore { why = "needs \(e["cpu"]) cores, Headroom jobs already book \(cpu.js) of \((cores! * perCore).js) (\(perCore.js) per core)"; size = true }
       else if room == nil { why = "memory free unknown"; kind = "mac" }
       else if eMem > roomAfter! {
         why = "stuck: needs \(e["memMB"]) MB, room for \(max(0, jsRound(roomAfter!)).js) MB even after Headroom jobs end"; size = true; kind = "stuck"

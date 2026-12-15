@@ -112,17 +112,17 @@ test('run passes a failure through and records it', () => {
   assert.equal(headroom(['ledger', '--json']).stdout.includes('"failures": 1'), true)
 })
 
-test('two heavy jobs run one after the other', async () => {
+test('two heavy jobs that fit run side by side', async () => {
   const [a, b] = await Promise.all([
     headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)]),
     headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)]),
   ])
   assert.equal(a.code, 0, a.err)
   assert.equal(b.code, 0, b.err)
-  assert.match(a.err + b.err, new RegExp(`headroom: waiting, 1 of 1 in line, behind other Headroom jobs: running test-suite in ${path.basename(dir)} \\(about \\S+ left\\): 1 heavy job running, at most 1; estimated wait \\S+; it starts by itself`))
+  assert.doesNotMatch(a.err + b.err, /headroom: waiting/)
   const [x, y] = ledger().filter(r => r.type === 'test-suite')
-  assert.ok(Date.parse(y.started_at) >= Date.parse(x.started_at) + x.duration_s * 1000 - 50, `${x.started_at} ${x.duration_s} ${y.started_at}`)
-  assert.ok(y.waited_s >= 1.5)
+  assert.ok(Date.parse(y.started_at) < Date.parse(x.started_at) + x.duration_s * 1000, `${x.started_at} ${x.duration_s} ${y.started_at}`)
+  assert.ok(x.waited_s < 1 && y.waited_s < 1)
 })
 
 test('max wait gives up with 75 and runs nothing', () => {
@@ -132,13 +132,13 @@ test('max wait gives up with 75 and runs nothing', () => {
   db.close()
   const r = headroom(['run', '--type', 'bench', '--max-wait', '1', '--', 'touch', path.join(dir, 'ran')])
   assert.equal(r.status, 75)
-  assert.match(r.stderr, /gave up after 1s \(--max-wait 1\) without running the command, behind other Headroom jobs: running rust-build in Other \(session abcdef12, about \S+ left\): 1 heavy job running, at most 1; exit 75/)
+  assert.match(r.stderr, /gave up after 1s \(--max-wait 1\) without running the command, behind other Headroom jobs: running rust-build in Other \(session abcdef12, about \S+ left\): 1 heavy job running, a bench runs alone; exit 75/)
   assert.equal(spawnSync('ls', [path.join(dir, 'ran')]).status, 1)
   const board = JSON.parse(headroom(['board', '--json']).stdout)
   assert.equal(board.waiting.length, 0)
   assert.equal(board.running.length, 1)
   const room = JSON.parse(headroom(['room', '--json']).stdout).types
-  assert.deepEqual(room.find(t => t.type === 'bench'), { ...room.find(t => t.type === 'bench'), more: 0, why: '1 heavy job running, at most 1' })
+  assert.deepEqual(room.find(t => t.type === 'bench'), { ...room.find(t => t.type === 'bench'), more: 0, why: '1 heavy job running, a bench runs alone' })
   assert.equal(room.find(t => t.type === 'test-file').more, 2)
   assert.equal(room.find(t => t.type === 'test-file').why, null)
   const plan = JSON.parse(headroom(['plan', '--json', '--', 'cargo', 'build']).stdout)

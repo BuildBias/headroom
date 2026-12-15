@@ -269,8 +269,8 @@ public enum Run {
     return stuckLines(job, ctx, n, held)
   }
 
-  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, admit: Bool = true) throws -> JSON {
-    let r = try Store.reading(db, limits)
+  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, admit: Bool = true, fresh: Bool = false) throws -> JSON {
+    let r = try Store.reading(db, limits, fresh: fresh)
     var seen: Shadow.Ctx? = nil
     let st: JSON = try db.tx {
       let now = nowMs()
@@ -343,10 +343,56 @@ public enum Run {
 
   static func name(_ sig: Int32) -> String { SIGNAL_NAMES[sig] ?? "SIG\(sig)" }
 
-  static func pause(_ ms: Double) -> Int32? {
+  final class Waker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hit = false, moved = false
+    private var src: DispatchSourceFileSystemObject? = nil
+    let file: String
+
+    init(_ dir: String) {
+      file = Store.wakeFile(dir)
+      watch()
+    }
+
+    deinit { src?.cancel() }
+
+    private func watch() {
+      src?.cancel()
+      src = nil
+      let made = open(file, O_WRONLY | O_CREAT, 0o644)
+      if made >= 0 { close(made) }
+      let fd = open(file, O_EVTONLY)
+      guard fd >= 0 else { return }
+      let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .attrib, .extend, .delete, .rename], queue: .global())
+      s.setEventHandler { [weak self, unowned s] in
+        guard let self else { return }
+        let gone = !s.data.isDisjoint(with: [.delete, .rename])
+        self.lock.lock()
+        self.hit = true
+        if gone { self.moved = true }
+        self.lock.unlock()
+      }
+      s.setCancelHandler { close(fd) }
+      s.resume()
+      src = s
+    }
+
+    func take() -> Bool {
+      lock.lock()
+      let h = hit, m = moved
+      hit = false
+      moved = false
+      lock.unlock()
+      if m { watch() }
+      return h
+    }
+  }
+
+  static func pause(_ ms: Double, _ woke: () -> Bool = { false }) -> Int32? {
     let until = nowMs() + ms
     while true {
       if let s = SignalBox.shared.take().first { return s }
+      if woke() { return nil }
       let left = until - nowMs()
       if left <= 0 { return nil }
       usleep(useconds_t(Swift.min(left, 20) * 1000))
@@ -488,7 +534,7 @@ public enum Run {
     let note: (String) -> Void = o.quiet ? { _ in } : warn
     var db: Database? = nil
     var jobId: Double? = nil
-    let leave = { if let db, let jobId { _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(jobId)) } }
+    let leave = { if let db, let jobId { _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(jobId)); Store.wake(db.dir) } }
     let quit = { (sig: Int32) -> Never in
       leave()
       warn("headroom: stopped by \(name(sig)) sent to headroom run while it waited (for example a command timeout); the command never started")
@@ -544,9 +590,11 @@ public enum Run {
     var shown = 0.0, polled = arrived
     var lastWhy: JSON = .null
     var lastKey: String? = nil
+    let waker = Waker(db.dir)
+    var woke = false
     while true {
       if let s = SignalBox.shared.take().first { quit(s) }
-      let st = try step(db, limits, types, id)
+      let st = try step(db, limits, types, id, fresh: woke)
       if st["state"].asString == "running" {
         let w = (nowMs() - arrived) / 1000
         if shown != 0 && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(lastWhy.truthy ? " (was held: \(lastWhy))" : "")") }
@@ -561,6 +609,7 @@ public enum Run {
       let waited = (nowMs() - arrived) / 1000
       if let maxWait = o.maxWait, waited >= maxWait {
         _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(id))
+        Store.wake(db.dir)
         warn("headroom: gave up after \(Format.span(waited)) (--max-wait \(jsNumber(maxWait))) without running the command, \(heldBy(me, st)): \(st["decision"]["because"][key].or("not admitted")); exit 75: try again later, raise --max-wait, or add --force after \"run\"")
         return .code(75)
       }
@@ -580,7 +629,7 @@ public enum Run {
       let pollEnv = Env.get("HEADROOM_POLL_SECONDS").map { JSON.string($0).jsNum } ?? 0
       let pollMs = (pollEnv.isNaN || pollEnv == 0 ? q["pollSeconds"].jsNum : pollEnv) * 1000
       let ms = o.maxWait.map { Swift.max(10, Swift.min(pollMs, $0 * 1000 - (nowMs() - arrived))) } ?? pollMs
-      if let s = pause(ms) { quit(s) }
+      if let s = pause(ms, { woke = waker.take(); return woke }) { quit(s) }
     }
   }
 
@@ -771,6 +820,7 @@ public enum Run {
     if let stopSig { warn("headroom: stopped by \(stopSig) sent to headroom run (for example a command timeout); the command was stopped too") }
     if let why { warn("headroom: \(why)") }
     _ = guarded { try db.prepare("UPDATE jobs SET state = 'finishing' WHERE id = ?").run(.number(id)) }
+    Store.wake(db.dir)
     let finalRows = childPid != nil ? liveRows(names: true) : nil
     let left: [JSON]
     if let finalRows { left = stillAlive(finalRows, childPid, members) }

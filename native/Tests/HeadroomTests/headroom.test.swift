@@ -263,14 +263,14 @@ test-suite     proj       2      1    0   1m36s 1m36s to 1m36s      812 MB     1
 """#
 
   static let NODE_ROOM = #"""
-test-file      4 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
-test-suite     1 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
+test-file      9 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
+test-suite     4 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
 rust-build     1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
-browser-sweep  1 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
+browser-sweep  2 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
 bench          1 more  (heavy, about 15m00s, 2.5 GB, 4 cores, 5.0 GB disk; estimate: guess)
 xcode          1 more  (heavy, about 10m00s, 3.0 GB, 6 cores, 3.0 GB disk; estimate: guess)
-install        4 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
-other          4 more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
+install        6 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
+other          20+ more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
 project   proj (estimates from its own runs, else the guess)
 now       0 running, 0 waiting
 verdict   go
@@ -503,7 +503,7 @@ extension HeadroomTests {
     #expect(try r0.ledger().last!["exit_code"] == 1)
   }
 
-  @Test("two heavy jobs run one after the other") func twoHeavy() throws {
+  @Test("two heavy jobs that fit run side by side") func twoHeavy() throws {
     let r0 = try Self.runEnv()
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     try Store.open(r0.state).close()
@@ -511,13 +511,39 @@ extension HeadroomTests {
     let b = try r0.start(["run", "--type", "test-suite", "--", "sleep", "2"])
     let err = a.finish() + b.finish()
     #expect(a.p.terminationStatus == 0 && b.p.terminationStatus == 0, "\(err)")
-    #expect(re("headroom: waiting, 1 of 1 in line, behind other Headroom jobs: running test-suite in \(basename(r0.dir)) \\(about \\S+ left\\): 1 heavy job running, at most 1; estimated wait \\S+; it starts by itself").test(err), "\(err)")
+    #expect(!err.contains("headroom: waiting"), "\(err)")
     let rows = try r0.ledger().filter { $0["type"] == "test-suite" }
     #expect(rows.count == 2)
     if rows.count == 2 {
       let x = rows[0], y = rows[1]
-      #expect(parseISO(y["started_at"].jsText)! >= parseISO(x["started_at"].jsText)! + x["duration_s"].jsNum * 1000 - 50)
-      #expect(y["waited_s"].jsNum >= 1.5)
+      #expect(parseISO(y["started_at"].jsText)! < parseISO(x["started_at"].jsText)! + x["duration_s"].jsNum * 1000)
+      #expect(x["waited_s"].jsNum < 1 && y["waited_s"].jsNum < 1)
+    }
+  }
+
+  @Test("a waiting run starts as soon as the run before it ends, not at the next poll") func wakeOnEnd() throws {
+    var r0 = try Self.runEnv()
+    defer { try? FileManager.default.removeItem(atPath: r0.dir) }
+    try Data(#"{"queue":{"maxHeavy":1}}"#.utf8).write(to: URL(fileURLWithPath: r0.dir + "/one.json"))
+    r0.env["HEADROOM_CONFIG"] = r0.dir + "/one.json"
+    r0.env["HEADROOM_POLL_SECONDS"] = "30"
+    let db = try Store.open(r0.state)
+    defer { db.close() }
+    let a = try r0.start(["run", "--type", "test-suite", "--", "sleep", "1"])
+    let until = nowMs() + 10_000
+    while try db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'running'").get()!["n"] == 0 && nowMs() < until { usleep(20_000) }
+    let b = try r0.start(["run", "--type", "test-suite", "--", "true"])
+    let t0 = nowMs()
+    let err = a.finish() + b.finish()
+    #expect(a.p.terminationStatus == 0 && b.p.terminationStatus == 0, "\(err)")
+    #expect(err.contains("1 heavy job running, at most 1 (your setting)"), "\(err)")
+    #expect(nowMs() - t0 < 10_000)
+    let rows = try r0.ledger().filter { $0["type"] == "test-suite" }
+    #expect(rows.count == 2)
+    if rows.count == 2 {
+      let x = rows[0], y = rows[1]
+      let gap = parseISO(y["started_at"].jsText)! - (parseISO(x["started_at"].jsText)! + x["duration_s"].jsNum * 1000)
+      #expect(gap >= 0 && gap < 1000, "\(gap) ms")
     }
   }
 
@@ -531,7 +557,7 @@ extension HeadroomTests {
     db.close()
     let r = try r0.run(["run", "--type", "bench", "--max-wait", "1", "--", "touch", r0.dir + "/ran"])
     #expect(r.code == 75)
-    #expect(re("gave up after 1s \\(--max-wait 1\\) without running the command, behind other Headroom jobs: running rust-build in Other \\(session abcdef12, about \\S+ left\\): 1 heavy job running, at most 1; exit 75").test(r.stderr), "\(r.stderr)")
+    #expect(re("gave up after 1s \\(--max-wait 1\\) without running the command, behind other Headroom jobs: running rust-build in Other \\(session abcdef12, about \\S+ left\\): 1 heavy job running, a bench runs alone; exit 75").test(r.stderr), "\(r.stderr)")
     #expect(!FileManager.default.fileExists(atPath: r0.dir + "/ran"))
     let plan = try JSON.parse(try r0.run(["plan", "--json", "--", "cargo", "build"]).stdout)
     #expect(plan["type"] == "rust-build")

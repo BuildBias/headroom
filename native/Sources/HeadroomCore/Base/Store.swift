@@ -65,6 +65,15 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
   }
 
   public static func stateDir(_ env: [String: String] = Env.current) -> String { Paths.stateDir(env) }
+  public static func wakeFile(_ dir: String) -> String { joinPath(dir, "wake") }
+
+  public static func wake(_ dir: String) {
+    let f = wakeFile(dir)
+    let fd = Darwin.open(f, O_WRONLY | O_CREAT, 0o644)
+    if fd >= 0 { close(fd) }
+    utimes(f, nil)
+  }
+
   public static func tmpRoot(_ env: [String: String] = Env.current) -> String {
     Env.get("HEADROOM_TMP_ROOT", env) ?? joinPath(osTmpdir(env), "headroom")
   }
@@ -243,6 +252,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       try db.prepare("DELETE FROM jobs WHERE id = ?").run(j["id"])
       gone.append(j["id"].asInt ?? 0)
     }
+    if !gone.isEmpty { wake(db.dir) }
     return gone
   }
 

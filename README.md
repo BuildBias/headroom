@@ -146,6 +146,8 @@ Guesses until a project has its own runs; then measured.
 
 - `types`: new types, or overrides of built-in ones (`match` replaces the built-in list).
 - `stop`, `light`, `queue`: limits; defaults in `lib/limits.mjs`.
+- `queue.maxHeavy`, `queue.maxLight`: optional caps on running jobs; none by default.
+- A `bench` runs alone: it waits for other heavy jobs, and they wait for it.
 - `hold.batteryPercent`: heavy work waits on battery below this.
 - The hook sees a custom type only if its command contains a keyword from `HOOK_KEYWORDS` in `lib/hook.mjs`.
 
