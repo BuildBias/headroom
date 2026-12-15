@@ -859,7 +859,7 @@ document.addEventListener('visibilitychange', schedule)
 $('leg').addEventListener('click', e => { e.stopPropagation(); hideLegend() })
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (welOn) welcomeDone(); else hideLegend() } })
 const wel = $('wel')
-let welOn = false, welTimers = [], welRaf = 0
+let welOn = false, welTimers = [], welRaf = 0, welHint = null
 function lowBattery(s) {
   const b = s && s.readings && s.readings.battery
   return !!(b && b.present && b.percent < 10 && (b.state === 'discharging' || b.source === 'Battery Power'))
@@ -1043,6 +1043,13 @@ function welWorld(stage) {
   }
   return { step, draw, scene, clock: () => clock }
 }
+function welAim(x) {
+  const hint = welHint, ax = Math.max(12, Math.min(innerWidth - 12, x == null ? 20 : +x || 20)), rev = ax > innerWidth / 2
+  hint.classList.toggle('rev', rev)
+  hint.style.left = rev ? '' : Math.round(ax - 11) + 'px'
+  hint.style.right = rev ? Math.round(innerWidth - ax - 11) + 'px' : ''
+}
+window.headroomWelcomeArrow = x => { if (welOn && welHint) welAim(x) }
 window.headroomWelcome = o => {
   o = o || {}
   welcomeEnd()
@@ -1059,8 +1066,8 @@ window.headroomWelcome = o => {
   scrollTo(0, 0)
   document.documentElement.classList.add('welon')
   wel.classList.add('on')
-  const ax = Math.max(12, Math.min(innerWidth - 12, o.arrowX == null ? 20 : +o.arrowX || 20))
-  if (ax > innerWidth / 2) { hint.classList.add('rev'); hint.style.right = Math.round(innerWidth - ax - 11) + 'px' } else hint.style.left = Math.round(ax - 11) + 'px'
+  welHint = hint
+  welAim(o.arrowX)
   const top = Math.ceil(title.getBoundingClientRect().bottom) + 6
   const k = Math.max(0.4, Math.min(innerWidth / 340, (innerHeight - top - 4) / 480))
   stage.style.top = top + 'px'

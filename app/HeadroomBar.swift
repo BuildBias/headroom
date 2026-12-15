@@ -697,6 +697,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     watch.tolerance = 0.01
     RunLoop.main.add(watch, forMode: .common)
     appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
+    for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+        guard let self, let w = n.object as? NSWindow, w === self.item.button?.window, self.panel?.isVisible == true else { return }
+        self.place()
+      }
+    }
     redraw()
     openAtLoginOnce()
     makePanel()
@@ -759,8 +765,15 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let r = w.convertToScreen(b.convert(b.bounds, to: nil))
     let size = panel.frame.size
     var x = r.minX
+    if welcoming { let c = r.minX + BarLayout.barsW / 2; x = min(max(x, c + 12 - size.width), c - 12) }
     x = min(max(x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - size.width - 8)
     panel.setFrameOrigin(NSPoint(x: x, y: screen.visibleFrame.maxY - size.height - 2))
+    if welcoming { web.evaluateJavaScript("window.headroomWelcomeArrow && window.headroomWelcomeArrow(\(welcomeArrow()))", completionHandler: nil) }
+  }
+
+  func welcomeArrow() -> Int {
+    guard let b = item.button, let w = b.window else { return 20 }
+    return Int((w.convertToScreen(b.convert(b.bounds, to: nil)).minX + BarLayout.barsW / 2 - panel.frame.minX).rounded())
   }
 
   func applyLevel() {
@@ -991,6 +1004,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     UserDefaults.standard.set(true, forKey: key)
   }
   var pageReady = false
+  var stateSeen = false
   static let legendVersion = 3
   var welcomePending = UserDefaults.standard.integer(forKey: "legendSeen") < HeadroomBar.legendVersion
   var tourPending = false
@@ -1002,7 +1016,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     pageReady = true
-    if welcomePending { playWelcome() } else if tourPending { playTour() }
+    if welcomePending { if stateSeen { playWelcome() } } else if tourPending { playTour() }
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1021,8 +1035,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     closing = false
     if panel.isVisible { hideTip(); panel.orderOut(nil) }
     place()
-    var arrowX = 20
-    if let b = item.button, let w = b.window { arrowX = Int((w.convertToScreen(b.convert(b.bounds, to: nil)).midX - panel.frame.minX).rounded()) }
+    let arrowX = welcomeArrow()
     let still = shown.lowPower || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let js = "typeof window.headroomWelcome === 'function' ? window.headroomWelcome({ still: \(still), arrowX: \(arrowX) }) : ''"
     web.evaluateJavaScript(js) { [weak self] result, _ in
@@ -1234,7 +1247,11 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
       guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       let parsed = BarState.parse(s)
-      DispatchQueue.main.async { self?.show(parsed) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.show(parsed)
+        if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
+      }
     }.resume()
   }
 
