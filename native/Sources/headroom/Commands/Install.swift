@@ -25,13 +25,6 @@ enum InstallCommand {
     current["enabledPlugins"].entries.first { $0.0.hasPrefix("headroom@") && $0.1 == .bool(true) }?.0
   }
 
-  static func stamp() -> String {
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.dateFormat = "yyyyMMdd-HHmmss"
-    return f.string(from: Date())
-  }
-
   static func diff(_ path: String, _ old: String?, _ new: String) -> String {
     let dir = NSTemporaryDirectory() + "headroom-diff-" + UUID().uuidString
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -82,7 +75,71 @@ enum InstallCommand {
     apply(c, remove: false)
   }
 
-  static func uninstall(_ c: CLI) throws { apply(c, remove: true) }
+  static func uninstall(_ c: CLI) throws {
+    if c.flags.contains("--all") { return try UninstallCommand.run(c) }
+    apply(c, remove: true)
+  }
+
+  static func record(_ env: [String: String] = Env.current) -> String { joinPath(Paths.stateDir(env), "installed.json") }
+
+  static func created(_ env: [String: String] = Env.current) -> [String] {
+    guard let text = readText(record(env)), let j = try? JSON.parse(text) else { return [] }
+    return j["created"].array.compactMap(\.asString)
+  }
+
+  static func setCreated(_ path: String, _ on: Bool) {
+    var list = created().filter { $0 != path }
+    if on { list.append(path) }
+    if list.isEmpty {
+      try? FileManager.default.removeItem(atPath: record())
+      return
+    }
+    try? write(record(), JSON([("created", JSON(list))]).stringify(2) + "\n")
+  }
+
+  static func backups(_ path: String) -> [String] {
+    let dir = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+    return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [])
+      .filter { $0 == name + ".bak-headroom" || $0.hasPrefix(name + ".bak-headroom-") }
+      .map { joinPath(dir, $0) }
+  }
+
+  static func modified(_ p: String) -> Date { ((try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
+
+  @discardableResult
+  static func backup(_ path: String) throws -> String {
+    let b = path + ".bak-headroom", tmp = "\(b).\(getpid())"
+    try? FileManager.default.removeItem(atPath: tmp)
+    try FileManager.default.copyItem(atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path, toPath: tmp)
+    guard rename(tmp, b) == 0 else {
+      try? FileManager.default.removeItem(atPath: tmp)
+      throw JSONError(message: "cannot write \(b)")
+    }
+    for old in backups(path) where old != b { try? FileManager.default.removeItem(atPath: old) }
+    return b
+  }
+
+  @discardableResult
+  static func collapse(_ path: String, dry: Bool) -> Int {
+    let all = backups(path).sorted { modified($0) > modified($1) }
+    let b = path + ".bak-headroom"
+    guard let newest = all.first, all.count > 1 || newest != b else { return 0 }
+    if dry { return all.count - 1 }
+    for old in all.dropFirst() { try? FileManager.default.removeItem(atPath: old) }
+    if newest != b { _ = rename(newest, b) }
+    return all.count - 1
+  }
+
+  static func dropsFile(_ agent: String, _ path: String, stripped: JSON, next: JSON) -> Bool {
+    guard agent == "codex", next.isObject, next.keys.isEmpty else { return false }
+    return created().contains(path) || stripped == ["hooks": .emptyObject]
+  }
+
+  static func dropFile(_ path: String) throws {
+    try FileManager.default.removeItem(atPath: path)
+    for b in backups(path) { try? FileManager.default.removeItem(atPath: b) }
+    setCreated(path, false)
+  }
 
   static func leftAlone(_ c: CLI, _ others: [(event: String, command: String)]) {
     if !others.isEmpty { c.out(others.map { "  left alone: \($0.event): \($0.command)" }.joined(separator: "\n")) }
@@ -126,8 +183,24 @@ enum InstallCommand {
         }
       }
       var next = Hook.mergeHooks(current, remove ? ["hooks": .emptyObject] : Hook.hookConfig(HOOKS, agent), HOOKS)
-      if remove && next["hooks"].keys.isEmpty && !current.has("hooks") { next.remove("hooks") }
+      let stripped = next
+      if remove && next["hooks"].isObject && next["hooks"].keys.isEmpty { next.remove("hooks") }
+      if remove && old != nil && dropsFile(agent, path, stripped: stripped, next: next) {
+        leftAlone(c, others)
+        if dry {
+          c.out("\(agent): dry run, would remove \(path)")
+          continue
+        }
+        do {
+          try dropFile(path)
+          c.out("\(agent): removed \(path)")
+        } catch {
+          c.fail("\(agent): could not remove \(path): \(error)")
+        }
+        continue
+      }
       if next == current {
+        if !dry { collapse(path, dry: false) }
         c.out("\(agent): \(path) \(remove ? "has no Headroom hooks" : "already has Headroom's hooks"), unchanged")
         if remove { leftAlone(c, others) }
         continue
@@ -140,16 +213,10 @@ enum InstallCommand {
         continue
       }
       do {
-        var backup: String? = nil
-        if old != nil {
-          var b = "\(path).bak-headroom-\(stamp())"
-          var n = 1
-          while fileExists(b) { n += 1; b = "\(path).bak-headroom-\(stamp())-\(n)" }
-          try FileManager.default.copyItem(atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path, toPath: b)
-          backup = b
-        }
+        let saved: String? = old != nil ? try backup(path) : nil
         try write(path, text)
-        c.out("\(agent): wrote \(path)\(backup.map { ", backup \($0)" } ?? "")")
+        if !remove && old == nil && agent == "codex" { setCreated(path, true) }
+        c.out("\(agent): wrote \(path)\(saved.map { ", backup \($0)" } ?? "")")
       } catch {
         c.fail("\(agent): could not write \(path): \(error)")
       }

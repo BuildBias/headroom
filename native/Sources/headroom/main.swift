@@ -31,6 +31,8 @@ usage: headroom <command>
                     add Headroom's hooks to ~/.claude/settings.json and ~/.codex/hooks.json: backup, diff, then write
   uninstall [--claude] [--codex] [--dry-run]
                     take Headroom's hooks out of the same files
+  uninstall --all [--purge] [--yes] [--dry-run] [--force]
+                    remove Headroom: wait for running jobs, then hooks, plugin, app, command; history stays unless --purge
   install --print [claude|codex] [--into FILE [--remove]]
                     print the hook settings for Claude Code and Codex; with an agent, its JSON only;
                     --into: FILE with Headroom's hooks merged in (--remove: taken out); writes nothing

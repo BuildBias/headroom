@@ -219,6 +219,8 @@ usage: node headroom.mjs <command>
                           add Headroom's hooks to ~/.claude/settings.json and ~/.codex/hooks.json: backup, diff, then write
         uninstall [--claude] [--codex] [--dry-run]
                           take Headroom's hooks out of the same files
+        uninstall --all [--purge] [--yes] [--dry-run] [--force]
+                          remove Headroom: wait for running jobs, then hooks, plugin, app, command; history stays unless --purge
         install --print [claude|codex]
       """)
     #expect(u.stdout == native + "\n")
@@ -853,15 +855,15 @@ extension HeadroomTests {
     #expect(readText(settings) == original && Self.files(home + "/.claude") == ["settings.json"] && Self.files(home + "/.codex") == [])
     let r = try Self.headroom(["install"], env: env)
     #expect(r.code == 0, "\(r.stderr)")
-    let backups = Self.files(home + "/.claude").filter { $0.hasPrefix("settings.json.bak-headroom-") }
-    #expect(backups.count == 1)
+    let backups = Self.files(home + "/.claude").filter { $0.hasPrefix("settings.json.bak-headroom") }
+    #expect(backups == ["settings.json.bak-headroom"])
     #expect(readText(home + "/.claude/" + backups[0]) == original)
     let hooks = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path + "/hooks"
     let want = Hook.mergeHooks(try JSON.parse(original), Hook.hookConfig(hooks, "claude"), hooks)
     #expect(try JSON.parse(readText(settings) ?? "") == want)
     #expect(try JSON.parse(readText(settings) ?? "")["hooks"]["PreToolUse"].array.first?["hooks"][0]["command"] == "echo other")
     #expect(try JSON.parse(readText(codex) ?? "") == Hook.hookConfig(hooks, "codex"))
-    #expect(r.stdout.contains("claude: wrote \(settings), backup \(settings).bak-headroom-"))
+    #expect(r.stdout.contains("claude: wrote \(settings), backup \(settings).bak-headroom\n"))
     #expect(r.stdout.contains("codex: wrote \(codex)\n") || r.stdout.hasSuffix("codex: wrote \(codex)\n"))
     let again = try Self.headroom(["install"], env: env)
     #expect(again.code == 0 && again.stdout.contains("already has Headroom's hooks, unchanged"))
@@ -870,10 +872,11 @@ extension HeadroomTests {
     #expect(un.code == 0, "\(un.stderr)")
     #expect(un.stdout.contains("-    \"SessionStart\": ["))
     #expect(try JSON.parse(readText(settings) ?? "") == JSON.parse(original))
-    #expect(Self.files(home + "/.claude").count == 3)
+    #expect(Self.files(home + "/.claude") == ["settings.json", "settings.json.bak-headroom"])
     #expect(try JSON.parse(readText(codex) ?? "") == Hook.hookConfig(hooks, "codex"))
-    #expect(try Self.headroom(["uninstall", "--codex"], env: env).code == 0)
-    #expect(try JSON.parse(readText(codex) ?? "") == ["hooks": .emptyObject])
+    let uc = try Self.headroom(["uninstall", "--codex"], env: env)
+    #expect(uc.code == 0 && uc.stdout.contains("codex: removed \(codex)"), "\(uc.stdout)")
+    #expect(Self.files(home + "/.codex") == [])
     #expect(try Self.headroom(["install", "--bogus"], env: env).code == 2)
   }
 

@@ -61,6 +61,11 @@ func findBinary() -> String? {
   return list.first { !$0.isEmpty && fm.isExecutableFile(atPath: $0) }
 }
 
+if CommandLine.arguments.contains("--unregister") {
+  try? SMAppService.mainApp.unregister()
+  exit(0)
+}
+
 var headroomDir = findHeadroomDir()
 
 struct Vitals { var mem: Double; var memLevel: Int; var cpu: Double; var cpuLevel: Int; var disk: Double; var diskLevel: Int }
@@ -286,6 +291,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     browser.isEnabled = base != nil
     m.addItem(browser)
     m.addItem(.separator())
+    let remove = NSMenuItem(title: "Uninstall Headroom…", action: #selector(uninstall), keyEquivalent: "")
+    remove.target = self
+    remove.isEnabled = progress == nil
+    m.addItem(remove)
     m.addItem(NSMenuItem(title: "Quit Headroom", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     item.menu = m
     item.button?.performClick(nil)
@@ -337,6 +346,123 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     UserDefaults.standard.set(true, forKey: key)
   }
   @objc func openBrowser() { if let u = base { NSWorkspace.shared.open(u) } }
+
+  var progress: NSPanel?
+
+  @objc func uninstall() {
+    let a = NSAlert()
+    a.messageText = "Uninstall Headroom?"
+    a.informativeText = "Hooks, plugin, app and the headroom command."
+    let box = NSButton(checkboxWithTitle: "Also delete history", target: nil, action: nil)
+    a.accessoryView = box
+    a.addButton(withTitle: "Uninstall")
+    a.addButton(withTitle: "Cancel")
+    NSApp.activate(ignoringOtherApps: true)
+    guard a.runModal() == .alertFirstButtonReturn else { return }
+    runUninstall(purge: box.state == .on)
+  }
+
+  func showProgress() -> NSTextField {
+    let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 64), styleMask: [.titled], backing: .buffered, defer: false)
+    p.title = "Uninstalling Headroom"
+    p.isReleasedWhenClosed = false
+    p.level = .floating
+    let spin = NSProgressIndicator(frame: NSRect(x: 16, y: 22, width: 20, height: 20))
+    spin.style = .spinning
+    spin.controlSize = .small
+    spin.startAnimation(nil)
+    let label = NSTextField(labelWithString: "…")
+    label.frame = NSRect(x: 44, y: 22, width: 300, height: 20)
+    label.lineBreakMode = .byTruncatingMiddle
+    label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    p.contentView?.addSubview(spin)
+    p.contentView?.addSubview(label)
+    p.center()
+    p.orderFrontRegardless()
+    progress = p
+    return label
+  }
+
+  func runUninstall(purge: Bool) {
+    let fm = FileManager.default
+    let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/headroom").path
+    guard let bin = fm.isExecutableFile(atPath: bundled) ? bundled : findBinary() else { NSSound.beep(); return }
+    quitting = true
+    server?.terminate()
+    pinned = false
+    panel.orderOut(nil)
+    web.loadHTMLString("", baseURL: nil)
+    loaded = false
+    let label = showProgress()
+    let home = fm.homeDirectoryForCurrentUser.path
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = ["uninstall", "--all", "--yes"] + (purge ? ["--purge"] : [])
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin") + ":\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = out
+    var lines: [String] = []
+    out.fileHandleForReading.readabilityHandler = { h in
+      let d = h.availableData
+      guard !d.isEmpty, let text = String(data: d, encoding: .utf8) else { return }
+      DispatchQueue.main.async {
+        lines += text.split(separator: "\n").map(String.init)
+        if let last = lines.last { label.stringValue = last }
+      }
+    }
+    p.terminationHandler = { [weak self] done in
+      let status = done.terminationStatus
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        out.fileHandleForReading.readabilityHandler = nil
+        let rest = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        lines += rest.split(separator: "\n").map(String.init)
+        self?.finishUninstall(status, lines)
+      }
+    }
+    do { try p.run() } catch {
+      finishUninstall(-1, ["failed: \(bin): \(error.localizedDescription)"])
+    }
+  }
+
+  func finishUninstall(_ status: Int32, _ lines: [String]) {
+    progress?.close()
+    progress = nil
+    if status != 0 {
+      let a = NSAlert()
+      a.messageText = "Uninstall stopped"
+      a.informativeText = (lines.filter { $0.hasPrefix("failed") }.suffix(5) + (lines.contains { $0.hasPrefix("failed") } ? [] : lines.suffix(3))).joined(separator: "\n")
+      NSApp.activate(ignoringOtherApps: true)
+      a.runModal()
+      quitting = false
+      startServer()
+      return
+    }
+    try? SMAppService.mainApp.unregister()
+    let id = Bundle.main.bundleIdentifier ?? "com.buildbias.headroom"
+    UserDefaults.standard.removePersistentDomain(forName: id)
+    let fm = FileManager.default
+    let library = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+    for sub in ["Preferences", "Caches", "HTTPStorages", "WebKit", "Saved Application State"] {
+      let dir = library.appendingPathComponent(sub)
+      for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name == id || name.hasPrefix(id + ".") {
+        try? fm.removeItem(at: dir.appendingPathComponent(name))
+      }
+    }
+    if let brew = lines.first(where: { $0.contains("brew uninstall --cask headroom") }) {
+      let a = NSAlert()
+      a.messageText = "Homebrew"
+      a.informativeText = brew
+      NSApp.activate(ignoringOtherApps: true)
+      a.runModal()
+    } else {
+      try? fm.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil)
+    }
+    exit(0)
+  }
 
   func startServer() {
     headroomDir = findHeadroomDir()

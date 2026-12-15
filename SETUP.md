@@ -81,11 +81,12 @@ Tell the user, one line each:
 ## Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall
-headroom uninstall && brew uninstall --cask headroom
-claude plugin uninstall headroom@headroom && claude plugin marketplace remove headroom
-osascript -e 'tell application id "com.buildbias.headroom" to quit'; rm -rf ~/Applications/Headroom.app
+headroom uninstall --all --dry-run
+headroom uninstall --all --yes
 ```
 
-- Run only the lines for what was installed; the last line goes with the plugin.
-- Data: `~/Library/Application Support/Headroom`; ask the user before deleting it.
+- First line: show the user what goes; second line after their yes.
+- Waits for running `headroom run` jobs; `--force` skips the wait.
+- Homebrew cask: it prints `brew uninstall --cask headroom`; run that too.
+- No `headroom` command: `curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall --yes`.
+- Data: `~/Library/Application Support/Headroom` stays; `--purge` deletes it, only after the user asks.

@@ -77,9 +77,13 @@ claude plugin install headroom@headroom
 ### Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall
-headroom uninstall && brew uninstall --cask headroom
+headroom uninstall --all
 ```
+
+- Or: menu bar app → Uninstall Headroom…
+- Removes hooks, plugin, app, command and app leftovers; waits for running jobs.
+- History stays in `~/Library/Application Support/Headroom`; `--purge` deletes it.
+- `--dry-run` lists what goes. Homebrew: `brew uninstall --cask headroom`.
 
 ## Use
 

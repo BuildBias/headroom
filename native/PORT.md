@@ -151,7 +151,7 @@ sh build.sh
 - Root: the folder above the binary holding `headroom.mjs`; else `<x>` when the binary is `<x>/bin/headroom` and `<x>/hooks` exists; `HEADROOM_ROOT` overrides.
 - Layouts: repo (`bin/headroom`, `native/build/headroom`), `~/.headroom/{bin/headroom,hooks/}`, `<plugin>/bin/headroom`, Homebrew `libexec` with `HEADROOM_ROOT`.
 - `headroom install [--claude] [--codex] [--dry-run]`: agents found by `~/.claude`, `~/.codex`; Claude skipped when plugin `headroom@…` is on.
-- Writes `~/.claude/settings.json`, `~/.codex/hooks.json`: backup `.bak-headroom-<yyyyMMdd-HHmmss>`, unified diff, atomic rename, other hooks kept.
+- Writes `~/.claude/settings.json`, `~/.codex/hooks.json`: one backup `.bak-headroom`, unified diff, atomic rename, other hooks kept.
 - Refuses when a Headroom or Gate hook from another folder exists; prints each one; exit 2.
 - `headroom uninstall [--claude] [--codex] [--dry-run]`: removes only hooks pointing at this root's `hooks/`.
 - `hooks/pretool.sh`, `session-start.sh`: `HEADROOM_BIN`, `bin/headroom`, `native/build/headroom`, then Node; `HEADROOM_NODE` forces Node.

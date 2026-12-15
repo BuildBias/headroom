@@ -14,7 +14,14 @@ cask "headroom" do
 
   uninstall quit: "com.buildbias.headroom"
 
-  zap trash: "~/Library/Preferences/com.buildbias.headroom.plist"
+  zap trash: [
+    "~/Library/Application Support/Headroom",
+    "~/Library/Caches/com.buildbias.headroom",
+    "~/Library/HTTPStorages/com.buildbias.headroom",
+    "~/Library/Preferences/com.buildbias.headroom.plist",
+    "~/Library/Saved Application State/com.buildbias.headroom.savedState",
+    "~/Library/WebKit/com.buildbias.headroom",
+  ]
 
   caveats <<~EOS
     run: headroom install

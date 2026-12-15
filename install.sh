@@ -32,22 +32,45 @@ quit_app() {
 }
 
 uninstall() {
-  if [ -x "$DEST/bin/headroom" ]; then
-    run_headroom uninstall || die "headroom uninstall failed; nothing removed"
+  pass=
+  for a in "$@"; do
+    case $a in
+      --purge|--yes|--dry-run|--force) pass="$pass $a" ;;
+      *) die "usage: install.sh --uninstall [--purge] [--yes] [--dry-run] [--force]" ;;
+    esac
+  done
+  cli=
+  for c in "$DEST/bin/headroom" "$APPS/Headroom.app/Contents/Helpers/headroom"; do
+    if [ -x "$c" ]; then cli=$c; break; fi
+  done
+  if [ -n "$cli" ]; then
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/headroom.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    cp "$cli" "$tmp/headroom"
+    if "$tmp/headroom" --help 2>/dev/null | grep -q 'uninstall --all'; then
+      set -- uninstall --all $pass
+    else
+      case " $pass " in *" --dry-run "*) set -- uninstall --dry-run ;; *) set -- uninstall ;; esac
+      cli=
+    fi
+    if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then
+      HEADROOM_ROOT=$DEST "$tmp/headroom" "$@" </dev/tty || die "headroom uninstall failed"
+    else
+      HEADROOM_ROOT=$DEST "$tmp/headroom" "$@" || die "headroom uninstall failed"
+    fi
   fi
+  case " $pass " in *" --dry-run "*) exit 0 ;; esac
   if [ -L "$LINK_DIR/headroom" ]; then
     case $(readlink "$LINK_DIR/headroom") in
-      "$DEST"/*) rm -f "$LINK_DIR/headroom" ;;
+      "$DEST"/*|*/Headroom.app/*) rm -f "$LINK_DIR/headroom" && say "removed $LINK_DIR/headroom" ;;
     esac
   fi
-  rm -rf "$DEST"
-  say "removed $DEST"
-  if [ -d "$APPS/Headroom.app" ]; then
+  if [ -e "$DEST" ]; then rm -rf "$DEST" && say "removed $DEST"; fi
+  if [ -z "$cli" ] && [ -d "$APPS/Headroom.app" ]; then
     quit_app
     rm -rf "$APPS/Headroom.app"
     say "removed $APPS/Headroom.app"
   fi
-  say "data: $HOME/Library/Application Support/Headroom"
   exit 0
 }
 
@@ -57,9 +80,9 @@ command -v curl >/dev/null || die "curl missing"
 command -v shasum >/dev/null || die "shasum missing"
 
 case ${1:-} in
-  --uninstall) uninstall ;;
+  --uninstall) shift; uninstall "$@" ;;
   '') ;;
-  *) die "usage: install.sh [--uninstall]" ;;
+  *) die "usage: install.sh [--uninstall [--purge] [--yes]]" ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/headroom.XXXXXX")

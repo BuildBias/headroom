@@ -89,6 +89,7 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 - Finds node: `HEADROOM_NODE`, login shell `PATH`, Homebrew, `/usr/local`, newest nvm.
 - Runs `headroom view --port 0` and shows the page in a panel.
 - Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.
+- Uninstall Headroom…: bundled `headroom uninstall --all --yes`, then `--unregister`, Trash, quit.
 
 ## Build
 
@@ -112,7 +113,8 @@ node --test test/*.test.js
 - Swift tests compare text with the Node version: Node 24+ on `PATH`.
 
 Test env: `HEADROOM_STATE`, `HEADROOM_FAKE_READING`, `HEADROOM_VM_DIR`, `HEADROOM_POLL_SECONDS`, `HEADROOM_TMP_ROOT`,
-`HEADROOM_CLAUDE_PROJECTS`, `HEADROOM_NO_FETCH`, `HEADROOM_NO_OPEN` (installers leave the app closed).
+`HEADROOM_CLAUDE_PROJECTS`, `HEADROOM_NO_FETCH`, `HEADROOM_NO_OPEN` (installers leave the app closed), `HEADROOM_CLAUDE_BIN`,
+`HEADROOM_APP_DIRS`, `HEADROOM_TRASH`, `HEADROOM_BREW_PREFIXES`, `HEADROOM_UNINSTALL_POLL` (uninstall).
 
 ## Release
 
