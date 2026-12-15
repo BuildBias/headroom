@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 88" width="520" height="88">
+  <defs>
+    <pattern id="haz" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="22" height="22" fill="#ff8a00"/>
+      <rect width="11" height="22" fill="#141414"/>
+    </pattern>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3a3e"/>
+      <stop offset="1" stop-color="#101012"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cyl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.45"/>
+      <stop offset="0.4" stop-color="#fff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#e86a00"/>
+    </linearGradient>
+    <filter id="sh" x="-5%" y="-20%" width="110%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="clip"><rect x="8" y="6" width="504" height="70" rx="14"/></clipPath>
+  </defs>
+  <g filter="url(#sh)">
+    <rect x="8" y="6" width="504" height="70" rx="14" fill="url(#plate)"/>
+    <g clip-path="url(#clip)">
+      <rect x="8" y="64" width="504" height="12" fill="url(#haz)"/>
+      <rect x="8" y="64" width="504" height="12" fill="url(#cyl)"/>
+      <rect x="8" y="6" width="504" height="70" fill="url(#gloss)"/>
+    </g>
+    <rect x="9" y="7" width="502" height="68" rx="13" fill="none" stroke="#000" stroke-opacity="0.6"/>
+    <text x="34" y="46" font-family="SF Pro Display, -apple-system, Helvetica, Arial, sans-serif" font-weight="800" font-size="24" letter-spacing="1.5" fill="#f5f5f2">SET UP WITH YOUR AGENT</text>
+    <rect x="432" y="16" width="64" height="42" rx="10" fill="url(#key)"/>
+    <rect x="432" y="16" width="64" height="42" rx="10" fill="url(#gloss)"/>
+    <path d="M450 37 H474 M466 29 L475 37 L466 45" stroke="#141414" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+</svg>

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="#let-your-agent-do-it"><img src="https://img.shields.io/badge/Set_up_with_your_agent-%E2%86%92-ff8a00?style=for-the-badge&labelColor=141414" alt="Set up with your agent"></a>
+  <a href="#let-your-agent-do-it"><img src="docs/setup-button.svg" width="380" alt="Set up with your agent"></a>
 </p>
 
 <p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar panel: running, queued and stuck jobs"></p>
