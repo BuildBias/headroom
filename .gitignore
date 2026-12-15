@@ -8,3 +8,4 @@ native/.build*/
 /bin/
 /dist/
 /.fetch-lock/
+/.app-fetched

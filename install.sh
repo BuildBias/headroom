@@ -5,6 +5,8 @@ REPO=BuildBias/headroom
 API=${HEADROOM_API:-https://api.github.com}
 DEST=$HOME/.headroom
 LINK_DIR=$HOME/.local/bin
+APPS=$HOME/Applications
+APP_ID=com.buildbias.headroom
 
 say() { printf 'headroom: %s\n' "$*"; }
 die() { printf 'headroom: %s\n' "$*" >&2; exit 1; }
@@ -15,6 +17,18 @@ run_headroom() {
   else
     "$DEST/bin/headroom" "$@"
   fi
+}
+
+quit_app() {
+  [ -z "${HEADROOM_NO_OPEN:-}" ] || return 0
+  pgrep -x Headroom >/dev/null 2>&1 || return 0
+  osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
+  n=0
+  while pgrep -x Headroom >/dev/null 2>&1 && [ $n -lt 20 ]; do
+    sleep 0.5
+    n=$((n + 1))
+  done
+  pkill -x Headroom 2>/dev/null || true
 }
 
 uninstall() {
@@ -28,6 +42,11 @@ uninstall() {
   fi
   rm -rf "$DEST"
   say "removed $DEST"
+  if [ -d "$APPS/Headroom.app" ]; then
+    quit_app
+    rm -rf "$APPS/Headroom.app"
+    say "removed $APPS/Headroom.app"
+  fi
   say "data: $HOME/Library/Application Support/Headroom"
   exit 0
 }
@@ -65,7 +84,8 @@ say "sha256 $got"
 mkdir "$tmp/x"
 tar -xzf "$tmp/$name" -C "$tmp/x"
 src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
-[ -n "$src" ] && [ -x "$src/bin/headroom" ] && [ -d "$src/hooks" ] || die "tarball is missing bin/headroom or hooks/"
+[ -n "$src" ] && [ -x "$src/bin/headroom" ] && [ -d "$src/hooks" ] && [ -d "$src/Headroom.app" ] \
+  || die "tarball is missing bin/headroom, hooks/ or Headroom.app"
 
 mkdir -p "$DEST"
 for part in bin hooks; do
@@ -92,6 +112,18 @@ case ":$PATH:" in
   *":$LINK_DIR:"*) ;;
   *) say "add to PATH: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
 esac
+
+mkdir -p "$APPS"
+rm -rf "$APPS/Headroom.app.new"
+ditto "$src/Headroom.app" "$APPS/Headroom.app.new"
+quit_app
+rm -rf "$APPS/Headroom.app"
+mv "$APPS/Headroom.app.new" "$APPS/Headroom.app"
+say "installed $APPS/Headroom.app"
+if [ -d /Applications/Headroom.app ]; then say "older copy: /Applications/Headroom.app; remove it"; fi
+if [ -z "${HEADROOM_NO_OPEN:-}" ]; then
+  open "$APPS/Headroom.app" && say "opened Headroom in the menu bar" || say "open failed: $APPS/Headroom.app"
+fi
 
 if run_headroom install; then
   say "done; start a new agent session"

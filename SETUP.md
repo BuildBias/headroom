@@ -20,9 +20,11 @@ Homebrew present (`command -v brew`) and the user prefers it:
 
 ```sh
 brew tap buildbias/headroom https://github.com/BuildBias/headroom
-brew install headroom
+brew install --cask headroom
 H=$(command -v headroom)
 ```
+
+- App: `/Applications/Headroom.app`.
 
 Otherwise:
 
@@ -31,6 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh 
 H=~/.headroom/bin/headroom
 ```
 
+- App: `~/Applications/Headroom.app`.
 - Check: `"$H" status` prints lines and a verdict.
 - Shell variables may not last between your commands: repeat the `H=` line, or use the full path.
 
@@ -44,17 +47,16 @@ H=~/.headroom/bin/headroom
 - Codex: `grep -nE 'hooks *= *false|codex_hooks *= *false' ~/.codex/config.toml`; a hit: hooks are off, tell the user.
 - Codex: `grep -n headroom ~/.codex/config.toml`; a `[hooks]` entry there: show the user, it would run twice.
 
-## 4. Menu bar app (optional, ask first)
+## 4. Menu bar app
+
+Comes with step 2, opens at login.
 
 ```sh
-xcrun swiftc --version
-git clone https://github.com/BuildBias/headroom.git ~/.headroom/src
-sh ~/.headroom/src/app/build.sh
-mv ~/.headroom/src/app/build/Headroom.app /Applications/
-open /Applications/Headroom.app
+pgrep -x Headroom
 ```
 
-- `swiftc` missing: `xcode-select --install`, or skip the app.
+- A process id, or the Headroom icon in the menu bar: running.
+- Nothing: `open ~/Applications/Headroom.app` or `open /Applications/Headroom.app`.
 
 ## 5. Verify
 
@@ -73,17 +75,17 @@ Tell the user, one line each:
 - Tool: the path in `$H`.
 - Hooks: the files `headroom install` changed, and their backups.
 - Data and settings: `~/Library/Application Support/Headroom` (`headroom.config.json` goes here).
-- Menu bar app: `/Applications/Headroom.app`, if built.
+- Menu bar app: `~/Applications/Headroom.app` (one line) or `/Applications/Headroom.app` (Homebrew).
 - Next: start a new Claude Code or Codex session; in Codex, open `/hooks` and trust the Headroom hooks.
 
 ## Uninstall
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall
-headroom uninstall && brew uninstall headroom
+headroom uninstall && brew uninstall --cask headroom
 claude plugin uninstall headroom@headroom && claude plugin marketplace remove headroom
-rm -rf /Applications/Headroom.app
+osascript -e 'tell application id "com.buildbias.headroom" to quit'; rm -rf ~/Applications/Headroom.app
 ```
 
-- Run only the lines for what was installed; quit the menu bar app first.
+- Run only the lines for what was installed; the last line goes with the plugin.
 - Data: `~/Library/Application Support/Headroom`; ask the user before deleting it.

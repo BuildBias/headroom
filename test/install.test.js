@@ -21,7 +21,7 @@ const fresh = name => {
   return p
 }
 const clean = extra => {
-  const env = { ...process.env, HEADROOM_NODE: '/nonexistent/node', ...extra }
+  const env = { ...process.env, HEADROOM_NODE: '/nonexistent/node', HEADROOM_NO_FETCH: '1', ...extra }
   for (const k of ['HEADROOM_STATE', 'HEADROOM_CONFIG']) if (!(k in extra)) delete env[k]
   return env
 }

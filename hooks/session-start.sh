@@ -14,7 +14,7 @@ if [ -z "${HEADROOM_NODE:-}" ]; then
     fi
   done
 fi
-if [ -z "${HEADROOM_NO_FETCH:-}" ] && [ ! -x "$root/bin/headroom" ] && [ -f "$root/packaging/fetch-bin.sh" ]; then
+if [ -z "${HEADROOM_NO_FETCH:-}" ] && { [ ! -x "$root/bin/headroom" ] || [ ! -e "$root/.app-fetched" ]; } && [ -f "$root/packaging/fetch-bin.sh" ]; then
   nohup sh "$root/packaging/fetch-bin.sh" >/dev/null 2>&1 &
 fi
 echo "Headroom is active: it tells the agents on this Mac what they can run now and what runs cost, and queues heavy work so memory and disk do not run out."

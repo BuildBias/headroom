@@ -24,7 +24,7 @@ import Testing
     #expect(Store.tmpRoot(["TMPDIR": "/var/x/"]) == "/var/x/headroom")
   }
 
-  @Test("root: the repo with headroom.mjs, else bin's parent when it has hooks") func root() throws {
+  @Test("root: the repo with headroom.mjs, else bin's parent when it has hooks, else the app's Resources") func root() throws {
     let dir = try tempDir()
     defer { try? FileManager.default.removeItem(atPath: dir) }
     try mkdirp(dir + "/home/.headroom/bin")
@@ -36,6 +36,9 @@ import Testing
     try mkdirp(dir + "/repo/hooks")
     try writeText(dir + "/repo/headroom.mjs", "")
     #expect(Paths.findRoot([:], exe: dir + "/repo/native/build/headroom") == dir + "/repo")
+    try mkdirp(dir + "/Headroom.app/Contents/Helpers")
+    try mkdirp(dir + "/Headroom.app/Contents/Resources/hooks")
+    #expect(Paths.findRoot([:], exe: dir + "/Headroom.app/Contents/Helpers/headroom") == dir + "/Headroom.app/Contents/Resources")
     #expect(Paths.findRoot(["HEADROOM_ROOT": "/r"], exe: dir + "/loose/bin/headroom") == "/r")
   }
 

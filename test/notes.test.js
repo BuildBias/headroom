@@ -35,7 +35,7 @@ before(() => {
   mkdirSync(path.join(dir, 'vm'))
   writeFileSync(path.join(dir, 'fake.json'), JSON.stringify({ readings: healthy }))
   env = {
-    ...process.env, HEADROOM_STATE: path.join(dir, 'state'), HEADROOM_TMP_ROOT: path.join(dir, 'gtmp'), HEADROOM_QUIET: '', HEADROOM_FAKE_READING: path.join(dir, 'fake.json'),
+    ...process.env, HEADROOM_STATE: path.join(dir, 'state'), HEADROOM_TMP_ROOT: path.join(dir, 'gtmp'), HEADROOM_QUIET: '', HEADROOM_NO_FETCH: '1', HEADROOM_FAKE_READING: path.join(dir, 'fake.json'),
     HEADROOM_POLL_SECONDS: '0.3', HEADROOM_VM_DIR: path.join(dir, 'vm'), HEADROOM_CONFIG: path.join(dir, 'none.json'), PATH: `${path.dirname(process.execPath)}:${process.env.PATH}`,
   }
 })

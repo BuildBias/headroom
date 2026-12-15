@@ -44,19 +44,25 @@ Tell Claude Code or Codex:
 Set up Headroom for me by following https://github.com/BuildBias/headroom/blob/main/SETUP.md
 ```
 
+Every way installs the `headroom` command and the Headroom menu bar app.
+
 ### One line
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh
 ```
 
+- App: `~/Applications/Headroom.app`, opens at login.
+
 ### Homebrew
 
 ```sh
 brew tap buildbias/headroom https://github.com/BuildBias/headroom
-brew install headroom
+brew install --cask headroom
 headroom install
 ```
+
+- App: `/Applications/Headroom.app`, opens at login.
 
 ### Claude Code plugin
 
@@ -65,19 +71,14 @@ claude plugin marketplace add BuildBias/headroom
 claude plugin install headroom@headroom
 ```
 
-Start a new session.
-
-### Menu bar app (optional)
-
-```sh
-git clone https://github.com/BuildBias/headroom.git
-sh headroom/app/build.sh && open headroom/app/build/Headroom.app
-```
+- Start a new session.
+- App: `~/Applications/Headroom.app`, after the first session.
 
 ### Uninstall
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BuildBias/headroom/main/install.sh | sh -s -- --uninstall
+headroom uninstall && brew uninstall --cask headroom
 ```
 
 ## Use

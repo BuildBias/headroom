@@ -52,15 +52,11 @@ func pluginDirs() -> [String] {
     .filter { !fm.fileExists(atPath: "\($0)/.orphaned_at") }
 }
 
-func findBinary(_ dir: String) -> String? {
+func findBinary() -> String? {
   let fm = FileManager.default
-  let env = ProcessInfo.processInfo.environment
   let home = fm.homeDirectoryForCurrentUser.path
-  let app = Bundle.main.bundleURL
-  var list = [env["HEADROOM_BIN"] ?? "", app.appendingPathComponent("Contents/Resources/headroom").path, app.deletingLastPathComponent().appendingPathComponent("headroom").path]
-  list += ["\(dir)/bin/headroom", "\(dir)/native/build/headroom"]
-  list += pluginDirs().map { "\($0)/bin/headroom" } + ["\(home)/.headroom/bin/headroom"]
-  let path = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/bin"]
+  var list = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/headroom").path, "\(home)/.headroom/bin/headroom"]
+  let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/bin"]
   list += path.map { "\($0)/headroom" }
   return list.first { !$0.isEmpty && fm.isExecutableFile(atPath: $0) }
 }
@@ -109,6 +105,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     watch.tolerance = 0.01
     RunLoop.main.add(watch, forMode: .common)
     render(nil, [], waitingForYou: false, queued: 0, loops: 0)
+    openAtLoginOnce()
     makePanel()
     startServer()
     Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
@@ -333,12 +330,18 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
     } catch { NSSound.beep() }
   }
+  func openAtLoginOnce() {
+    let key = "openAtLoginSet"
+    guard !UserDefaults.standard.bool(forKey: key) else { return }
+    if SMAppService.mainApp.status != .enabled { guard (try? SMAppService.mainApp.register()) != nil else { return } }
+    UserDefaults.standard.set(true, forKey: key)
+  }
   @objc func openBrowser() { if let u = base { NSWorkspace.shared.open(u) } }
 
   func startServer() {
     headroomDir = findHeadroomDir()
     let p = Process()
-    if let bin = findBinary(headroomDir) { p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["view", "--port", "0"] }
+    if let bin = findBinary() { p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["view", "--port", "0"] }
     else if let node = findNode() { p.executableURL = URL(fileURLWithPath: node); p.arguments = ["\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
     else { p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["node", "\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
     p.currentDirectoryURL = URL(fileURLWithPath: headroomDir)

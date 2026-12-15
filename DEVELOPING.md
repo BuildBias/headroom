@@ -10,11 +10,15 @@
 - `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
 - `SETUP.md`: setup steps for a user's coding agent.
-- `install.sh`: the one-line installer; `~/.headroom/{bin,hooks}`, link in `~/.local/bin`, then `headroom install`.
-- `packaging/package.sh`: release tarball and `.sha256` into `dist/`.
-- `packaging/fetch-bin.sh`: puts the release binary into the plugin folder's `bin/`.
-- `Formula/headroom.rb`: Homebrew formula, tapped from this repo; `packaging/homebrew/update.sh` fills url and sha256.
-- `.github/workflows/`: `ci.yml` (Swift and Node tests), `release.yml` (tag to release).
+- `install.sh`: the one-line installer; `~/.headroom/{bin,hooks}`, link in `~/.local/bin`, `~/Applications/Headroom.app`,
+  then `headroom install`.
+- `packaging/release.sh`: the whole release, up to the printed publish steps.
+- `packaging/sign.sh`: Developer ID signing, hardened runtime, for `bin/headroom` and `Headroom.app`.
+- `packaging/notarize.sh`: notarize a `.zip` or `.app`; staples the app.
+- `packaging/package.sh`: release tarball (`bin/`, `hooks/`, `Headroom.app`) and `.sha256` into `dist/`.
+- `packaging/fetch-bin.sh`: puts the release binary into the plugin folder's `bin/`, the app into `~/Applications` once.
+- `Casks/headroom.rb`: Homebrew cask, tapped from this repo; `packaging/homebrew/update.sh` fills version and sha256.
+- `.github/workflows/ci.yml`: Swift and Node tests, script syntax.
 - `app/`: Swift menu bar app (`HeadroomBar.swift`, `Info.plist`, `build.sh`).
 - `test/`: `node:test` files; `cases.mjs` holds shared fixtures.
 - State folder: `~/Library/Application Support/Headroom` (`HEADROOM_STATE` overrides); SQLite (`headroom.db`) and small text files.
@@ -77,7 +81,10 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 
 ## Menu bar app
 
-- `sh app/build.sh` builds `app/build/Headroom.app` (swiftc, ad-hoc signed).
+- `sh app/build.sh` builds `app/build/Headroom.app`: arm64 + x86_64, ad-hoc signed; `HEADROOM_CLI` skips the CLI build.
+- Bundle: `Contents/Helpers/headroom`, `Contents/Resources/hooks`, `Contents/Resources/bin/headroom` (link).
+- Finds the CLI: bundled, `~/.headroom/bin/headroom`, then `PATH`.
+- First launch turns on Open at Login once; the menu toggle keeps working.
 - Finds the tool folder: `HEADROOM_DIR`, up from the app, newest Claude plugin cache, `~/.headroom/headroom`.
 - Finds node: `HEADROOM_NODE`, login shell `PATH`, Homebrew, `/usr/local`, newest nvm.
 - Runs `headroom view --port 0` and shows the page in a panel.
@@ -105,15 +112,20 @@ node --test test/*.test.js
 - Swift tests compare text with the Node version: Node 24+ on `PATH`.
 
 Test env: `HEADROOM_STATE`, `HEADROOM_FAKE_READING`, `HEADROOM_VM_DIR`, `HEADROOM_POLL_SECONDS`, `HEADROOM_TMP_ROOT`,
-`HEADROOM_CLAUDE_PROJECTS`.
+`HEADROOM_CLAUDE_PROJECTS`, `HEADROOM_NO_FETCH`, `HEADROOM_NO_OPEN` (installers leave the app closed).
 
 ## Release
 
+CI cannot sign, so releases are built on a Mac with the Developer ID in the keychain.
+
 1. Bump `version` in `.claude-plugin/plugin.json`; commit to `main`.
-2. `git tag v<version> && git push origin v<version>`.
-3. `release.yml`: build, `swift test`, `headroom-<version>-macos.tar.gz` and `.sha256` on the GitHub release.
-4. `sh packaging/homebrew/update.sh <version>`; commit `Formula/headroom.rb`, push.
-5. Check: `install.sh` on a clean user, `brew upgrade headroom`, a new plugin session.
+2. `sh packaging/release.sh <version>`: tests, build, sign, notarize, staple, package.
+3. Run the steps it prints: tag and push, `gh release create`, cask update, commit and push.
+4. Check: `install.sh` on a clean user, `brew upgrade --cask headroom`, a new plugin session.
+
+- `HEADROOM_SIGN_ID`: signing identity; default: the first "Developer ID Application" in the keychain.
+- `HEADROOM_NOTARY_PROFILE`: `notarytool` keychain profile.
+- Local test builds: `HEADROOM_ADHOC=1 sh packaging/sign.sh <dir>`.
 
 Plugin binary: `packaging/fetch-bin.sh` downloads it once per plugin version, sha256 checked; git holds no binaries.
 

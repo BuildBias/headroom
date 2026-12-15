@@ -14,6 +14,8 @@ public enum Paths {
     let up = exe.deletingLastPathComponent()
     var isDir: ObjCBool = false
     if exe.lastPathComponent == "bin" && FileManager.default.fileExists(atPath: up.appendingPathComponent("hooks").path, isDirectory: &isDir) && isDir.boolValue { return up.path }
+    let resources = up.appendingPathComponent("Resources")
+    if exe.lastPathComponent == "Helpers" && FileManager.default.fileExists(atPath: resources.appendingPathComponent("hooks").path, isDirectory: &isDir) && isDir.boolValue { return resources.path }
     return exe.path
   }
 

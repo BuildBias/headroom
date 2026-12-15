@@ -40,4 +40,8 @@ jobs:
           sh -n packaging/package.sh
           sh -n packaging/fetch-bin.sh
           sh -n packaging/homebrew/update.sh
-          ruby -c Formula/headroom.rb
+          sh -n packaging/sign.sh
+          sh -n packaging/notarize.sh
+          sh -n packaging/release.sh
+          sh -n app/build.sh
+          ruby -c Casks/headroom.rb
