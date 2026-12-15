@@ -15,7 +15,15 @@ public enum View {
     [
       "id": j["id"], "state": j["state"].or("running"), "type": j["type"], "label": j["label"], "project": j["project"], "session": sid(j["session"]),
       "forced": j["forced"], "orphan": j["orphan"], "elapsedS": j["elapsedS"], "remainingS": j["remainingS"], "quietSeconds": j["quietSeconds"],
-      "overdue": j["overdue"], "usualS": j["usualS"], "usualIsGuess": j["usualIsGuess"], "peakMB": j["peakMB"],
+      "overdue": j["overdue"], "usualS": j["usualS"], "usualIsGuess": j["usualIsGuess"], "peakMB": j["peakMB"], "heavy": .bool(j["heavy"].truthy), "shape": j["shape"],
+    ]
+  }
+
+  static func waitRow(_ w: JSON, _ queue: [JSON]) -> JSON {
+    [
+      "id": w["id"], "position": w["position"], "type": w["type"], "label": w["label"], "project": w["project"], "session": sid(w["session"]), "priority": w["priority"],
+      "waitedS": w["waitedS"], "startsInS": w["startsInS"], "why": w["why"], "blocked": w["blocked"], "need": w["need"],
+      "heavy": .bool(queue.first { $0["id"] == w["id"] }?["heavy"].truthy ?? false),
     ]
   }
 
@@ -84,12 +92,7 @@ public enum View {
           row["state"] = j["state"]
           return job(row)
         }),
-        "waiting": .array(Board.waitingRows(st).map { w in
-          [
-            "id": w["id"], "position": w["position"], "type": w["type"], "label": w["label"], "project": w["project"], "session": sid(w["session"]), "priority": w["priority"],
-            "waitedS": w["waitedS"], "startsInS": w["startsInS"], "why": w["why"], "blocked": w["blocked"], "need": w["need"],
-          ]
-        }),
+        "waiting": .array(Board.waitingRows(st).map { waitRow($0, waiting) }),
         "holders": .array(Board.memoryHolders(st, db.dir, all)),
         "leftBehind": .array(try Board.leftAlive(db, now).map { l in
           [

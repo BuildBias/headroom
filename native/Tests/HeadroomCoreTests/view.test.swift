@@ -192,9 +192,19 @@ fileprivate struct Fixture {
     #expect(re("^<!doctype html>", "i").test(r.body))
     #expect(!re("https?:\\/\\/", "i").test(r.body))
     #expect(!re("\\b(src|href|action|srcset|poster|data)\\s*=", "i").test(r.body))
-    #expect(!re("@import|url\\(\\s*[\"']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<svg", "i").test(r.body))
+    #expect(!re("@import|url\\(\\s*[\"']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<use|<image|<foreignobject|xlink|xmlns", "i").test(r.body))
+    #expect(like("window\\.headroomTour = ", r.body))
     #expect(like("fetch\\('\\/api\\/state'", r.body))
     #expect(r.body == html)
+  }
+
+  @Test("view: jobs say whether they are heavy") func heavy() {
+    #expect(View.job(["id": 1, "type": "rust-build", "heavy": true])["heavy"] == true)
+    #expect(View.job(["id": 2, "type": "other"])["heavy"] == false)
+    let queue: [JSON] = [["id": 3, "heavy": true], ["id": 4]]
+    #expect(View.waitRow(["id": 3, "position": 1, "blocked": "queue"], queue)["heavy"] == true)
+    #expect(View.waitRow(["id": 4, "position": 2], queue)["heavy"] == false)
+    #expect(View.waitRow(["id": 3, "position": 1], queue)["blocked"].isNull)
   }
 
   @Test("view: listens on 127.0.0.1 only and says when the port is taken") func listens() throws {

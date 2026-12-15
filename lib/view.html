@@ -9,12 +9,14 @@
 :root {
   --bg: #f4f4f2; --surface: #ffffff; --ink: #1d1d1f; --ink-2: #55555b; --muted: #8a8a90; --line: #e4e4e1;
   --track: #ebebe8; --fill: #a3a3aa; --tip-bg: #ffffff; --ok-ink: #1a7f37; --warn: #e09a1a; --warn-ink: #9a5800; --bad: #e5484d; --bad-ink: #b42318; --run: #ffcc00; --run-dim: #e8d98a; --on-run: #1d1a00; --q: #2f6fdb; --run-fill: #fde9a0; --quiet-fill: #f6efd2; --bad-fill: #fdeceb;
+  --build: oklch(0.58 0.17 60); --test: oklch(0.55 0.14 120); --install: oklch(0.55 0.13 165); --browser: oklch(0.55 0.13 240); --bench: oklch(0.55 0.15 300); --other: #333336; --red: var(--bad-ink);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #151517; --surface: #1e1e21; --ink: #ededf0; --ink-2: #b6b6bc; --muted: #85858d; --line: #2d2d31;
     --track: #2a2a2e; --fill: #6f6f77; --tip-bg: #000000; --ok-ink: #4ac26b; --warn: #f3b44a; --warn-ink: #f3b44a; --bad: #ff6b61; --bad-ink: #ff8a80; --run: #ffd60a; --run-dim: #8a7a2a; --on-run: #1d1a00; --q: #6aa8ff; --run-fill: color-mix(in srgb, #ffd60a 24%, #2a2a2e); --quiet-fill: color-mix(in srgb, #ffd60a 9%, #2a2a2e); --bad-fill: color-mix(in srgb, #ff6b61 13%, #1e1e21);
+    --build: oklch(0.76 0.17 60); --test: oklch(0.80 0.15 120); --install: oklch(0.78 0.14 165); --browser: oklch(0.76 0.13 220); --bench: oklch(0.74 0.14 300); --other: #f5f5f2; --red: oklch(0.68 0.19 25);
   }
 }
 * { box-sizing: border-box; }
@@ -63,40 +65,50 @@ section[hidden] { display: none; }
 @keyframes flip { 0%, 40% { transform: rotate(0); } 50%, 90% { transform: rotate(180deg); } 100% { transform: rotate(360deg); } }
 .queued .ic { animation: flip 2.4s ease-in-out infinite; color: var(--warn-ink); }
 .queued .cmd { color: var(--warn-ink); }
-.qlist { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(3.5rem, max-content); gap: 0.25rem 0; padding: 0.25rem 0; }
-.qi { position: relative; height: 1.625rem; border-radius: 0.8125rem; background: var(--track); overflow: hidden; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: 0.75rem; align-items: center; padding: 0 0.75rem; }
-.qi > span { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.qi > .qf { position: absolute; inset: 0 auto 0 0; overflow: visible; background: var(--run-fill); transition: width 1s linear; }
-.qf::after { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 2px; background: var(--run); animation: alive 2s ease-in-out infinite; }
-@keyframes alive { 50% { opacity: 0.3; } }
-.qi[data-copy]:hover { box-shadow: inset 0 0 0 1px var(--fill); }
-.qn { font-weight: 600; }
-.qy { font-size: 0.6875rem; color: var(--muted); max-width: 10rem; }
-.qs { grid-column: 1 / -1; padding: 0 0.75rem 0.125rem; margin-top: -0.125rem; font-size: 0.6875rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.qs b { font-weight: 600; color: var(--ink-2); }
-.qv { text-align: right; font-weight: 600; }
-.qi.quiet .qf { background: var(--quiet-fill); }
-.qi.quiet .qf::after { animation: none; opacity: 0.4; }
-.qi.quiet .qn { font-weight: 500; }
-.qi.wait, .qi.mac { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-.qi.wait .qn, .qi.mac .qn { font-weight: 500; }
-.qi.wait .qv { color: var(--q); }
-.qi.mac .qn, .qi.mac .qv { color: var(--muted); font-weight: 500; }
-.qi.stuck { background: var(--bad-fill); box-shadow: none; }
-.qi.stuck .qn, .qi.stuck .qv { color: var(--bad-ink); }
-.qdots { display: inline-flex; gap: 2px; margin-right: 0.25rem; vertical-align: 0.15em; }
-.qdots i { width: 3px; height: 3px; border-radius: 50%; background: var(--q); animation: qwait 1.2s ease-in-out infinite; }
+#queue { padding: 0; overflow: hidden; }
+.qg + .qg { border-top: 1px solid var(--line); }
+.qh { display: flex; align-items: center; gap: 0.3125rem; padding: 0.3125rem 0.5rem 0.1875rem; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.qh .qc { margin-left: auto; font-variant-numeric: tabular-nums; }
+.qh .si { width: 0.6875rem; height: 0.6875rem; }
+.qg.run .qh, .qg.left .qh { color: var(--build); } .qg.q .qh { color: var(--ink-2); } .qg.wait .qh, .qg.you .qh { color: var(--red); }
+.si { width: 0.75rem; height: 0.75rem; flex: none; display: block; overflow: visible; }
+.qj { position: relative; display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) 3.5rem; column-gap: 0.375rem; align-items: center; height: 1.625rem; padding: 0 0.5rem; }
+.qj > * { position: relative; }
+.qj > .qf { position: absolute; inset: 0.125rem auto 0.125rem 0; background: color-mix(in oklch, var(--k) 20%, transparent); border-right: 2px solid var(--k); }
+.qj > .qf.over { background: repeating-linear-gradient(-45deg, color-mix(in oklch, var(--k) 30%, transparent) 0 5px, transparent 5px 10px); border-right: 0; }
+.qj > .qf:not(.over) { animation: alive 2s ease-in-out infinite; }
+@keyframes alive { 50% { border-right-color: transparent; } }
+.qj .si { color: var(--k); }
+.qn { color: var(--k); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qv { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.qj.qd .qn { font-weight: 500; }
+.qg.wait .qv, .qg.you .qv { color: var(--red); }
+.qj[data-copy]:hover { background: var(--track); }
+.qnote { display: flex; align-items: center; gap: 0.3125rem; padding: 0 0.5rem 0.25rem 1.75rem; margin-top: -0.125rem; font-size: 0.6875rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.qnote .si { width: 0.6875rem; height: 0.6875rem; color: var(--k); }
+.qnote span { overflow: hidden; text-overflow: ellipsis; }
+.qnote b { color: var(--ink); font-weight: 600; }
+.qdots { display: inline-flex; gap: 2px; margin-right: 0.1875rem; vertical-align: 0.15em; }
+.qdots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: qwait 1.2s ease-in-out infinite; }
 .qdots i:nth-child(2) { animation-delay: 0.2s; } .qdots i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes qwait { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
-.qmeta { padding-top: 0; background: none !important; }
-.stripe { position: relative; flex: none; width: 4rem; height: 0.375rem; border-radius: 0.1875rem; background: var(--track); overflow: hidden; }
-.stripe i { position: absolute; left: 0; top: 0; bottom: 0; overflow: hidden; border-radius: inherit; background: var(--run); }
-.stripe.over i { background: var(--warn); }
-.stripe i::before { content: ''; position: absolute; top: 0; bottom: 0; left: -1rem; right: -1rem; background: repeating-linear-gradient(-45deg, rgba(0,0,0,0.16) 0 0.25rem, transparent 0.25rem 0.5rem); animation: stripes 0.7s linear infinite; }
-.stripe.indef i { background: var(--run-dim); }
-.qi.quiet .stripe i { background: var(--run-dim); }
-.qi.quiet .stripe i::before { animation: none; }
-@keyframes stripes { to { transform: translateX(0.7071rem); } }
+#mac { position: relative; }
+#mac .big { margin-right: 1.125rem; }
+#help { position: absolute; top: 0.25rem; right: 0.25rem; width: 1rem; height: 1rem; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--track); color: var(--muted); font: 600 0.625rem/1 var(--font); cursor: pointer; }
+#help:hover { color: var(--ink); }
+#leg { position: fixed; inset: 0; z-index: 11; display: none; place-items: center; background: color-mix(in srgb, var(--bg) 72%, transparent); }
+#leg.on { display: grid; }
+.legc { width: min(24rem, calc(100% - 1rem)); padding: 0.5rem 0.625rem; border-radius: 0.75rem; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,0.25); overflow: hidden; }
+.lg { display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem 0.625rem; font-size: 0.75rem; }
+.lg div { display: flex; align-items: center; gap: 0.375rem; color: var(--k); }
+.lg span { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legcap { margin-top: 0.5rem; text-align: center; font-size: 0.6875rem; color: var(--muted); }
+.fly .lg div { opacity: 0; transform: translate(var(--fx), var(--fy)) scale(0.2) rotate(var(--fr)); filter: blur(6px); animation: fly 0.7s cubic-bezier(.2, 1.4, .4, 1) forwards; animation-delay: calc(var(--i) * 70ms); }
+.fly .legcap { opacity: 0; animation: fade 0.5s 1s forwards; }
+@keyframes fly { to { opacity: 1; transform: none; filter: none; } }
+@keyframes fade { to { opacity: 1; } }
+.still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+.still .fly .lg div, .still .fly .legcap { opacity: 1; transform: none; filter: none; }
 .row.run .cmd { font-weight: 600; }
 .live2 { background: none !important; padding-top: 0; gap: 0.375rem; }
 .spark { display: inline-flex; align-items: flex-end; gap: 1px; height: 0.875rem; width: 4.5rem; flex: none; }
@@ -105,7 +117,7 @@ section[hidden] { display: none; }
 .pbar { width: 3rem; height: 0.3125rem; background: var(--track); border-radius: 0.15rem; overflow: hidden; }
 .pbar i { display: block; height: 100%; background: var(--ink-2); }
 .pbar i.over { background: var(--warn); }
-@media (prefers-reduced-motion: reduce) { .run .ic, .queued .ic, .stripe i::before, .qf::after, .qdots i { animation: none; } .qi > .qf { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .run .ic, .queued .ic, .qj > .qf, .qdots i { animation: none !important; } .fly .lg div, .fly .legcap { animation: none; opacity: 1; transform: none; filter: none; } }
 .res { color: var(--muted); }
 .mini, .hist .bar2 { margin-left: 0.25rem; }
 .hist .bar2 { flex: none; width: 3.5rem; height: 0.3125rem; background: var(--track); border-radius: 0.15rem; overflow: hidden; align-self: center; }
@@ -155,15 +167,15 @@ section[hidden] { display: none; }
 #mini .mv { display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { #mini { transition: none; } }
 #work .row:hover, #top .row:hover, .hist .row:hover { background-color: var(--track); }
-@container (min-width: 44rem) { main { max-width: 64rem; grid-template-columns: 1fr 1fr; align-items: start; } #mac, #needs { grid-column: 1 / -1; } }
+@container (min-width: 44rem) { main { max-width: 64rem; grid-template-columns: 1fr 1fr; align-items: start; } #mac, #queue { grid-column: 1 / -1; } }
 </style>
 </head>
 <body>
 <div id="mini"></div>
 <div id="sbar"></div>
+<div id="leg"></div>
 <main>
 <section id="mac"></section>
-<section id="needs" hidden></section>
 <section id="notes" hidden></section>
 <section id="queue" hidden></section>
 <section id="work"></section>
@@ -219,6 +231,9 @@ function bar(frac, lv, mark) {
 }
 function mini(frac) { const m = el('span', 'mini'), i = el('i'); i.style.width = Math.max(2, Math.min(100, frac * 100)) + '%'; m.append(i); return m }
 
+const helpBtn = el('button', null, '?', 'Legend')
+helpBtn.id = 'help'
+helpBtn.addEventListener('click', e => { e.stopPropagation(); showLegend(false) })
 function renderMac(s) {
   const box = clear($('mac')), r = s.readings || {}, L = (s.limits || {}).light || {}, S = (s.limits || {}).stop || {}
   const g = el('div', 'big'), cells = []
@@ -263,7 +278,7 @@ function renderMac(s) {
     g.append(cell)
     mini.append(put(el('span', 'mv' + (lv === 'b' ? ' bi' : lv === 'w' ? ' wi' : ''), null, title), glyph(), el('span', 'num', v)))
   })
-  box.append(g)
+  box.append(g, helpBtn)
   const b = r.battery
   if (b && b.present && b.state === 'discharging') {
     const lv = b.percent < (S.batteryPercent ?? 20) || b.minutesRemaining < (S.batteryMinutes ?? 30) ? 'b' : b.minutesRemaining < 2 * (S.batteryMinutes ?? 30) ? 'w' : ''
@@ -283,20 +298,6 @@ function diskFall(s) {
   if (!best) return null
   const gb = best.v - d.freeGB
   return gb >= lim ? { gb, min: Math.max(1, Math.round((now - best.t) / 60000)) } : null
-}
-
-function flag(lv, name, val, title) {
-  return put(el('div', 'row', null, title), el('span', 'dot ' + lv), el('span', 'cut', name), el('span', 'num ' + (lv === 'b' ? 'bi' : 'wi'), val))
-}
-
-function renderNeeds(s) {
-  const box = clear($('needs')), list = []
-  const lo = (s.processes || {}).leftovers || {}
-  if (lo.spinningCount) list.push(flag('w', 'spinning', String(lo.spinningCount), rows('Spinning processes', [['count', String(lo.spinningCount)], ['CPU', 'a full core'], ['for', 'over 10m', 'w']])))
-  for (const j of (s.headroom || {}).running || []) if (j.overdue && !j.usualIsGuess) list.push(flag('w', j.label || j.type, dur(j.elapsedS) + '/' + dur(j.usualS), rows(j.label || j.type, [['running', dur(j.elapsedS), 'w'], ['usually', dur(j.usualS)]])))
-  for (const j of (s.headroom || {}).leftBehind || []) list.push(flag('w', j.label || j.type, '+' + (j.procs || []).length + ' left', rows(j.label || j.type, [['state', 'ended'], ['still running', (j.procs || []).length + ' processes', 'w']])))
-  box.hidden = !list.length
-  for (const r of list) box.append(r)
 }
 
 function renderNotes(s) {
@@ -398,63 +399,126 @@ function recentRow(x, tree) {
 }
 const RECENT_SESSION = 5, RECENT_SUB = 3
 
-function renderQueue(s) {
-  const box = clear($('queue')), items = []
-  for (const a of s.agents || []) {
-    const w = who(a)
-    for (const c of a.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting') && !c.agentId) items.push({ c, w, p: a.project })
-    for (const g of a.groups || []) if (g.headroom && g.headroom.state !== 'waiting') items.push({ c: { ...g, name: null, ageS: g.oldestS, procs: [{ name: g.name, count: g.count }] }, w, p: a.project })
-    for (const sub of a.subagents || []) for (const c of sub.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting')) items.push({ c, w, p: a.project, sub: sub.description })
-  }
-  items.sort((x, y) => (y.c.ageS ?? 0) - (x.c.ageS ?? 0))
-  const waiting = ((s.headroom || {}).waiting || []).slice().sort((x, y) => x.position - y.position)
-  box.hidden = !items.length && !waiting.length
-  if (box.hidden) return
-  const list = el('div', 'qlist')
-  for (const it of items) list.append(...qRun(it))
-  for (const j of waiting) {
-    const ag = (s.agents || []).find(a => a.session && j.session && a.session.startsWith(j.session))
-    list.append(...qWait(j, ag ? who(ag) : null))
-  }
-  box.append(list)
+const RED = 'oklch(0.68 0.19 25)'
+const SVG = {
+  heavy: '<rect x="1" y="3" width="10" height="6" rx="1" fill="currentColor"/><path d="M3 3l-2 3M6 3l-3 6M9 3l-3 6M11 4l-2 5" stroke="#141414" stroke-width="1.3"/>',
+  test: '<path d="M4.5 1h3M5 1v4L2 10.5h8L7 5V1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M3.2 8.5h5.6" stroke="currentColor" stroke-width="1.2"/>',
+  build: '<path d="M2 10l5-5M6 2l4 4-1.5 1.5-4-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  browser: '<circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M8 4L5 5 4 8l3-1z" fill="currentColor"/>',
+  install: '<path d="M6 1.5v6M3.5 5L6 7.5 8.5 5M2 9v1.5h8V9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  bench: '<path d="M1.5 9a4.5 4.5 0 019 0" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 9l2.5-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
+  other: '<path d="M2 3l3 3-3 3M6.5 9.5H10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  queue: '<path d="M3 1h6M3 11h6M3.5 1c0 3 5 3 5 5s-5 2-5 5M8.5 1c0 3-5 3-5 5s5 2 5 5" fill="none" stroke="currentColor" stroke-width="1.1"/>',
+  more: '<rect x="1" y="4" width="7" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M3 2.5h7v5.5" fill="none" stroke="currentColor" stroke-width="1.1"/>',
+  quiet: '<path d="M7.5 1.2a4.8 4.8 0 100 9.6a6.5 6.5 0 010-9.6z" fill="currentColor"/>',
+  over: '<circle cx="6" cy="6.5" r="4.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M6 4v2.5l1.6 1M4.5 1h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>',
+  stuck: '<circle cx="6" cy="6" r="5.5" fill="' + RED + '"/><rect x="5.3" y="2.5" width="1.4" height="4.5" rx=".7" fill="#fff"/><circle cx="6" cy="9" r=".8" fill="#fff"/>',
+  battery: '<rect x=".8" y="3.5" width="9" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1"/><rect x="10.2" y="5" width="1" height="2" fill="currentColor"/><rect x="2" y="4.7" width="2" height="2.6" fill="' + RED + '"/>',
+  disk: '<rect x="1" y="3" width="10" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="8.5" cy="6" r=".9" fill="' + RED + '"/>',
+  hand: '<circle cx="6" cy="6" r="5.5" fill="' + RED + '"/><path d="M4 7V4.5m1.3 2V3.6m1.3 3V3.9m1.3 3.1V5" stroke="#fff" stroke-width="1" stroke-linecap="round"/>',
+  leftover: '<circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 3v3l2 1.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round"/>',
+  running: '<path d="M3 2l7 4-7 4z" fill="currentColor"/>',
 }
+function svg(name) {
+  const w = document.createElement('span')
+  w.innerHTML = '<svg class="si" viewBox="0 0 12 12" aria-hidden="true">' + SVG[name] + '</svg>'
+  return w.firstChild
+}
+const KIND = { 'rust-build': 'build', xcode: 'build', 'test-file': 'test', 'test-suite': 'test', 'browser-sweep': 'browser', bench: 'bench', install: 'install' }
+function kindOf(type) { return KIND[type] || 'other' }
+function gb(m) { return m == null ? '—' : (m / 1024).toFixed(1) + ' GB' }
 function clock(s) {
   if (s == null || !isFinite(s)) return ''
   s = Math.max(0, Math.round(s))
   const two = n => String(n).padStart(2, '0')
   return (s >= 3600 ? Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) : two(Math.floor(s / 60))) + ':' + two(s % 60)
 }
-function qSub(project, w, more) {
-  const d = el('div', 'qs')
-  if (project) d.append(el('b', null, project))
-  const rest = [w, ...more].filter(Boolean).join(' · ')
-  if (rest) d.append(document.createTextNode((project ? ' · ' : '') + rest))
-  return d
+function qRow(o) {
+  const wrap = document.createElement('div')
+  wrap.style.setProperty('--k', 'var(--' + o.kind + ')')
+  const r = el('div', 'qj' + (o.dim ? ' qd' : ''), null, null, o.copy)
+  if (o.fill != null) { const f = el('span', 'qf' + (o.fill > 1 ? ' over' : '')); f.style.width = Math.min(100, o.fill * 100) + '%'; r.append(f) }
+  const v = el('span', 'qv', null, o.vtip)
+  if (o.dots) { const d = el('span', 'qdots'); d.append(el('i'), el('i'), el('i')); v.append(d) }
+  v.append(document.createTextNode(o.value || ''))
+  put(r, svg(o.icon), el('span', 'qn', o.name, o.tip), v)
+  wrap.append(r)
+  if (o.note) {
+    const n = el('div', 'qnote', null, o.ntip)
+    const t = el('span')
+    if (o.note[0]) t.append(el('b', null, o.note[0]))
+    const rest = o.note.slice(1).filter(Boolean).join(' · ')
+    if (rest) t.append(document.createTextNode((o.note[0] ? ' · ' : '') + rest))
+    put(n, o.nicon ? svg(o.nicon) : null, t)
+    wrap.append(n)
+  }
+  return wrap
 }
-function qRun({ c, w, p, sub }) {
+function qGroup(cls, icon, title, list) {
+  if (!list.length) return null
+  const g = el('div', 'qg ' + cls)
+  g.append(put(el('div', 'qh'), svg(icon), el('span', null, title), el('span', 'qc', String(list.length))))
+  for (const r of list) g.append(r)
+  return g
+}
+function renderQueue(s) {
+  const box = clear($('queue')), H = s.headroom || {}, items = [], seen = new Set()
+  for (const a of s.agents || []) {
+    const w = who(a)
+    for (const c of a.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting') && !c.agentId) items.push({ c, w, p: a.project })
+    for (const g of a.groups || []) if (g.headroom && g.headroom.state !== 'waiting') items.push({ c: { ...g, name: null, ageS: g.oldestS, procs: [{ name: g.name, count: g.count }] }, w, p: a.project })
+    for (const sub of a.subagents || []) for (const c of sub.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting')) items.push({ c, w, p: a.project, sub: sub.description })
+  }
+  for (const it of items) if (it.c.headroom && it.c.headroom.jobId != null) seen.add(it.c.headroom.jobId)
+  for (const j of H.running || []) if (!seen.has(j.id)) items.push({ c: { name: null, ageS: j.elapsedS, headroom: { jobId: j.id, type: j.type, label: j.label, state: 'running' } }, w: null, p: j.project })
+  items.sort((x, y) => (y.c.ageS ?? 0) - (x.c.ageS ?? 0))
+  const waiting = (H.waiting || []).slice().sort((x, y) => x.position - y.position)
+  const queued = waiting.filter(j => j.blocked !== 'stuck' && j.blocked !== 'mac'), held = waiting.filter(j => j.blocked === 'stuck' || j.blocked === 'mac')
+  const heavyWaits = waiting.some(j => j.heavy)
+  const you = (s.agents || []).filter(a => a.waiting && (a.waiting.kind === 'permission' || a.waiting.kind === 'input'))
+  const left = []
+  for (const a of s.agents || []) for (const x of a.idleLeft || []) left.push(qLeft(a, x))
+  for (const j of H.leftBehind || []) left.push(qLeftBehind(j))
+  const lo = (s.processes || {}).leftovers || {}
+  if (lo.spinningCount) left.push(qRow({ kind: 'other', icon: 'leftover', name: lo.spinningCount + ' spinning', value: '', note: ['Spinning', 'a full core for over 10m'], nicon: 'leftover', tip: rows('Spinning processes', [['count', String(lo.spinningCount)], ['CPU', 'a full core'], ['for', 'over 10m', 'w']]) }))
+  const groups = [
+    qGroup('run', 'running', 'Running', items.map(it => qRun(it, heavyWaits))),
+    qGroup('q', 'queue', 'Queued', queued.map(j => qWait(j, s))),
+    qGroup('wait', 'stuck', 'Waiting for resources', held.map(j => qHeld(j, s))),
+    qGroup('you', 'hand', 'Needs you', you.map(qYou)),
+    qGroup('left', 'leftover', 'Leftovers', left),
+  ].filter(Boolean)
+  box.hidden = !groups.length
+  for (const g of groups) box.append(g)
+}
+function agentOf(session) {
+  const ag = ((last && last.agents) || []).find(a => a.session && session && a.session.startsWith(session))
+  return ag ? who(ag) : null
+}
+function qRun({ c, w, p, sub }, heavyWaits) {
   const g = c.headroom, name = c.name || (g && (g.label || g.type)) || '—', cpu = Math.round(c.cpu || 0), age = c.ageS
   const job = g && last && last.headroom ? (last.headroom.running || []).find(j => j.id === g.jobId) : null
+  const kind = kindOf(job ? job.type : g && g.type)
   const quiet = job && job.quietSeconds != null
   const f = job && job.usualS ? job.elapsedS / job.usualS : null
-  const procs = (c.procs || []).map(p => p.name + (p.count > 1 ? ' ×' + p.count : '')).join(' · ')
-  const item = el('div', 'qi run' + (quiet ? ' quiet' : ''), null, null, 'Headroom · task "' + name + '" · running ' + dur(age) + (age != null ? ' (since ' + hm(Date.now() - age * 1000) + ')' : '') + ' · ' + w + (sub ? ' · subagent "' + sub + '"' : '') + (g && g.jobId ? ' · Headroom job ' + g.jobId : ''))
-  if (f != null) { const fill = el('span', 'qf'); fill.style.width = Math.min(100, f * 100) + '%'; item.append(fill) }
-  item.append(
-    el('span', 'qn', name, rows(name, [['agent', w + (sub ? ' › ' + sub : '')], ['CPU now', cpu + '%'], ['processes', procs]])),
-    el('span', 'qy num', quiet ? 'no output ' + short(job.quietSeconds) : c.mb >= 10 ? mb(c.mb) : '', quiet ? rows('Quiet', [['no output for', dur(job.quietSeconds)]]) : rows('Memory now', [['memory', mb(c.mb)], ['CPU', cpu + '%']])),
-    el('span', 'qv num', clock(age), rows('Running', [['started', age != null ? hm(Date.now() - age * 1000) : null], ['running', dur(age)], [job && job.usualIsGuess ? 'guess' : 'usually', job && job.usualS ? dur(job.usualS) : null]])))
+  const over = job && job.overdue && !job.usualIsGuess
+  const memNow = job && job.peakMB != null ? job.peakMB : c.mb
   const usual = job && job.usualS ? (job.usualIsGuess ? 'guess ' : 'usually ') + short(job.usualS) : null
-  return [item, qSub(p, w, [cpu >= 1 ? cpu + '% CPU' : null, usual])]
+  const procs = (c.procs || []).map(x => x.name + (x.count > 1 ? ' ×' + x.count : '')).join(' · ')
+  let note, nicon
+  if (quiet) { note = ['Quiet', 'no output for ' + short(job.quietSeconds), p]; nicon = 'quiet' }
+  else if (over || (f != null && f > 1 && !job.usualIsGuess)) { note = ['Past its usual time', usual, p]; nicon = 'over' }
+  else if (job && job.heavy) { note = ['Heavy', memNow >= 10 ? gb(memNow) : null, heavyWaits ? 'other heavy jobs wait' : null, p]; nicon = 'heavy' }
+  else { note = [null, w ? w + (sub ? ' › ' + sub : '') : null, usual, memNow >= 10 ? mb(memNow) : null, p]; nicon = 'running' }
+  return qRow({
+    kind, icon: kind, name, fill: f, value: clock(age), nicon, note,
+    copy: 'Headroom · task "' + name + '" · running ' + dur(age) + (age != null ? ' (since ' + hm(Date.now() - age * 1000) + ')' : '') + (w ? ' · ' + w : '') + (sub ? ' · subagent "' + sub + '"' : '') + (g && g.jobId != null ? ' · Headroom job ' + g.jobId : ''),
+    tip: rows(name, [['agent', w ? w + (sub ? ' › ' + sub : '') : null], ['kind', job ? job.type : null], ['CPU now', cpu + '%'], ['memory', memNow >= 10 ? mb(memNow) : null], ['processes', procs]]),
+    vtip: rows('Running', [['started', age != null ? hm(Date.now() - age * 1000) : null], ['running', dur(age)], [job && job.usualIsGuess ? 'guess' : 'usually', job && job.usualS ? dur(job.usualS) : null]]),
+  })
 }
 function qWhy(j) {
   const n = j.need, why = j.why || ''
-  if (j.blocked === 'stuck') {
-    const h = ((last && last.headroom && last.headroom.holders) || [])[0]
-    return h ? 'held by ' + h.name + ' ' + mb(h.mb) : n ? 'needs ' + mb(n.needMB) + ', room ' + mb(n.afterMB) : why
-  }
-  let m = why.match(/battery (\d+) min left, needs (\d+) \+ (\d+)/)
-  if (m) return 'battery ' + m[1] + 'm, needs ' + (+m[2] + +m[3]) + 'm'
-  if ((m = why.match(/battery (\d+)%, heavy work held below (\d+)%/))) return 'battery ' + m[1] + '%, below ' + m[2] + '%'
   if (n) return 'needs ' + mb(n.needMB) + ', room ' + mb(n.roomMB)
   if (/heavy job/.test(why)) { const all = (last && last.headroom && last.headroom.running) || [], r = all.find(x => x.heavy) || all[0]; if (r) return 'after ' + jobName(r) }
   return why
@@ -463,24 +527,87 @@ function jobName(r) {
   for (const a of (last && last.agents) || []) for (const c of [...(a.commands || []), ...(a.subagents || []).flatMap(x => x.commands || [])]) if (c.headroom && c.headroom.jobId === r.id && c.name) return c.name
   return r.label || r.type
 }
-function qWait(j, w) {
-  const name = j.label || j.type, stuck = j.blocked === 'stuck', mac = j.blocked === 'mac', n = j.need || null
-  const item = el('div', 'qi wait' + (stuck ? ' stuck' : mac ? ' mac' : ''), null, null, 'Headroom · ' + (stuck ? 'stuck' : 'queued') + ' "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + ' · ' + w + (j.why ? ' · held: ' + j.why : ''))
-  const holders = stuck ? ((last && last.headroom && last.headroom.holders) || []).map(h => [h.name, mb(h.mb)]) : []
-  const tip = rows(stuck ? 'Stuck' : mac ? 'Held by the Mac' : 'Queued', [['agent', w], ['place', '#' + j.position], ['waited', dur(j.waitedS)]].concat(n ? [['needs', mb(n.needMB)], ['room now', mb(n.roomMB)], ['after Headroom jobs', mb(n.afterMB)]] : []).concat(holders))
-  let val
-  if (stuck) val = el('span', 'qv num', n ? '−' + mb(Math.max(0, n.needMB - n.afterMB)) : '—', tip)
-  else if (mac) val = el('span', 'qv num', '—', tip)
-  else {
-    val = el('span', 'qv num', null, tip)
-    const d = el('span', 'qdots')
-    d.append(el('i'), el('i'), el('i'))
-    val.append(d, document.createTextNode(j.startsInS == null ? '' : j.startsInS === 0 ? 'now' : short(j.startsInS)))
-  }
-  item.append(el('span', 'qn', name, rows(name, [['agent', w], ['type', j.type]])), el('span', 'qy', qWhy(j), j.why ? rows('Why', [['Headroom says', j.why]]) : null), val)
-  const others = stuck ? ((last && last.headroom && last.headroom.holders) || []).slice(1).map(h => h.name + ' ' + mb(h.mb)) : []
-  return [item, qSub(j.project, w, ['#' + j.position, 'waited ' + short(j.waitedS), ...others])]
+function qWait(j, s) {
+  const name = j.label || j.type, w = agentOf(j.session)
+  return qRow({
+    kind: kindOf(j.type), icon: kindOf(j.type), name, dim: true, dots: true, value: j.startsInS == null ? '' : j.startsInS === 0 ? 'now' : short(j.startsInS),
+    nicon: 'queue', note: [null, '#' + j.position, qWhy(j), j.project],
+    copy: 'Headroom · queued "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (j.why ? ' · held: ' + j.why : ''),
+    tip: rows(name, [['agent', w], ['kind', j.type], ['place', '#' + j.position + ' of ' + ((s.headroom || {}).waiting || []).length], ['waited', dur(j.waitedS)]]),
+    vtip: rows('Starts', [['starts', j.startsInS == null ? 'when it fits' : j.startsInS === 0 ? 'now' : 'in ~' + dur(j.startsInS)]]),
+    ntip: j.why ? rows('Why', [['Headroom says', j.why]]) : null,
+  })
 }
+function qHeld(j, s) {
+  const name = j.label || j.type, w = agentOf(j.session), n = j.need, why = j.why || '', stuck = j.blocked === 'stuck'
+  const holders = ((s.headroom || {}).holders || [])
+  let icon = 'stuck', value = '—', note
+  if (n && n.resource === 'memory') {
+    const free = stuck ? n.afterMB : n.roomMB
+    value = '−' + mb(Math.max(0, n.needMB - free))
+    note = ['Memory', 'needs ' + gb(n.needMB) + ', ' + gb(Math.max(0, free)) + ' free', ...holders.slice(0, 2).map(h => h.name + ' ' + gb(h.mb))]
+  } else if (n && n.resource === 'disk') {
+    const free = stuck ? n.afterMB : n.roomMB
+    icon = 'disk'
+    value = '−' + mb(Math.max(0, n.needMB - free))
+    note = ['Disk', 'needs ' + gb(n.needMB) + ', ' + gb(Math.max(0, free)) + ' free']
+  } else {
+    let m
+    if ((m = why.match(/battery (\d+) min left, needs (\d+) \+ (\d+)/))) { icon = 'battery'; value = m[1] + 'm'; note = ['Battery', m[1] + 'm left, needs ' + (+m[2] + +m[3]) + 'm'] }
+    else if ((m = why.match(/battery (\d+)%, heavy work held below (\d+)%/))) { icon = 'battery'; value = m[1] + '%'; note = ['Battery', m[1] + '%, heavy jobs wait below ' + m[2] + '%'] }
+    else if (/the Mac says stop/.test(why)) note = ['The Mac', ...(s.reasons || []).slice(0, 2)]
+    else note = ['Held', why]
+  }
+  return qRow({
+    kind: kindOf(j.type), icon, name, dim: true, value, nicon: icon, note,
+    copy: 'Headroom · ' + (stuck ? 'stuck' : 'held') + ' "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (why ? ' · held: ' + why : ''),
+    tip: rows(name, [['agent', w], ['kind', j.type], ['waited', dur(j.waitedS)], ['folder', j.project]]),
+    vtip: n ? rows(n.resource === 'disk' ? 'Disk' : 'Memory', [['needs', mb(n.needMB)], ['room now', mb(n.roomMB)], ['after Headroom jobs', mb(n.afterMB)]].concat(n.resource === 'memory' ? holders.map(h => [h.name, mb(h.mb), 'top']) : [])) : null,
+    ntip: why ? rows('Why', [['Headroom says', why]]) : null,
+  })
+}
+function qYou(a) {
+  const app = a.kind === 'codex' ? 'Codex' : 'Claude', ask = a.waiting.kind === 'input' ? 'question' : 'prompt'
+  return qRow({
+    kind: 'other', icon: 'hand', name: who(a), dim: true, value: short(a.waiting.ageS), nicon: 'hand', note: [null, 'Answer the ' + ask + ' in ' + app],
+    copy: 'Headroom · session "' + who(a) + '" waits for ' + (ask === 'prompt' ? 'a permission prompt' : 'an answer') + ' for ' + dur(a.waiting.ageS) + ' · pid ' + a.pid + (a.project ? ' · folder ' + a.project : ''),
+    tip: rows(who(a), [['waits for', ask === 'prompt' ? 'permission' : 'an answer', 'b'], ['for', dur(a.waiting.ageS)], ['folder', a.project]]),
+  })
+}
+function qLeft(a, x) {
+  return qRow({
+    kind: 'other', icon: 'leftover', name: x.name + ' (pid ' + x.pid + ')', dim: true, value: short(x.idleS), nicon: 'leftover', note: [null, 'No CPU for ' + short(x.idleS), who(a), 'stop it if not needed'],
+    copy: 'Headroom · leftover "' + x.name + '" pid ' + x.pid + ' · no CPU for ' + dur(x.idleS) + ' · ' + who(a) + (a.project ? ' · folder ' + a.project : ''),
+    tip: rows(x.name, [['pid', String(x.pid)], ['no CPU for', dur(x.idleS), 'w'], ['memory', x.mb >= 1 ? mb(x.mb) : null], ['processes', x.count > 1 ? String(x.count) : null], ['session', who(a)]]),
+  })
+}
+function qLeftBehind(j) {
+  const name = j.label || j.type, n = (j.procs || []).length
+  return qRow({
+    kind: kindOf(j.type), icon: 'leftover', name, dim: true, value: '+' + n, nicon: 'leftover', note: ['Ended', n + ' process' + (n === 1 ? '' : 'es') + ' still running', j.project],
+    copy: 'Headroom · job ' + j.id + ' "' + name + '" ended, ' + n + ' processes still running' + ((j.procs || []).length ? ' · pids ' + j.procs.map(x => x.pid).join(' ') : ''),
+    tip: rows(name, [['state', 'ended'], ['still running', n + ' processes', 'w'], ...(j.procs || []).slice(0, 5).map(x => [x.name, String(x.pid), 'top'])]),
+  })
+}
+const LEGEND = [['heavy', 'Heavy job', 'build'], ['queue', 'Queued', 'other'], ['running', 'Running', 'build'], ['more', 'More running', 'other'], ['quiet', 'Running, quiet', 'other'], ['over', 'Past its usual time', 'build'], ['stuck', 'Stuck: no memory', 'other'], ['battery', 'Held for battery', 'other'], ['disk', 'Disk near floor', 'other'], ['hand', 'Waiting for you', 'other'], ['leftover', 'Idle leftover', 'build'], ['build', 'Build', 'build'], ['test', 'Tests', 'test'], ['browser', 'Browser', 'browser'], ['install', 'Install', 'install'], ['bench', 'Bench', 'bench'], ['other', 'Other', 'other']]
+function showLegend(tour) {
+  const box = clear($('leg')), c = el('div', 'legc'), g = el('div', 'lg')
+  LEGEND.forEach(([ic, t, k], i) => {
+    const d = el('div')
+    const a = (i * 137) % 360 * Math.PI / 180
+    d.style.cssText = '--k:var(--' + k + ');--i:' + Math.floor(i / 2) + ';--fx:' + Math.round(Math.cos(a) * 220) + 'px;--fy:' + Math.round(Math.sin(a) * 160) + 'px;--fr:' + (i % 2 ? 40 : -40) + 'deg'
+    put(d, svg(ic), el('span', null, t))
+    g.append(d)
+  })
+  c.append(g)
+  if (tour) c.append(el('div', 'legcap', 'Hover Headroom any time: every icon is explained under its task.'))
+  box.append(c)
+  hideTip()
+  box.classList.add('on')
+  c.classList.toggle('fly', !!tour && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+}
+function hideLegend() { $('leg').classList.remove('on') }
+window.headroomTour = () => showLegend(true)
 function renderWork(s) {
   const box = clear($('work')), idle = []
   const head = el('div', 'row sm colhead')
@@ -564,8 +691,9 @@ function render(s) {
   freshTick = s.at !== prevAt
   prevAt = s.at
   last = s
+  const bat = (s.readings || {}).battery
+  document.documentElement.classList.toggle('still', !!(bat && bat.present && bat.state === 'discharging' && bat.percent < 10))
   renderMac(s)
-  renderNeeds(s)
   renderNotes(s)
   renderQueue(s)
   renderWork(s)
@@ -625,7 +753,7 @@ document.addEventListener('mouseover', e => {
   hideTip()
   tipFor = t
   const px = e.clientX
-  const show = () => { if (tipFor !== t) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
+  const show = () => { if (tipFor !== t) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('still') && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
   if (Date.now() < tipWarmUntil) show(); else tipTimer = setTimeout(show, 250)
 })
 document.addEventListener('mouseleave', () => { tipEl.style.display = 'none' })
@@ -677,6 +805,9 @@ document.addEventListener('click', e => {
   toastTimer = setTimeout(() => toast.classList.remove('on'), 900)
 })
 document.addEventListener('visibilitychange', schedule)
+$('leg').addEventListener('click', e => { e.stopPropagation(); hideLegend() })
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideLegend() })
+try { if (!window.headroomIcons && !window.gateIcons && !localStorage.getItem('headroom.tour')) { localStorage.setItem('headroom.tour', '1'); headroomTour() } } catch {}
 if (document.visibilityState !== 'visible') tick()
 schedule()
 </script>

@@ -38,7 +38,7 @@ public enum Board {
     let elapsedS = jsRound((now - j["startedAt"].jsNum) / 1000)
     let o = Report.overdueOf(elapsedS, e["minutes"].or(0).jsNum * 60, .bool(e["source"].asString != "measured"), q)
     return [
-      "id": j["id"], "type": j["type"], "project": j["project"], "session": j["session"], "label": j["label"], "heavy": .bool(j["heavy"].truthy), "forced": j["force"], "orphan": j["orphan"],
+      "id": j["id"], "type": j["type"], "project": j["project"], "session": j["session"], "label": j["label"], "shape": j["shape"], "heavy": .bool(j["heavy"].truthy), "forced": j["force"], "orphan": j["orphan"],
       "elapsedS": .number(elapsedS), "remainingS": .number(jsRound(Admit.remaining(j, estimates, now))), "quietSeconds": j["quietS"],
       "overdue": o["overdue"], "usualS": .number(jsRound(o["usualS"].jsNum)), "usualIsGuess": o["guess"], "peakMB": j["peakMB"],
     ]

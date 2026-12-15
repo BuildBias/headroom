@@ -68,20 +68,596 @@ if CommandLine.arguments.contains("--unregister") {
 
 var headroomDir = findHeadroomDir()
 
-struct Vitals { var mem: Double; var memLevel: Int; var cpu: Double; var cpuLevel: Int; var disk: Double; var diskLevel: Int }
-struct Task { var symbol: String; var count: Int; var level: Int }
+struct BarJob: Equatable {
+  var kind: String
+  var heavy: Bool
+  var label: String
+  var elapsed: Double
+  var usual: Double
+  var overdue: Bool
+  var quiet: Bool
+}
 
-let typeSymbol: [String: String] = [
-  "test-file": "testtube.2", "test-suite": "testtube.2", "rust-build": "hammer", "xcode": "hammer",
-  "browser-sweep": "safari", "bench": "gauge.with.needle", "seed": "tray.and.arrow.down", "install": "shippingbox", "other": "terminal",
-]
-let symbolOrder = ["testtube.2", "hammer", "gauge.with.needle", "safari", "tray.and.arrow.down", "shippingbox", "terminal"]
+struct BarState: Equatable {
+  var bars: [Double]?
+  var job: BarJob?
+  var running = 0
+  var queued = 0
+  var stuck = 0
+  var held = 0
+  var needsYou = 0
+  var leftover = 0
+  var diskLow = false
+  var lowPower = false
+
+  static func kind(_ type: String) -> String {
+    switch type {
+    case "rust-build", "xcode": return "build"
+    case "test-file", "test-suite": return "test"
+    case "browser-sweep": return "browser"
+    case "bench": return "bench"
+    case "install": return "install"
+    default: return "other"
+    }
+  }
+  static let heavyTypes: Set<String> = ["test-suite", "rust-build", "browser-sweep", "bench", "xcode"]
+
+  static func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+
+  static let wrappers: Set<String> = ["time", "nohup", "command", "exec", "caffeinate"]
+  static let setup: Set<String> = ["cd", "pushd", "popd", "export", "set", "unset", "source", ".", "ulimit", "umask", "true", ":"]
+  static let runners: Set<String> = ["npm", "pnpm", "yarn", "bun"]
+  static let scripts: Set<String> = ["run", "run-script", "exec"]
+  static let launchers: Set<String> = ["npx", "bunx", "pnpx"]
+
+  static func base(_ w: String) -> String { w.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? w }
+  static func isAssign(_ w: String) -> Bool {
+    guard let eq = w.firstIndex(of: "="), eq != w.startIndex else { return false }
+    let name = w[..<eq]
+    return name.first.map { $0.isLetter || $0 == "_" } == true && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+  }
+
+  static func skip(_ w: [String]) -> Int {
+    var i = 0
+    func flags() { while i < w.count && w[i].hasPrefix("-") { i += 1 } }
+    while i < w.count {
+      let t = w[i]
+      if isAssign(t) { i += 1 }
+      else if t == "env" || wrappers.contains(t) { i += 1; flags() }
+      else if t == "nice" { i += 1; if i < w.count && w[i] == "-n" { i += 2 } else { flags() } }
+      else if t == "timeout" || t == "gtimeout" { i += 1; flags(); i += 1 }
+      else { break }
+    }
+    return i
+  }
+
+  static func segments(_ cmd: String) -> [[String]] {
+    var segs: [[String]] = [], cur: [String] = [], word = "", quote: Character?
+    func end() { if !word.isEmpty { cur.append(word); word = "" } }
+    func cut() { end(); if !cur.isEmpty { segs.append(cur); cur = [] } }
+    for ch in cmd {
+      if let q = quote { if ch == q { quote = nil } else { word.append(ch) }; continue }
+      if ch == "'" || ch == "\"" { quote = ch }
+      else if ch == " " || ch == "\t" { end() }
+      else if ch == "\n" || ch == ";" || ch == "|" || ch == "&" || ch == "(" || ch == ")" { cut() }
+      else { word.append(ch) }
+    }
+    cut()
+    return segs.map { $0.filter { !$0.hasPrefix(">") && !$0.hasPrefix("<") && !$0.hasPrefix("2>") && !$0.hasPrefix("&>") } }
+  }
+
+  static func shape(_ cmd: String) -> String? {
+    for seg in segments(cmd) {
+      var w = Array(seg[skip(seg)...])
+      if w.count > 1 && w[0] == "node" && base(w[1]) == "headroom.mjs" { w.removeFirst(); w[0] = "headroom" }
+      if w.count > 1, base(w[0]) == "headroom", w[1] == "run", let dd = w.firstIndex(of: "--") { return shape(w[(dd + 1)...].joined(separator: " ")) }
+      guard let first = w.first.map(base), !first.isEmpty, !setup.contains(first) else { continue }
+      let args = w.dropFirst().filter { !$0.hasPrefix("-") || ($0.hasPrefix("--") && $0.count > 2 && !$0.contains("=")) }
+      guard let a = args.first else { return first }
+      return runners.contains(first) && scripts.contains(a) && args.count > 1 ? "\(first) \(a) \(args[args.startIndex + 1])" : "\(first) \(a)"
+    }
+    return nil
+  }
+
+  static func display(_ shape: String) -> String? {
+    let w = shape.split(separator: " ").map(String.init)
+    guard let first = w.first else { return nil }
+    if runners.contains(first), w.count > 2, scripts.contains(w[1]) { return w[2...].joined(separator: " ") }
+    if launchers.contains(first), w.count > 1 { return w[1...].joined(separator: " ") }
+    return shape
+  }
+
+  static func parse(_ s: [String: Any]) -> BarState {
+    var st = BarState()
+    let r = s["readings"] as? [String: Any] ?? [:]
+    let limits = s["limits"] as? [String: Any] ?? [:]
+    let light = limits["light"] as? [String: Any] ?? [:]
+    let m = r["memory"] as? [String: Any] ?? [:], c = r["cpu"] as? [String: Any] ?? [:], d = r["disk"] as? [String: Any] ?? [:]
+    if let free = num(m["freePercent"]), let per = num(c["perCore"]), let dfree = num(d["freeGB"]), let dtotal = num(d["totalBytes"]), dtotal > 0 {
+      st.bars = [1 - free / 100, min(1, per / 2), 1 - dfree * 1e9 / dtotal].map { min(1, max(0, $0)) }
+      st.diskLow = dfree < (num(light["diskFreeGB"]) ?? 15)
+    }
+    let bat = r["battery"] as? [String: Any] ?? [:]
+    if bat["present"] as? Bool == true, let pct = num(bat["percent"]), pct < 10 {
+      st.lowPower = bat["state"] as? String == "discharging" || bat["source"] as? String == "Battery Power"
+    }
+    let headroom = s["headroom"] as? [String: Any] ?? [:]
+    var jobs: [(BarJob, Int)] = []
+    var named: [String: String] = [:]
+    for a in s["agents"] as? [[String: Any]] ?? [] {
+      var cmds = a["commands"] as? [[String: Any]] ?? []
+      for sub in a["subagents"] as? [[String: Any]] ?? [] { cmds += sub["commands"] as? [[String: Any]] ?? [] }
+      for c in cmds {
+        guard let h = c["headroom"] as? [String: Any], let id = h["jobId"].map({ "\($0)" }), let n = c["name"] as? String, !n.isEmpty else { continue }
+        named[id] = n
+      }
+    }
+    for (i, j) in (headroom["running"] as? [[String: Any]] ?? []).enumerated() {
+      let type = j["type"] as? String ?? "other"
+      let given = (j["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      let cmd = (j["shape"] as? String).flatMap(display) ?? (j["cmd"] as? String).flatMap(shape).flatMap(display)
+      let agent = j["id"].map { "\($0)" }.flatMap { named[$0] }
+      let label = given ?? cmd ?? agent ?? type.replacingOccurrences(of: "-", with: " ")
+      let overdue = (j["overdue"] as? Bool ?? false) && !(j["usualIsGuess"] as? Bool ?? true)
+      jobs.append((BarJob(kind: kind(type), heavy: j["heavy"] as? Bool ?? heavyTypes.contains(type), label: label,
+                          elapsed: num(j["elapsedS"]) ?? 0, usual: num(j["usualS"]) ?? 0, overdue: overdue,
+                          quiet: (num(j["quietSeconds"]) ?? 0) > 0), i))
+    }
+    st.running = jobs.count
+    st.job = jobs.sorted { a, b in
+      if a.0.heavy != b.0.heavy { return a.0.heavy }
+      if a.0.elapsed != b.0.elapsed { return a.0.elapsed > b.0.elapsed }
+      return a.1 < b.1
+    }.first?.0
+    for w in headroom["waiting"] as? [[String: Any]] ?? [] {
+      let blocked = w["blocked"] as? String ?? "queue"
+      if blocked == "stuck" { st.stuck += 1 }
+      else if blocked == "mac", (w["why"] as? String ?? "").lowercased().contains("battery") { st.held += 1 }
+      else { st.queued += 1 }
+    }
+    for a in s["agents"] as? [[String: Any]] ?? [] {
+      if let w = a["waiting"], !(w is NSNull) { st.needsYou += 1 }
+      st.leftover += (a["idleLeft"] as? [Any])?.count ?? 0
+    }
+    return st
+  }
+
+  var words: String {
+    guard let b = bars else { return "Headroom, not connected" }
+    var out = ["Memory \(Int((b[0] * 100).rounded()))%", "CPU \(Int((b[1] * 100).rounded()))%", "disk \(Int((b[2] * 100).rounded()))% full"]
+    if let j = job {
+      var t = "Running \(j.label)"
+      if j.heavy { t += ", heavy" }
+      if j.overdue { t += ", over its usual time" } else if j.usual > 0 { t += ", \(Int(min(1, j.elapsed / j.usual) * 100))% of its usual time" }
+      if j.quiet { t += ", no output" }
+      out.append(t)
+    }
+    func add(_ n: Int, _ one: String, _ many: String) { if n > 0 { out.append(n == 1 ? one : "\(n) \(many)") } }
+    add(running - 1, "1 more running", "more running")
+    add(queued, "1 queued", "queued")
+    add(stuck, "1 stuck", "stuck")
+    add(held, "1 held for battery", "held for battery")
+    add(needsYou, "1 agent needs you", "agents need you")
+    add(leftover, "1 idle leftover", "idle leftovers")
+    if diskLow { out.append("Disk near its floor") }
+    return out.joined(separator: ". ")
+  }
+}
+
+struct Palette {
+  let dark: Bool
+  static func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: a)
+  }
+  static let kindDark: [String: UInt32] = ["build": 0xff8a00, "test": 0xb2cb52, "install": 0x49d3a1, "browser": 0x2bc4ea, "bench": 0xb995f6, "other": 0xf5f5f2]
+  static let kindLight: [String: UInt32] = ["build": 0xbf5a00, "test": 0x687c00, "install": 0x00885e, "browser": 0x0079b5, "bench": 0x8059bb, "other": 0x333336]
+  func kind(_ k: String) -> NSColor { Palette.hex((dark ? Palette.kindDark : Palette.kindLight)[k] ?? (dark ? 0xf5f5f2 : 0x333336)) }
+  var orange: NSColor { Palette.hex(dark ? 0xff8a00 : 0xbf5a00) }
+  var hazard: NSColor { Palette.hex(0xff8a00) }
+  var red: NSColor { Palette.hex(0xf75d59) }
+  var ink: NSColor { dark ? NSColor(white: 1, alpha: 0.85) : NSColor(white: 0, alpha: 0.85) }
+  var track: NSColor { NSColor(white: 0.5, alpha: 0.35) }
+  var lineTrack: NSColor { NSColor(white: 0.5, alpha: 0.3) }
+  var stripeGap: NSColor { dark ? Palette.hex(0x141414) : NSColor(white: 1, alpha: 0.75) }
+}
+
+enum Icons {
+  final class Scan {
+    let c: [Character]
+    var i = 0
+    init(_ s: String) { c = Array(s) }
+    func skip() { while i < c.count, c[i] == " " || c[i] == "," || c[i] == "\n" { i += 1 } }
+    func command() -> Character? {
+      skip()
+      if i < c.count, c[i].isLetter, c[i] != "e" { i += 1; return c[i - 1] }
+      return nil
+    }
+    func hasNumber() -> Bool { skip(); return i < c.count && (c[i].isNumber || c[i] == "-" || c[i] == ".") }
+    func number() -> CGFloat {
+      skip()
+      var s = ""
+      if i < c.count, c[i] == "-" { s.append("-"); i += 1 }
+      var dot = false
+      while i < c.count, c[i].isNumber || (c[i] == "." && !dot) { if c[i] == "." { dot = true }; s.append(c[i]); i += 1 }
+      return CGFloat(Double(s) ?? 0)
+    }
+    func flag() -> Bool { skip(); let f = c[i] == "1"; i += 1; return f }
+  }
+
+  static func path(_ d: String) -> NSBezierPath {
+    let p = NSBezierPath()
+    let s = Scan(d)
+    var cur = NSPoint.zero, start = NSPoint.zero, ctrl: NSPoint?
+    var cmd: Character = "M"
+    while true {
+      if let c = s.command() { cmd = c } else if !s.hasNumber() { break }
+      let rel = cmd.isLowercase
+      func pt() -> NSPoint { let x = s.number(), y = s.number(); return rel ? NSPoint(x: cur.x + x, y: cur.y + y) : NSPoint(x: x, y: y) }
+      switch cmd.lowercased() {
+      case "m":
+        cur = pt(); start = cur; p.move(to: cur); ctrl = nil
+        cmd = rel ? "l" : "L"
+      case "l": cur = pt(); p.line(to: cur); ctrl = nil
+      case "h": let x = s.number(); cur.x = rel ? cur.x + x : x; p.line(to: cur); ctrl = nil
+      case "v": let y = s.number(); cur.y = rel ? cur.y + y : y; p.line(to: cur); ctrl = nil
+      case "c":
+        let a = pt(), b = pt(), e = pt()
+        p.curve(to: e, controlPoint1: a, controlPoint2: b); ctrl = b; cur = e
+      case "s":
+        let a = ctrl.map { NSPoint(x: 2 * cur.x - $0.x, y: 2 * cur.y - $0.y) } ?? cur
+        let b = pt(), e = pt()
+        p.curve(to: e, controlPoint1: a, controlPoint2: b); ctrl = b; cur = e
+      case "a":
+        var r = s.number()
+        _ = s.number(); _ = s.number()
+        let large = s.flag(), sweep = s.flag()
+        let e = pt()
+        let x1 = (cur.x - e.x) / 2, y1 = (cur.y - e.y) / 2
+        let lam = (x1 * x1 + y1 * y1) / (r * r)
+        if lam > 1 { r *= lam.squareRoot() }
+        let num = r * r * r * r - r * r * y1 * y1 - r * r * x1 * x1, den = r * r * y1 * y1 + r * r * x1 * x1
+        let k = (den > 0 ? max(0, num / den).squareRoot() : 0) * (large != sweep ? 1 : -1)
+        let cx = k * y1 + (cur.x + e.x) / 2, cy = -k * x1 + (cur.y + e.y) / 2
+        let a0 = atan2(cur.y - cy, cur.x - cx) * 180 / .pi, a1 = atan2(e.y - cy, e.x - cx) * 180 / .pi
+        p.appendArc(withCenter: NSPoint(x: cx, y: cy), radius: r, startAngle: a0, endAngle: a1, clockwise: !sweep)
+        cur = e; ctrl = nil
+      case "z": p.close(); cur = start; ctrl = nil
+      default: return p
+      }
+    }
+    return p
+  }
+
+  static func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat = 0) -> NSBezierPath {
+    NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r)
+  }
+  static func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
+
+  static func stroke(_ p: NSBezierPath, _ c: NSColor, _ w: CGFloat, round: Bool = false) {
+    p.lineWidth = w
+    p.lineCapStyle = round ? .round : .butt
+    p.lineJoinStyle = round ? .round : .miter
+    c.setStroke()
+    p.stroke()
+  }
+  static func fill(_ p: NSBezierPath, _ c: NSColor) { c.setFill(); p.fill() }
+
+  static func draw(_ name: String, in r: NSRect, ink: NSColor, pal: Palette) {
+    NSGraphicsContext.saveGraphicsState()
+    let t = NSAffineTransform()
+    t.translateX(by: r.minX, yBy: r.maxY)
+    t.scaleX(by: r.width / 12, yBy: -r.height / 12)
+    t.concat()
+    let white = NSColor.white, red = pal.red
+    switch name {
+    case "heavy":
+      fill(rect(1, 3, 10, 6, 1), pal.hazard)
+      stroke(path("M3 3l-2 3M6 3l-3 6M9 3l-3 6M11 4l-2 5"), Palette.hex(0x141414), 1.3)
+    case "test":
+      stroke(path("M4.5 1h3M5 1v4L2 10.5h8L7 5V1"), ink, 1.2, round: true)
+      stroke(path("M3.2 8.5h5.6"), ink, 1.2)
+    case "build": stroke(path("M2 10l5-5M6 2l4 4-1.5 1.5-4-4z"), ink, 1.3, round: true)
+    case "browser":
+      stroke(circle(6, 6, 5), ink, 1.1)
+      fill(path("M8 4L5 5 4 8l3-1z"), ink)
+    case "install": stroke(path("M6 1.5v6M3.5 5L6 7.5 8.5 5M2 9v1.5h8V9"), ink, 1.2, round: true)
+    case "bench":
+      stroke(path("M1.5 9a4.5 4.5 0 019 0"), ink, 1.2)
+      stroke(path("M6 9l2.5-3"), ink, 1.2, round: true)
+    case "other": fill(path("M3 2l7 4-7 4z"), ink)
+    case "queue": stroke(path("M3 1h6M3 11h6M3.5 1c0 3 5 3 5 5s-5 2-5 5M8.5 1c0 3-5 3-5 5s5 2 5 5"), ink, 1.1)
+    case "more":
+      stroke(rect(1, 4, 7, 6, 1), ink, 1.1)
+      stroke(path("M3 2.5h7v5.5"), ink, 1.1)
+    case "quiet": fill(path("M7.5 1.2a4.8 4.8 0 100 9.6a6.5 6.5 0 010-9.6z"), ink)
+    case "stuck":
+      fill(circle(6, 6, 5.5), red)
+      fill(rect(5.3, 2.5, 1.4, 4.5, 0.7), white)
+      fill(circle(6, 9, 0.8), white)
+    case "battery":
+      stroke(rect(0.8, 3.5, 9, 5, 1), ink, 1)
+      fill(rect(10.2, 5, 1, 2), ink)
+      fill(rect(2, 4.7, 2, 2.6), red)
+    case "disk":
+      stroke(rect(1, 3, 10, 6, 1.5), ink, 1.1)
+      fill(circle(8.5, 6, 0.9), red)
+    case "hand":
+      fill(circle(6, 6, 5.5), red)
+      stroke(path("M4 7V4.5m1.3 2V3.6m1.3 3V3.9m1.3 3.1V5"), white, 1, round: true)
+    case "leftover":
+      stroke(circle(6, 6, 5), pal.orange, 1.3)
+      stroke(path("M6 3v3l2 1.5"), pal.orange, 1.3, round: true)
+    default: break
+    }
+    NSGraphicsContext.restoreGraphicsState()
+  }
+}
+
+struct BarFrame: Equatable {
+  var scroll: CGFloat = 0
+  var stripe: CGFloat = 0
+}
+
+struct BarLayout {
+  static let maxWidth: CGFloat = 132
+  static let barW: CGFloat = 3, barGap: CGFloat = 1, barH: CGFloat = 14
+  static let barsW: CGFloat = 3 * barW + 2 * barGap
+  static let gap: CGFloat = 2
+  static let kindIcon: CGFloat = 12
+  static let counterIcon: CGFloat = 11
+  static let lineH: CGFloat = 1.5
+  static let textGap: CGFloat = 1
+  static let pitch: CGFloat = 1.5
+  static let minName: CGFloat = 30
+  static let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .heavy)
+  static let kern: CGFloat = 0.2
+
+  struct Counter { var icon: String; var n: Int?; var red: Bool }
+
+  static func counters(_ s: BarState) -> [Counter] {
+    var c: [Counter] = []
+    if s.running > 1 { c.append(Counter(icon: "more", n: s.running - 1, red: false)) }
+    if s.queued > 0 { c.append(Counter(icon: "queue", n: s.queued, red: false)) }
+    if s.stuck > 0 { c.append(Counter(icon: "stuck", n: s.stuck, red: true)) }
+    if s.held > 0 { c.append(Counter(icon: "battery", n: s.held, red: false)) }
+    if s.needsYou > 0 { c.append(Counter(icon: "hand", n: s.needsYou, red: true)) }
+    if s.leftover > 0 { c.append(Counter(icon: "leftover", n: s.leftover, red: false)) }
+    if s.diskLow { c.append(Counter(icon: "disk", n: nil, red: false)) }
+    return c
+  }
+  static let dropOrder = ["leftover", "more", "queue", "disk", "battery", "stuck", "hand"]
+
+  static func text(_ t: String, _ c: NSColor, glow: Bool) -> NSAttributedString {
+    var a: [NSAttributedString.Key: Any] = [.font: font, .kern: kern, .foregroundColor: c]
+    if glow {
+      let sh = NSShadow()
+      sh.shadowBlurRadius = 3
+      sh.shadowOffset = .zero
+      sh.shadowColor = c.withAlphaComponent(0.7)
+      a[.shadow] = sh
+    }
+    return NSAttributedString(string: t, attributes: a)
+  }
+  static func digit(_ n: Int) -> String { n > 9 ? "9" : "\(n)" }
+  static var digitW: CGFloat { text("0", .black, glow: false).size().width }
+  static func counterW(_ c: Counter) -> CGFloat { c.n == nil ? counterIcon : 18 }
+
+  static func ink(_ t: String) -> NSRect {
+    let line = CTLineCreateWithAttributedString(text(t, .black, glow: false))
+    return CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+  }
+
+  var width: CGFloat
+  var counters: [(Counter, CGFloat)] = []
+  var icon: NSRect?
+  var name: NSRect?
+  var line: NSRect?
+  var label = ""
+  var textW: CGFloat = 0
+  var baseline: CGFloat = 0
+  var inkBox = NSRect.zero
+
+  init(_ s: BarState, height h: CGFloat) {
+    let y0 = ((h - BarLayout.barH) / 2).rounded(.down)
+    var cs = BarLayout.counters(s)
+    func countersW() -> CGFloat { cs.reduce(0) { $0 + BarLayout.gap + BarLayout.counterW($1) } }
+    guard let job = s.job else {
+      var x = BarLayout.barsW
+      for c in cs { x += BarLayout.gap; counters.append((c, x)); x += BarLayout.counterW(c) }
+      width = x
+      return
+    }
+    width = BarLayout.maxWidth
+    let nameX = BarLayout.barsW + BarLayout.gap + BarLayout.kindIcon + BarLayout.gap
+    for d in BarLayout.dropOrder where width - countersW() - nameX < BarLayout.minName { cs.removeAll { $0.icon == d } }
+    var x = width
+    for c in cs.reversed() { x -= BarLayout.counterW(c); counters.insert((c, x), at: 0); x -= BarLayout.gap }
+    icon = NSRect(x: BarLayout.barsW + BarLayout.gap, y: y0 + (BarLayout.barH - BarLayout.kindIcon) / 2, width: BarLayout.kindIcon, height: BarLayout.kindIcon)
+    let nameW = x - nameX
+    line = NSRect(x: nameX, y: y0, width: nameW, height: BarLayout.lineH)
+    let floor = y0 + BarLayout.lineH + BarLayout.textGap
+    let top = y0 + BarLayout.barH
+    name = NSRect(x: nameX, y: floor, width: nameW, height: top - floor)
+    label = job.label.uppercased()
+    textW = BarLayout.text(label, .black, glow: false).size().width - BarLayout.kern
+    let cap = BarLayout.font.capHeight
+    var base = floor + (top - floor - cap) / 2
+    let g = BarLayout.ink(label)
+    if base + g.minY < floor { base = floor - g.minY }
+    if base + g.maxY > top { base = max(floor - g.minY, top - g.maxY) }
+    baseline = base
+    inkBox = NSRect(x: nameX + g.minX, y: base + g.minY, width: g.width, height: g.height)
+  }
+
+  var overflow: CGFloat { max(0, textW - (name?.width ?? 0)) }
+}
+
+enum BarDraw {
+  static var maskCache: [String: CGImage] = [:]
+
+  static func dotMask(_ size: NSSize, scale: CGFloat) -> CGImage? {
+    let key = "\(size.width)x\(size.height)@\(scale)"
+    if let m = maskCache[key] { return m }
+    let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
+    guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+    ctx.setFillColor(gray: 0, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    ctx.setFillColor(gray: 1, alpha: 1)
+    let p = BarLayout.pitch * scale, r = BarLayout.pitch * 0.7 * 0.7071 * scale
+    var y = p / 2
+    while y < CGFloat(h) + p {
+      var x = p / 2
+      while x < CGFloat(w) + p { ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)); x += p }
+      y += p
+    }
+    let img = ctx.makeImage()
+    if maskCache.count > 16 { maskCache.removeAll() }
+    maskCache[key] = img
+    return img
+  }
+
+  static func led(_ t: String, at p: NSPoint, clip: NSRect, colour: NSColor, glow: Bool) {
+    guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    let scale = max(2, ctx.userSpaceToDeviceSpaceTransform.a)
+    let grid = NSRect(x: clip.minX, y: clip.minY - 2, width: clip.width, height: clip.height + 4)
+    guard let mask = dotMask(grid.size, scale: scale) else { return }
+    ctx.saveGState()
+    ctx.clip(to: NSRect(x: clip.minX, y: clip.minY, width: clip.width, height: clip.height + 2))
+    ctx.clip(to: grid, mask: mask)
+    BarLayout.text(t, colour, glow: glow).draw(at: p)
+    ctx.restoreGState()
+  }
+
+  static func image(_ s: BarState, dark: Bool, frame f: BarFrame, height h: CGFloat) -> (NSImage, BarLayout) {
+    let L = BarLayout(s, height: h)
+    let pal = Palette(dark: dark)
+    let img = NSImage(size: NSSize(width: L.width, height: h), flipped: false) { _ in
+      draw(s, L, pal, f, h)
+      return true
+    }
+    img.isTemplate = false
+    return (img, L)
+  }
+
+  static func draw(_ s: BarState, _ L: BarLayout, _ pal: Palette, _ f: BarFrame, _ h: CGFloat) {
+    let y0 = ((h - BarLayout.barH) / 2).rounded(.down)
+    for i in 0..<3 {
+      let x = CGFloat(i) * (BarLayout.barW + BarLayout.barGap)
+      Icons.fill(Icons.rect(x, y0, BarLayout.barW, BarLayout.barH, 1), pal.track)
+      guard let v = s.bars?[i], v > 0 else { continue }
+      let c = v > 0.85 ? pal.red : v > 0.6 ? pal.orange : pal.ink
+      NSGraphicsContext.saveGraphicsState()
+      Icons.rect(x, y0, BarLayout.barW, BarLayout.barH, 1).addClip()
+      Icons.fill(Icons.rect(x, y0, BarLayout.barW, max(1, CGFloat(v) * BarLayout.barH)), c)
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    if let job = s.job, let icon = L.icon, let name = L.name, let line = L.line {
+      let c = pal.kind(job.kind)
+      Icons.draw(job.quiet ? "quiet" : job.heavy ? "heavy" : job.kind, in: icon, ink: c, pal: pal)
+      led(L.label, at: NSPoint(x: name.minX - f.scroll, y: L.baseline + BarLayout.font.descender), clip: name, colour: c, glow: pal.dark)
+      Icons.fill(Icons.rect(line.minX, line.minY, line.width, line.height), pal.lineTrack)
+      if job.overdue {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: line).addClip()
+        Icons.fill(NSBezierPath(rect: line), c)
+        let period: CGFloat = 2.8, band: CGFloat = 1.4
+        var x = line.minX - period * 2 + f.stripe.truncatingRemainder(dividingBy: period)
+        let stripes = NSBezierPath()
+        while x < line.maxX + period {
+          stripes.move(to: NSPoint(x: x, y: line.minY))
+          stripes.line(to: NSPoint(x: x + band, y: line.minY))
+          stripes.line(to: NSPoint(x: x + band + line.height, y: line.maxY))
+          stripes.line(to: NSPoint(x: x + line.height, y: line.maxY))
+          stripes.close()
+          x += period
+        }
+        Icons.fill(stripes, pal.stripeGap)
+        NSGraphicsContext.restoreGraphicsState()
+      } else if job.usual > 0 {
+        let w = (line.width * CGFloat(min(1, job.elapsed / job.usual)) * 2).rounded() / 2
+        if w > 0 { Icons.fill(Icons.rect(line.minX, line.minY, w, line.height), c) }
+      }
+    }
+    for (c, x) in L.counters {
+      let r = NSRect(x: x, y: y0 + (BarLayout.barH - BarLayout.counterIcon) / 2, width: BarLayout.counterIcon, height: BarLayout.counterIcon)
+      Icons.draw(c.icon, in: r, ink: pal.ink, pal: pal)
+      guard let n = c.n else { continue }
+      let dx = x + BarLayout.counterIcon + 0.5
+      let clip = NSRect(x: dx, y: y0, width: BarLayout.digitW, height: BarLayout.barH)
+      let base = y0 + (BarLayout.barH - BarLayout.font.capHeight) / 2
+      led(BarLayout.digit(n), at: NSPoint(x: dx, y: base + BarLayout.font.descender), clip: clip, colour: c.red ? pal.red : pal.ink, glow: false)
+    }
+  }
+
+  static func scroll(_ overflow: CGFloat, _ t: Double) -> CGFloat {
+    guard overflow > 0 else { return 0 }
+    let hold = 1.5, speed = 6.0
+    let move = Double(overflow) / speed
+    let cycle = 2 * (hold + move)
+    let p = t.truncatingRemainder(dividingBy: cycle)
+    let off: Double
+    if p < hold { off = 0 } else if p < hold + move { off = (p - hold) * speed } else if p < 2 * hold + move { off = Double(overflow) } else { off = Double(overflow) - (p - 2 * hold - move) * speed }
+    return min(overflow, (CGFloat(off) / BarLayout.pitch).rounded() * BarLayout.pitch)
+  }
+
+  static func stripe(_ t: Double) -> CGFloat { (CGFloat(t * 7) * 2).rounded(.down) / 2 }
+}
+
+func renderPreview(_ args: [String]) -> Int32 {
+  guard args.count >= 2, let data = FileManager.default.contents(atPath: args[1]),
+        let s = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+    FileHandle.standardError.write("usage: --render-preview <out.png> <state.json> [seconds]\n".data(using: .utf8)!)
+    return 2
+  }
+  let t = args.count > 2 ? Double(args[2]) ?? 0 : 0
+  let state = BarState.parse(s)
+  let h: CGFloat = 22
+  var report: [String] = []
+  for dark in [true, false] {
+    let L = BarLayout(state, height: h)
+    let still = state.lowPower
+    let f = BarFrame(scroll: still ? 0 : BarDraw.scroll(L.overflow, t), stripe: still ? 0 : BarDraw.stripe(t))
+    let (img, _) = BarDraw.image(state, dark: dark, frame: f, height: h)
+    let pw = Int(L.width * 2), ph = Int(h * 2)
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return 1 }
+    rep.size = NSSize(width: L.width, height: h)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    (dark ? NSColor(srgbRed: 30 / 255, green: 30 / 255, blue: 32 / 255, alpha: 1) : NSColor(srgbRed: 236 / 255, green: 236 / 255, blue: 236 / 255, alpha: 1)).setFill()
+    NSRect(x: 0, y: 0, width: L.width, height: h).fill()
+    img.draw(in: NSRect(x: 0, y: 0, width: L.width, height: h))
+    NSGraphicsContext.restoreGraphicsState()
+    let base = args[0].hasSuffix(".png") ? String(args[0].dropLast(4)) : args[0]
+    let out = "\(base)-\(dark ? "dark" : "light").png"
+    guard let png = rep.representation(using: .png, properties: [:]) else { return 1 }
+    do { try png.write(to: URL(fileURLWithPath: out)) } catch { return 1 }
+    if dark {
+      report.append("width \(L.width) px \(pw)x\(ph)")
+      if let n = L.name, let l = L.line {
+        report.append(String(format: "name x %.1f..%.1f y %.2f..%.2f", n.minX, n.maxX, n.minY, n.maxY))
+        report.append(String(format: "ink y %.2f..%.2f line top %.2f gap %.2f top room %.2f", L.inkBox.minY, L.inkBox.maxY, l.maxY, L.inkBox.minY - l.maxY, n.maxY - L.inkBox.maxY))
+        report.append(String(format: "text %.1f overflow %.1f scroll %.1f", L.textW, L.overflow, f.scroll))
+      }
+      report.append("counters " + L.counters.map { "\($0.0.icon)@\($0.1)+\(BarLayout.counterW($0.0))" }.joined(separator: " "))
+      report.append("max right \(L.counters.map { $0.1 + BarLayout.counterW($0.0) }.max() ?? (L.line?.maxX ?? BarLayout.barsW))")
+      report.append("a11y: \(state.words)")
+    }
+  }
+  print(report.joined(separator: "\n"))
+  return 0
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-preview") {
+  exit(renderPreview(Array(CommandLine.arguments[(i + 1)...])))
+}
 
 final class HeadroomPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 }
 
-final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
   var item: NSStatusItem!
   var panel: NSPanel!
   var web: WKWebView!
@@ -104,12 +680,13 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
       b.target = self
       b.action = #selector(clicked(_:))
       b.sendAction(on: [.leftMouseUp, .rightMouseUp])
-      b.imagePosition = .imageLeading
+      b.imagePosition = .imageOnly
     }
     let watch = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in self?.moved() }
     watch.tolerance = 0.01
     RunLoop.main.add(watch, forMode: .common)
-    render(nil, [], waitingForYou: false, queued: 0, loops: 0)
+    appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
+    redraw()
     openAtLoginOnce()
     makePanel()
     startServer()
@@ -141,6 +718,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     config.userContentController.addUserScript(WKUserScript(source: HeadroomBar.iconScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     web = WKWebView(frame: panel.contentView!.bounds, configuration: config)
     web.autoresizingMask = [.width, .height]
+    web.navigationDelegate = self
     web.setValue(false, forKey: "drawsBackground")
     panel.contentView!.wantsLayer = true
     panel.contentView!.layer?.cornerRadius = 10
@@ -298,6 +876,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     margin.submenu = msub
     m.addItem(margin)
+    let legend = NSMenuItem(title: "Icon Legend", action: #selector(showLegend), keyEquivalent: "")
+    legend.target = self
+    legend.isEnabled = base != nil
+    m.addItem(legend)
     let browser = NSMenuItem(title: "Open in Browser", action: #selector(openBrowser), keyEquivalent: "")
     browser.target = self
     browser.isEnabled = base != nil
@@ -384,6 +966,32 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if SMAppService.mainApp.status != .enabled { guard (try? SMAppService.mainApp.register()) != nil else { return } }
     UserDefaults.standard.set(true, forKey: key)
   }
+  var pageReady = false
+  var tourPending = !UserDefaults.standard.bool(forKey: "tourShown")
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageReady = false }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    pageReady = true
+    if tourPending { playTour() }
+  }
+
+  func playTour() {
+    tourPending = false
+    UserDefaults.standard.set(true, forKey: "tourShown")
+    pinned = true
+    hoverTimer?.invalidate()
+    open()
+    web.evaluateJavaScript("window.headroomTour && window.headroomTour()", completionHandler: nil)
+  }
+
+  @objc func showLegend() {
+    pinned = true
+    hoverTimer?.invalidate()
+    open()
+    if pageReady { playTour() } else { tourPending = true }
+  }
+
   @objc func openBrowser() { if let u = base { NSWorkspace.shared.open(u) } }
 
   var progress: NSPanel?
@@ -530,7 +1138,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
       DispatchQueue.main.async {
         guard let self, !self.quitting else { return }
         self.base = nil
-        self.render(nil, [], waitingForYou: false, queued: 0, loops: 0)
+        self.show(BarState())
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.startServer() }
       }
     }
@@ -546,49 +1154,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     req.timeoutInterval = 10
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
       guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-      let parsed = HeadroomBar.parse(s)
-      DispatchQueue.main.async { self?.render(parsed.vitals, parsed.tasks, waitingForYou: parsed.waiting, queued: parsed.queued, loops: parsed.loops) }
+      let parsed = BarState.parse(s)
+      DispatchQueue.main.async { self?.show(parsed) }
     }.resume()
-  }
-
-  static func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
-
-  static func parse(_ s: [String: Any]) -> (vitals: Vitals?, tasks: [Task], waiting: Bool, queued: Int, loops: Int) {
-    let r = s["readings"] as? [String: Any] ?? [:]
-    let limits = s["limits"] as? [String: Any] ?? [:]
-    let L = limits["light"] as? [String: Any] ?? [:], S = limits["stop"] as? [String: Any] ?? [:]
-    let m = r["memory"] as? [String: Any] ?? [:], c = r["cpu"] as? [String: Any] ?? [:], d = r["disk"] as? [String: Any] ?? [:]
-    var vitals: Vitals?
-    if let free = num(m["freePercent"]), let per = num(c["perCore"]), let dfree = num(d["freeGB"]), let dtotal = num(d["totalBytes"]) {
-      let pressure = num(m["pressureLevel"]) ?? 0
-      let memLevel = free < (num(S["memoryFreePercent"]) ?? 10) || pressure >= 4 ? 2 : free < (num(L["memoryFreePercent"]) ?? 25) || pressure >= 2 ? 1 : 0
-      let cpuLevel = per > (num(L["overbookedPerCore"]) ?? 3) ? 2 : per > (num(L["loadPerCore"]) ?? 1) ? 1 : 0
-      let diskLevel = dfree < (num(S["diskFreeGB"]) ?? 5) ? 2 : dfree < (num(L["diskFreeGB"]) ?? 15) ? 1 : 0
-      vitals = Vitals(mem: 1 - free / 100, memLevel: memLevel, cpu: min(1, per / 2), cpuLevel: cpuLevel, disk: 1 - dfree * 1e9 / dtotal, diskLevel: diskLevel)
-    }
-    var counts: [String: Int] = [:], levels: [String: Int] = [:]
-    let headroom = s["headroom"] as? [String: Any] ?? [:]
-    for j in headroom["running"] as? [[String: Any]] ?? [] {
-      let sym = typeSymbol[j["type"] as? String ?? "other"] ?? "terminal"
-      counts[sym, default: 0] += 1
-      let overdue = (j["overdue"] as? Bool ?? false) && !(j["usualIsGuess"] as? Bool ?? true)
-      if overdue { levels[sym] = 1 }
-    }
-    let queued = (headroom["waiting"] as? [Any])?.count ?? 0
-    var waiting = false, loops = 0, plain = 0
-    for a in s["agents"] as? [[String: Any]] ?? [] {
-      if a["waiting"] as? String != nil { waiting = true }
-      loops += ((a["loops"] as? [String: Any])?["count"] as? Int) ?? 0
-      var cmds = a["commands"] as? [[String: Any]] ?? []
-      for sub in a["subagents"] as? [[String: Any]] ?? [] { cmds += sub["commands"] as? [[String: Any]] ?? [] }
-      for cmd in cmds where cmd["headroom"] == nil || cmd["headroom"] is NSNull {
-        if cmd["loop"] as? Bool == true { continue }
-        plain += 1
-      }
-    }
-    if plain > 0 { counts["terminal", default: 0] += plain }
-    let tasks = symbolOrder.compactMap { sym in counts[sym].map { Task(symbol: sym, count: $0, level: levels[sym] ?? 0) } }
-    return (vitals, tasks, waiting, queued, loops)
   }
 
   static let iconNames = ["terminal", "testtube.2", "hammer", "gauge.with.needle", "safari", "tray.and.arrow.down", "shippingbox",
@@ -606,49 +1174,55 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return "window.headroomIcons={" + parts.joined(separator: ",") + "};"
   }
 
-  static func colour(_ level: Int) -> NSColor { level >= 2 ? .systemRed : level == 1 ? .systemOrange : .labelColor }
+  var shown = BarState()
+  var drawn: (BarState, Bool, BarFrame, CGFloat, CGFloat)?
+  var layout: BarLayout?
+  var animStart = CACurrentMediaTime()
+  var anim: Timer?
+  var appearanceWatch: NSKeyValueObservation?
 
-  func barsImage(_ v: Vitals?) -> NSImage {
-    let img = NSImage(size: NSSize(width: 15, height: 16), flipped: false) { _ in
-      let values: [(Double, Int)] = v.map { [($0.mem, $0.memLevel), ($0.cpu, $0.cpuLevel), ($0.disk, $0.diskLevel)] } ?? [(0, 0), (0, 0), (0, 0)]
-      for (i, (frac, level)) in values.enumerated() {
-        let x = CGFloat(i) * 5 + 1
-        NSColor.labelColor.withAlphaComponent(0.22).setFill()
-        NSBezierPath(roundedRect: NSRect(x: x, y: 2, width: 3, height: 12), xRadius: 1, yRadius: 1).fill()
-        (level > 0 ? HeadroomBar.colour(level) : NSColor.labelColor.withAlphaComponent(0.85)).setFill()
-        let h = max(1.5, CGFloat(min(1, max(0, frac))) * 12)
-        NSBezierPath(roundedRect: NSRect(x: x, y: 2, width: 3, height: h), xRadius: 1, yRadius: 1).fill()
-      }
-      return true
-    }
-    img.isTemplate = false
-    return img
+  var isDark: Bool { item.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+
+  func show(_ s: BarState) {
+    var v = s
+    v.bars = s.bars?.map { ($0 * 28).rounded() / 28 }
+    if let j = s.job { v.job!.elapsed = j.usual > 0 ? (min(1, j.elapsed / j.usual) * 200).rounded() / 200 * j.usual : 0 }
+    if v.job?.label != shown.job?.label { animStart = CACurrentMediaTime() }
+    shown = v
+    redraw()
   }
 
-  func symbol(_ name: String, _ color: NSColor) -> NSAttributedString {
-    let cfg = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-    guard let img = NSImage(systemSymbolName: name, accessibilityDescription: name)?.withSymbolConfiguration(cfg) else { return NSAttributedString(string: "") }
-    let a = NSTextAttachment()
-    a.image = img
-    a.bounds = NSRect(x: 0, y: -2, width: img.size.width, height: img.size.height)
-    return NSAttributedString(attachment: a)
+  func frameNow() -> BarFrame {
+    guard let L = layout, let job = shown.job, !shown.lowPower else { return BarFrame() }
+    let t = CACurrentMediaTime() - animStart
+    return BarFrame(scroll: BarDraw.scroll(L.overflow, t), stripe: job.overdue ? BarDraw.stripe(t) : 0)
   }
 
-  func render(_ v: Vitals?, _ tasks: [Task], waitingForYou: Bool, queued: Int, loops: Int) {
+  func redraw() {
     guard let b = item.button else { return }
-    b.image = barsImage(v)
-    let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-    let s = NSMutableAttributedString()
-    func text(_ t: String, _ c: NSColor = .labelColor) { s.append(NSAttributedString(string: t, attributes: [.font: font, .foregroundColor: c])) }
-    func group(_ sym: String, _ n: Int, _ c: NSColor) { text("  "); s.append(symbol(sym, c)); text(n > 1 ? "\(n)" : "", c) }
-    if v == nil { text(" —", .secondaryLabelColor) }
-    if waitingForYou { group("hand.raised.fill", 1, .systemRed) }
-    for t in tasks.prefix(5) { group(t.symbol, t.count, HeadroomBar.colour(t.level)) }
-    if tasks.count > 5 { text("  +\(tasks.dropFirst(5).reduce(0) { $0 + $1.count })", .secondaryLabelColor) }
-    if queued > 0 { group("hourglass", queued, .systemOrange) }
-    if loops > 0 { group("arrow.triangle.2.circlepath", loops, .systemOrange) }
-    b.attributedTitle = s
+    let h = NSStatusBar.system.thickness
+    let L = BarLayout(shown, height: h)
+    layout = L
+    let f = frameNow(), dark = isDark
+    if let d = drawn, d.0 == shown, d.1 == dark, d.2 == f, d.3 == h, d.4 == L.width { return }
+    drawn = (shown, dark, f, h, L.width)
+    let (img, _) = BarDraw.image(shown, dark: dark, frame: f, height: h)
+    b.image = img
+    b.imagePosition = .imageOnly
+    b.title = ""
+    item.length = L.width
+    b.setAccessibilityLabel(shown.words)
     b.toolTip = nil
+    let moving = !shown.lowPower && shown.job != nil && (L.overflow > 0 || shown.job!.overdue)
+    if moving && anim == nil {
+      let t = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in self?.redraw() }
+      t.tolerance = 0.02
+      RunLoop.main.add(t, forMode: .common)
+      anim = t
+    } else if !moving, let t = anim {
+      t.invalidate()
+      anim = nil
+    }
   }
 }
 
