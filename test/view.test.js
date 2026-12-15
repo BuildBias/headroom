@@ -128,6 +128,8 @@ test('view: the page is self-contained', async () => {
   assert.doesNotMatch(r.body, /\b(src|href|action|srcset|poster|data)\s*=/i)
   assert.doesNotMatch(r.body, /@import|url\(\s*["']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<use|<image|<foreignobject|xlink|xmlns/i)
   assert.match(r.body, /window\.headroomTour = /)
+  assert.match(r.body, /window\.headroomWelcome = /)
+  assert.match(r.body, /messageHandlers\.headroom\.postMessage\('welcomeDone'\)/)
   assert.match(r.body, /fetch\('\/api\/state'/)
   assert.equal(r.body, readFileSync(path.join(ROOT, 'lib/view.html'), 'utf8'))
 })

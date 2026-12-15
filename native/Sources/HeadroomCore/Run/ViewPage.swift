@@ -170,12 +170,57 @@ section[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { #mini { transition: none; } }
 #work .row:hover, #top .row:hover, .hist .row:hover { background-color: var(--track); }
 @container (min-width: 44rem) { main { max-width: 64rem; grid-template-columns: 1fr 1fr; align-items: start; } #mac, #queue { grid-column: 1 / -1; } }
+#wel { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 12; display: none; overflow: hidden; background: var(--bg); cursor: default; --led: #bf5a00; --glow: rgba(191, 90, 0, 0.45); }
+@media (prefers-color-scheme: dark) { #wel { --led: #ff8a00; --glow: rgba(255, 138, 0, 0.8); } }
+#wel.on { display: block; }
+html.welon { overflow: hidden; }
+.dots { -webkit-mask: radial-gradient(circle, #000 70%, transparent 72%) 0 0 / 2px 2px; mask: radial-gradient(circle, #000 70%, transparent 72%) 0 0 / 2px 2px; }
+.wt { position: absolute; left: 0; right: 0; top: 44px; text-align: center; font: 800 min(30px, 8.8vw)/1.1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.06em; color: var(--led); text-shadow: 0 0 8px var(--glow); white-space: nowrap; animation: wfade 0.6s ease-out both; }
+@keyframes wfade { from { opacity: 0; transform: translateY(6px); } }
+.wh { position: absolute; top: 4px; z-index: 2; display: flex; align-items: center; gap: 4px; font-size: 0.875rem; font-weight: 600; color: var(--ink); white-space: nowrap; opacity: 0; transition: opacity 0.5s; }
+.wh.on { opacity: 1; }
+.wh.rev { flex-direction: row-reverse; }
+.wh svg { width: 22px; height: 34px; flex: none; animation: wnudge 1s ease-in-out infinite; }
+@keyframes wnudge { 50% { transform: translateY(-4px); } }
+.wst { position: absolute; width: 340px; height: 480px; overflow: hidden; transform-origin: 0 0; }
+.wbelt { position: absolute; background-color: var(--bg); }
+.wbelt.h { border-top: 1.5px solid var(--fill); border-bottom: 1.5px solid var(--fill); background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--fill) 50%, transparent) 0 1.5px, transparent 1.5px 12px); }
+.wbelt.v { border-left: 1.5px solid var(--fill); border-right: 1.5px solid var(--fill); background-image: repeating-linear-gradient(0deg, color-mix(in srgb, var(--fill) 50%, transparent) 0 1.5px, transparent 1.5px 12px); }
+.wscan { position: absolute; border: 2px solid var(--ink-2); border-radius: 16px; background: color-mix(in srgb, var(--bg) 50%, transparent); z-index: 3; overflow: hidden; }
+.wscan::before, .wscan::after { content: ''; position: absolute; top: 6px; bottom: 6px; width: 0; border-left: 2px dashed var(--ink-2); }
+.wscan::before { left: 4px; } .wscan::after { right: 4px; }
+.wbeam { position: absolute; top: 4px; bottom: 4px; left: 12px; width: 2px; border-radius: 1px; background: var(--led); box-shadow: 0 0 6px var(--led); animation: wbeam 1.1s ease-in-out infinite alternate; }
+@keyframes wbeam { from { left: 12px; } to { left: calc(100% - 14px); } }
+.wpad { position: absolute; width: 50px; height: 5px; border-radius: 2.5px; background: var(--ink-2); z-index: 1; transition: transform 0.22s cubic-bezier(.3, 0, .2, 1); }
+.wpad::after { content: ''; position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%; background: var(--ink-2); }
+.wgate { position: absolute; width: 5px; height: 44px; border-radius: 2.5px; background: repeating-linear-gradient(#ff8a00 0 6px, #141414 6px 12px); z-index: 3; transform-origin: 50% 0; transition: transform 0.3s cubic-bezier(.3, 0, .2, 1); }
+.wgate.open { transform: scaleY(0.08); }
+.wqd { position: absolute; z-index: 1; display: flex; gap: 6px; opacity: 0; transition: opacity 0.4s; }
+.wqd.on { opacity: 1; }
+.wqd i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: qwait 1.2s ease-in-out infinite; }
+.wqd i:nth-child(2) { animation-delay: 0.2s; } .wqd i:nth-child(3) { animation-delay: 0.4s; }
+.wtk { position: absolute; left: 0; top: 0; border-radius: 30%; color: var(--fill); z-index: 2; will-change: transform; transition: opacity 0.4s, color 0.35s; }
+.wtk .wface { position: absolute; inset: 0; border-radius: 30%; overflow: hidden; }
+.wtk .wbase { position: absolute; inset: 0; background: currentColor; opacity: 0.55; transition: opacity 0.4s; }
+.wtk .wfill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: currentColor; }
+.wtk svg { position: absolute; left: 22%; top: 22%; width: 56%; height: 56%; color: var(--bg); opacity: 0; transition: opacity 0.35s, color 0.4s; }
+.wtk.seen .wbase, .wtk.done .wbase { opacity: 1; }
+.wtk.seen svg { opacity: 1; }
+.wtk.work .wbase { opacity: 0.3; }
+.wtk.work svg { color: var(--ink); }
+.wtk.work .wface { animation: walive 1.6s ease-in-out infinite; }
+@keyframes walive { 50% { filter: brightness(1.25); } }
+.wtk.done svg { color: var(--bg); }
+.wtk.wait { opacity: 0.45; }
+#wel.calm *, #wel.calm { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { #wel *, #wel { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
 <div id="mini"></div>
 <div id="sbar"></div>
 <div id="leg"></div>
+<div id="wel"></div>
 <main>
 <section id="mac"></section>
 <section id="notes" hidden></section>
@@ -722,7 +767,7 @@ function schedule() {
 }
 const tipEl = el('div', 'tip')
 document.body.append(tipEl)
-let tipFor = null, tipTimer = null, tipWarmUntil = 0
+let tipFor = null, tipTimer = null, tipWarmUntil = 0, tipIn = false
 function fillTip(raw) {
   while (tipEl.firstChild) tipEl.firstChild.remove()
   if (raw[0] === '{') {
@@ -748,17 +793,23 @@ function hideTip() {
   tipEl.classList.remove('on')
   tipFor = null
 }
+function tipOut() { tipIn = false; hideTip() }
+window.headroomHideTip = tipOut
 document.addEventListener('mouseover', e => {
+  tipIn = true
   const t = e.target.closest && e.target.closest('[data-tip]')
   if (t === tipFor) return
   if (!t) { hideTip(); return }
   hideTip()
   tipFor = t
   const px = e.clientX
-  const show = () => { if (tipFor !== t) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('still') && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
+  const show = () => { if (tipFor !== t || !tipIn || !t.isConnected || welOn) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('still') && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
   if (Date.now() < tipWarmUntil) show(); else tipTimer = setTimeout(show, 250)
 })
-document.addEventListener('mouseleave', () => { tipEl.style.display = 'none' })
+document.addEventListener('mouseout', e => { if (!e.relatedTarget) tipOut() })
+document.documentElement.addEventListener('mouseleave', tipOut)
+addEventListener('blur', tipOut)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') tipOut() })
 const onScroll = () => { const m = $('mac'); $('mini').classList.toggle('on', m && m.getBoundingClientRect().bottom < 0) }
 let sbarTimer = null
 const sbarDraw = () => {
@@ -808,7 +859,237 @@ document.addEventListener('click', e => {
 })
 document.addEventListener('visibilitychange', schedule)
 $('leg').addEventListener('click', e => { e.stopPropagation(); hideLegend() })
-document.addEventListener('keydown', e => { if (e.key === 'Escape') hideLegend() })
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (welOn) welcomeDone(); else hideLegend() } })
+const wel = $('wel')
+let welOn = false, welTimers = [], welRaf = 0
+function lowBattery(s) {
+  const b = s && s.readings && s.readings.battery
+  return !!(b && b.present && b.percent < 10 && (b.state === 'discharging' || b.source === 'Battery Power'))
+}
+function welStop() { welTimers.forEach(clearTimeout); welTimers = []; cancelAnimationFrame(welRaf); welRaf = 0 }
+function welcomeDone() {
+  if (!welOn) return
+  welOn = false
+  welStop()
+  hideTip()
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.headroom) window.webkit.messageHandlers.headroom.postMessage('welcomeDone')
+  else welTimers.push(setTimeout(welcomeEnd, 400))
+}
+function welcomeEnd() { hideTip(); welOn = false; welStop(); wel.classList.remove('on', 'calm'); document.documentElement.classList.remove('welon'); clear(wel) }
+window.headroomWelcomeEnd = welcomeEnd
+function welWorld(stage) {
+  const V = 72, AUP = 170, ADN = 320, GAP = 10, BW = 40, BIG = 46, SMALL = 30, CAP = 4
+  const OUT_Y = 22, PARK_Y = 127, AISLE_Y = 232, GATE_Y = 282, IN_Y = 352, LOW_Y = 457, RX = 264, LX = 316, SENSOR_X = RX - 70, SPURS = [36, 94, 152, 210]
+  const add = (cls, css) => { const d = el('div', cls); Object.assign(d.style, css); stage.append(d); return d }
+  const belts = []
+  const belt = (a, b, idle) => {
+    const h = a[1] === b[1], x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1])
+    const d = add('wbelt ' + (h ? 'h' : 'v'), { left: x0 - BW / 2 + 'px', top: y0 - BW / 2 + 'px', width: (h ? x1 - x0 + BW : BW) + 'px', height: (h ? BW : y1 - y0 + BW) + 'px' })
+    belts.push({ a, b, h, dir: h ? Math.sign(b[0] - a[0]) : Math.sign(b[1] - a[1]), d, off: 0, idle })
+  }
+  belt([-60, IN_Y], [RX, IN_Y], V)
+  belt([RX, IN_Y], [RX, LOW_Y], V)
+  belt([RX, LOW_Y], [LX, LOW_Y], V)
+  belt([LX, LOW_Y], [LX, GATE_Y], V)
+  belt([LX, GATE_Y], [RX, GATE_Y], 0)
+  belt([RX, IN_Y], [RX, AISLE_Y], V)
+  for (const x of SPURS) belt([x, AISLE_Y], [x, OUT_Y], 0)
+  belt([RX, AISLE_Y], [SPURS[0], AISLE_Y], V)
+  belt([SPURS[0], OUT_Y], [400, OUT_Y], V)
+  add('wscan', { left: '58px', top: IN_Y - 32 + 'px', width: '84px', height: '64px' }).append(el('div', 'wbeam'))
+  const paddle = add('wpad', { left: RX - 25 + 'px', top: IN_Y - 2.5 + 'px', transform: 'rotate(-45deg)' })
+  const gate = add('wgate', { left: LX - 32 + 'px', top: GATE_Y - 22 + 'px' })
+  const qd = add('wqd', { left: LX - 15 + 'px', top: '0px' })
+  qd.append(el('i'), el('i'), el('i'))
+  const path = pts => {
+    const segs = []
+    let L = 0
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], len = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1])
+      if (len) { segs.push({ a, b, l0: L, len }); L += len }
+    }
+    return { segs, L }
+  }
+  const at = (p, s) => {
+    s = Math.max(0, Math.min(p.L, s))
+    for (const g of p.segs) if (s <= g.l0 + g.len) { const f = (s - g.l0) / g.len; return [g.a[0] + (g.b[0] - g.a[0]) * f, g.a[1] + (g.b[1] - g.a[1]) * f] }
+    const g = p.segs[p.segs.length - 1]
+    return g ? [g.b[0], g.b[1]] : [0, 0]
+  }
+  const hit = (ax, ay, as, bx, by, bs) => Math.abs(ax - bx) < (as + bs) / 2 - 0.01 && Math.abs(ay - by) < (as + bs) / 2 - 0.01
+  const MIX = [['browser', 0], ['test', 1], ['other', 0], ['build', 1], ['install', 0], ['test', 0], ['bench', 1], ['browser', 0]]
+  let tasks = [], n = 0, used = 0, clock = 0, nextSpawn = 2.5, gateOpen = 0
+  const spurUsed = SPURS.map(() => null)
+  const setPath = (t, pts) => { t.path = path([[t.x, t.y], ...pts]); t.s = 0 }
+  const make = (kind, big, x, y) => {
+    const size = big ? BIG : SMALL, d = el('div', 'wtk')
+    d.style.width = d.style.height = size + 'px'
+    const face = el('div', 'wface dots'), fill = el('div', 'wfill')
+    face.append(el('div', 'wbase'), fill)
+    const w = document.createElement('span')
+    w.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true">' + SVG[kind === 'other' ? 'running' : kind] + '</svg>'
+    d.append(face, w.firstChild)
+    d.dataset.id = String(++n)
+    stage.append(d)
+    const t = { d, kind, big, size, need: big ? 2 : 1, x, y, v: V, s: 0, state: 'in', work: 0, dur: big ? 5.2 : 2.6, moving: true, fill }
+    t.path = path([[x, y], [RX, y]])
+    tasks.push(t)
+    return t
+  }
+  const see = t => { t.seen = true; t.d.style.color = 'var(--' + t.kind + ')'; t.d.classList.add('seen') }
+  const queued = () => tasks.filter(t => t.state === 'queue')
+  const pickSpur = () => spurUsed.findIndex(v => v == null)
+  const canWork = t => used + t.need <= CAP && pickSpur() >= 0
+  const park = (t, i, work) => { spurUsed[i] = t; used += t.need; t.spur = i; t.state = 'park'; t.work = work * t.dur; t.v = 0; t.moving = false; t.x = SPURS[i]; t.y = PARK_Y; t.path = path([[t.x, t.y]]); see(t); t.d.classList.add('work'); t.fill.style.height = work * 100 + '%' }
+  const toWork = (t, via) => {
+    const i = pickSpur()
+    spurUsed[i] = t
+    used += t.need
+    t.spur = i
+    t.state = 'toWork'
+    t.d.classList.remove('wait')
+    setPath(t, [...via, [SPURS[i], AISLE_Y], [SPURS[i], PARK_Y]])
+  }
+  const decide = t => {
+    const head = queued()[0]
+    if (canWork(t) && !(head && canWork(head))) { t.route = 'up'; toWork(t, [[RX, IN_Y], [RX, AISLE_Y]]) }
+    else { t.route = 'down'; t.state = 'toQueue'; t.d.classList.add('wait'); setPath(t, [[RX, IN_Y], [RX, LOW_Y], [LX, LOW_Y], [LX, GATE_Y]]) }
+  }
+  const riserClear = () => !tasks.some(o => o.state === 'toWork' && ((Math.abs(o.x - RX) < 1 && o.y > GATE_Y - 70 && o.y <= IN_Y) || (Math.abs(o.y - GATE_Y) < 1 && o.x > RX)))
+  const outClear = x => !tasks.some(o => o.state === 'out' && ((Math.abs(o.y - OUT_Y) < 1 && o.x > x - 90 && o.x < x + 40) || Math.abs(o.x - x) < 1))
+  const free = t => {
+    const end = t.path.L - t.s, look = t.v * t.v / (2 * ADN) + GAP + 30
+    for (let k = 1; k <= Math.min(end, look + GAP); k++) {
+      const [x, y] = at(t.path, t.s + k)
+      for (const o of tasks) if (o !== t && hit(x, y, t.size, o.x, o.y, o.size)) return { d: k - 1, end: false }
+    }
+    return { d: end, end: true }
+  }
+  function step(dt) {
+    clock += dt
+    if (clock >= nextSpawn && queued().length + tasks.filter(t => t.state === 'toQueue').length < 3 && !tasks.some(t => t.x < 10 && Math.abs(t.y - IN_Y) < 1)) { const [k, b] = MIX[(n - 4) % MIX.length]; make(k, b, -60, IN_Y); nextSpawn = clock + 2.5 }
+    for (const t of tasks) {
+      if (t.state === 'in' && t.x >= 142 && !t.seen) see(t)
+      if (t.state === 'in' && t.x >= SENSOR_X) decide(t)
+      if (t.state === 'queue' && queued()[0] === t && canWork(t) && riserClear()) { toWork(t, [[RX, GATE_Y], [RX, AISLE_Y]]); gateOpen = 1 }
+      if (t.state === 'park') {
+        t.work += dt
+        t.fill.style.height = Math.min(100, t.work / t.dur * 100) + '%'
+        if (t.work >= t.dur) { t.state = 'done'; t.d.classList.remove('work'); t.d.classList.add('done') }
+      }
+      if (t.state === 'done' && outClear(SPURS[t.spur])) { t.state = 'out'; used -= t.need; spurUsed[t.spur] = null; setPath(t, [[SPURS[t.spur], OUT_Y], [400, OUT_Y]]) }
+    }
+    for (const t of tasks) {
+      if (t.state === 'park' || t.state === 'done') continue
+      const f = free(t), room = f.end ? f.d : Math.max(0, f.d - GAP)
+      const target = Math.min(V, Math.sqrt(2 * ADN * room))
+      t.v = target < t.v ? target : Math.min(target, t.v + AUP * dt)
+      t.s = Math.min(t.s + t.v * dt, t.s + room, t.path.L)
+      const [x, y] = at(t.path, t.s)
+      if (x !== t.x || y !== t.y) t.dir = [Math.sign(x - t.x), Math.sign(y - t.y)]
+      t.x = x; t.y = y
+      if (t.v > 20) t.moving = true
+      if (t.moving && t.v < 0.5) { t.moving = false; t.settle = 0 }
+      if (t.state === 'toWork' && t.s >= t.path.L - 0.01) { t.state = 'park'; t.d.classList.add('work') }
+      if (t.state === 'toQueue' && t.s >= t.path.L - 0.01) t.state = 'queue'
+      if (t.state === 'out' && t.x > 390) t.gone = true
+    }
+    for (const t of tasks) if (t.gone) t.d.remove()
+    tasks = tasks.filter(t => !t.gone)
+    gateOpen = Math.max(0, gateOpen - dt)
+  }
+  const onBelt = g => tasks.filter(t => g.h ? Math.abs(t.y - g.a[1]) < 1 && t.x >= Math.min(g.a[0], g.b[0]) && t.x <= Math.max(g.a[0], g.b[0]) : Math.abs(t.x - g.a[0]) < 1 && t.y >= Math.min(g.a[1], g.b[1]) && t.y <= Math.max(g.a[1], g.b[1]))
+  function draw(dt) {
+    for (const g of belts) {
+      const on = onBelt(g), v = on.length ? Math.min(...on.map(t => t.v)) : g.idle
+      g.off = (g.off + v * dt * g.dir) % 12
+      g.d.style.backgroundPosition = g.h ? g.off + 'px 0' : '0 ' + g.off + 'px'
+    }
+    for (const t of tasks) {
+      let ox = 0, oy = 0
+      if (t.settle != null) {
+        t.settle += dt
+        if (t.settle > 0.4 || t.v > 1) t.settle = null
+        else if (t.dir) { const a = 1.6 * Math.exp(-t.settle / 0.08) * Math.sin(t.settle * 2 * Math.PI / 0.2); ox = a * t.dir[0]; oy = a * t.dir[1] }
+      }
+      t.d.style.transform = 'translate(' + (t.x - t.size / 2 + ox) + 'px,' + (t.y - t.size / 2 + oy) + 'px)'
+    }
+    const near = tasks.find(t => t.route && Math.abs(t.x - RX) < 1 && Math.abs(t.y - IN_Y) < 40) || tasks.filter(t => t.route && Math.abs(t.y - IN_Y) < 1 && t.x < RX).sort((a, b) => b.x - a.x)[0]
+    if (near) paddle.style.transform = near.route === 'up' ? 'rotate(-45deg)' : 'rotate(45deg)'
+    gate.classList.toggle('open', gateOpen > 0)
+    const line = tasks.filter(t => t.state === 'queue' || (t.state === 'toQueue' && Math.abs(t.x - LX) < 1))
+    const tail = line.sort((a, b) => b.y - a.y)[0]
+    qd.classList.toggle('on', !!tail)
+    if (tail) qd.style.top = Math.min(LOW_Y - 3, tail.y + tail.size / 2 + 6) + 'px'
+  }
+  function scene(still) {
+    if (still) {
+      park(make('bench', 1, 0, 0), 0, 0.6)
+      park(make('install', 0, 0, 0), 1, 0.4)
+      park(make('browser', 0, 0, 0), 2, 0.75)
+      for (const [k, b, y] of [['build', 1, GATE_Y], ['test', 0, GATE_Y + BIG / 2 + SMALL / 2 + GAP]]) {
+        const t = make(k, b, LX, y)
+        see(t)
+        t.state = 'queue'; t.route = 'down'; t.v = 0; t.path = path([[LX, y]]); t.d.classList.add('wait')
+      }
+      const s = make('other', 0, 100, IN_Y)
+      s.v = 0
+      paddle.style.transform = 'rotate(45deg)'
+    } else {
+      park(make('bench', 1, 0, 0), 0, 0.5)
+      park(make('test', 0, 0, 0), 1, 0.25)
+      make('build', 1, 120, IN_Y)
+      make('install', 0, 40, IN_Y)
+    }
+    draw(0)
+  }
+  return { step, draw, scene, clock: () => clock }
+}
+window.headroomWelcome = o => {
+  o = o || {}
+  welcomeEnd()
+  hideLegend()
+  hideTip()
+  const still = !!o.still || matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('still') || lowBattery(last)
+  const hint = el('div', 'wh'), title = el('div', 'wt dots'), stage = el('div', 'wst')
+  hint.innerHTML = '<svg viewBox="0 0 22 34" aria-hidden="true"><path d="M11 32V4M3 12l8-8 8 8" stroke="#ff8a00" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  hint.append(el('span', null, 'Hover the icon'))
+  title.append('RUN AS MUCH', el('br'), 'AS YOUR MAC', el('br'), 'CAN HANDLE')
+  wel.append(hint, title, stage)
+  welOn = true
+  wel.classList.toggle('calm', still)
+  scrollTo(0, 0)
+  document.documentElement.classList.add('welon')
+  wel.classList.add('on')
+  const ax = Math.max(12, Math.min(innerWidth - 12, o.arrowX == null ? 20 : +o.arrowX || 20))
+  if (ax > innerWidth / 2) { hint.classList.add('rev'); hint.style.right = Math.round(innerWidth - ax - 11) + 'px' } else hint.style.left = Math.round(ax - 11) + 'px'
+  const top = Math.ceil(title.getBoundingClientRect().bottom) + 6
+  const k = Math.max(0.4, Math.min(innerWidth / 340, (innerHeight - top - 4) / 480))
+  stage.style.top = top + 'px'
+  stage.style.left = Math.round((innerWidth - 340 * k) / 2) + 'px'
+  stage.style.transform = 'scale(' + k + ')'
+  const world = welWorld(stage)
+  world.scene(still)
+  if (still) {
+    hint.classList.add('on')
+    welTimers.push(setTimeout(welcomeDone, 4000))
+  } else {
+    welTimers.push(setTimeout(() => hint.classList.add('on'), 600))
+    let prev = null
+    const frame = now => {
+      if (!welOn) return
+      const dt = prev == null ? 0 : Math.min(0.05, (now - prev) / 1000)
+      prev = now
+      world.step(dt)
+      world.draw(dt)
+      if (world.clock() >= 13) { welcomeDone(); return }
+      welRaf = requestAnimationFrame(frame)
+    }
+    welRaf = requestAnimationFrame(frame)
+  }
+  return still ? 'still' : 'play'
+}
+wel.addEventListener('click', e => { e.stopPropagation(); welcomeDone() })
 try { if (!window.headroomIcons && !window.gateIcons && !localStorage.getItem('headroom.tour')) { localStorage.setItem('headroom.tour', '1'); headroomTour() } } catch {}
 if (document.visibilityState !== 'visible') tick()
 schedule()

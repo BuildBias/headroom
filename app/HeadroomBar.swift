@@ -419,6 +419,8 @@ struct BarLayout {
   static let lineH: CGFloat = 1.5
   static let textGap: CGFloat = 1
   static let pitch: CGFloat = 1.5
+  static let loopGap: CGFloat = (3 * text("0", .black, glow: false).size().width / pitch).rounded(.up) * pitch
+  static let speed: Double = 6.0 * 1.2
   static let minName: CGFloat = 30
   static let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .heavy)
   static let kern: CGFloat = 0.2
@@ -501,6 +503,7 @@ struct BarLayout {
   }
 
   var overflow: CGFloat { max(0, textW - (name?.width ?? 0)) }
+  var loop: CGFloat { overflow > 0 ? ((textW + BarLayout.loopGap) / BarLayout.pitch).rounded(.up) * BarLayout.pitch : 0 }
 }
 
 enum BarDraw {
@@ -566,7 +569,9 @@ enum BarDraw {
     if let job = s.job, let icon = L.icon, let name = L.name, let line = L.line {
       let c = pal.kind(job.kind)
       Icons.draw(job.quiet ? "quiet" : job.heavy ? "heavy" : job.kind, in: icon, ink: c, pal: pal)
-      led(L.label, at: NSPoint(x: name.minX - f.scroll, y: L.baseline + BarLayout.font.descender), clip: name, colour: c, glow: pal.dark)
+      for dx in L.loop > 0 ? [0, L.loop] : [0] {
+        led(L.label, at: NSPoint(x: name.minX - f.scroll + dx, y: L.baseline + BarLayout.font.descender), clip: name, colour: c, glow: pal.dark)
+      }
       Icons.fill(Icons.rect(line.minX, line.minY, line.width, line.height), pal.lineTrack)
       if job.overdue {
         NSGraphicsContext.saveGraphicsState()
@@ -601,15 +606,10 @@ enum BarDraw {
     }
   }
 
-  static func scroll(_ overflow: CGFloat, _ t: Double) -> CGFloat {
-    guard overflow > 0 else { return 0 }
-    let hold = 1.5, speed = 6.0
-    let move = Double(overflow) / speed
-    let cycle = 2 * (hold + move)
-    let p = t.truncatingRemainder(dividingBy: cycle)
-    let off: Double
-    if p < hold { off = 0 } else if p < hold + move { off = (p - hold) * speed } else if p < 2 * hold + move { off = Double(overflow) } else { off = Double(overflow) - (p - 2 * hold - move) * speed }
-    return min(overflow, (CGFloat(off) / BarLayout.pitch).rounded() * BarLayout.pitch)
+  static func scroll(_ loop: CGFloat, _ t: Double) -> CGFloat {
+    guard loop > 0, t > 0 else { return 0 }
+    let off = CGFloat((t * BarLayout.speed).truncatingRemainder(dividingBy: Double(loop)))
+    return min(loop - BarLayout.pitch, (off / BarLayout.pitch).rounded(.down) * BarLayout.pitch)
   }
 
   static func stripe(_ t: Double) -> CGFloat { (CGFloat(t * 7) * 2).rounded(.down) / 2 }
@@ -628,7 +628,7 @@ func renderPreview(_ args: [String]) -> Int32 {
   for dark in [true, false] {
     let L = BarLayout(state, height: h)
     let still = state.lowPower
-    let f = BarFrame(scroll: still ? 0 : BarDraw.scroll(L.overflow, t), stripe: still ? 0 : BarDraw.stripe(t))
+    let f = BarFrame(scroll: still ? 0 : BarDraw.scroll(L.loop, t), stripe: still ? 0 : BarDraw.stripe(t))
     let (img, _) = BarDraw.image(state, dark: dark, frame: f, height: h)
     let pw = Int(L.width * 2), ph = Int(h * 2)
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -649,7 +649,7 @@ func renderPreview(_ args: [String]) -> Int32 {
       if let n = L.name, let l = L.line {
         report.append(String(format: "name x %.1f..%.1f y %.2f..%.2f", n.minX, n.maxX, n.minY, n.maxY))
         report.append(String(format: "ink y %.2f..%.2f line top %.2f gap %.2f top room %.2f", L.inkBox.minY, L.inkBox.maxY, l.maxY, L.inkBox.minY - l.maxY, n.maxY - L.inkBox.maxY))
-        report.append(String(format: "text %.1f overflow %.1f scroll %.1f", L.textW, L.overflow, f.scroll))
+        report.append(String(format: "text %.1f overflow %.1f loop %.1f scroll %.1f", L.textW, L.overflow, L.loop, f.scroll))
       }
       report.append("counters " + L.counters.map { "\($0.0.icon)@\($0.1)+\(BarLayout.counterW($0.0))" }.joined(separator: " "))
       report.append("max right \(L.counters.map { $0.1 + BarLayout.counterW($0.0) }.max() ?? (L.line?.maxX ?? BarLayout.barsW))")
@@ -668,7 +668,7 @@ final class HeadroomPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 }
 
-final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
+final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
   var item: NSStatusItem!
   var panel: NSPanel!
   var web: WKWebView!
@@ -727,6 +727,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     panel.delegate = self
     let config = WKWebViewConfiguration()
     config.userContentController.addUserScript(WKUserScript(source: HeadroomBar.iconScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    config.userContentController.add(self, name: "headroom")
     web = WKWebView(frame: panel.contentView!.bounds, configuration: config)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self
@@ -738,6 +739,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     panel.contentView!.layer?.borderColor = NSColor.separatorColor.cgColor
     panel.contentView!.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
     panel.contentView!.addSubview(web)
+    panel.contentView!.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     if let s = UserDefaults.standard.string(forKey: "panelSize") { let z = NSSizeFromString(s); if z.width > 0 { panel.setContentSize(z) } }
     applyLevel()
   }
@@ -748,6 +750,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func windowWillClose(_ note: Notification) { pinned = false }
+
+  @objc func mouseEntered(with event: NSEvent) {}
+  @objc func mouseExited(with event: NSEvent) { hideTip() }
 
   func place() {
     guard let b = item.button, let w = b.window, let screen = w.screen ?? NSScreen.main else { panel.center(); return }
@@ -790,25 +795,28 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     mask.add(a, forKey: "reveal")
     CATransaction.commit()
   }
-  func hide() {
-    guard panel.isVisible, !closing else { return }
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); return }
+  func hide(instant: Bool = false, then: (() -> Void)? = nil) {
+    guard panel.isVisible, !closing else { then?(); return }
+    hideTip()
+    if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); then?(); return }
     closing = true
     reveal(false, duration: 0.22) { [weak self] in
       guard let self else { return }
       if self.closing { self.panel.orderOut(nil) }
       self.closing = false
+      then?()
     }
   }
   var closing = false
-  func open() {
+  func hideTip() { web?.evaluateJavaScript("window.headroomHideTip && window.headroomHideTip()", completionHandler: nil) }
+  func open(instant: Bool = false) {
     if closing { closing = false }
     if !loaded, let u = base { web.load(URLRequest(url: u)); loaded = true }
     let opening = !panel.isVisible
-    if opening { place(); web.evaluateJavaScript("window.scrollTo(0,0)", completionHandler: nil) }
+    if opening { place(); hideTip(); web.evaluateJavaScript("window.scrollTo(0,0)", completionHandler: nil) }
     panel.alphaValue = 1
     panel.orderFrontRegardless()
-    if opening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { reveal(true, duration: 0.34) {} }
+    if opening && !instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { reveal(true, duration: 0.34) {} }
     panel.makeKey()
     panel.makeFirstResponder(web)
   }
@@ -840,13 +848,14 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       if self.pinned || !self.panel.isVisible { t.invalidate(); return }
       let p = NSEvent.mouseLocation
       if self.mouseOverItem() || self.panel.frame.insetBy(dx: -6, dy: -6).contains(p) { self.outsideSince = nil; return }
-      if self.outsideSince == nil { self.outsideSince = Date(); return }
+      if self.outsideSince == nil { self.outsideSince = Date(); self.hideTip(); return }
       if Date().timeIntervalSince(self.outsideSince!) > 0.15 { self.hide(); self.outsideSince = nil; t.invalidate() }
     }
   }
 
   @objc func clicked(_ sender: NSStatusBarButton) {
     if NSApp.currentEvent?.type == .rightMouseUp { showMenu(); return }
+    if welcoming { endWelcome(); return }
     if pinned { pinned = false; hide(); return }
     pinned = true
     hoverTimer?.invalidate()
@@ -887,6 +896,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     margin.submenu = msub
     m.addItem(margin)
+    let welcome = NSMenuItem(title: "Welcome", action: #selector(replayWelcome), keyEquivalent: "")
+    welcome.target = self
+    welcome.isEnabled = base != nil
+    m.addItem(welcome)
     let legend = NSMenuItem(title: "Icon Legend", action: #selector(showLegend), keyEquivalent: "")
     legend.target = self
     legend.isEnabled = base != nil
@@ -978,20 +991,67 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     UserDefaults.standard.set(true, forKey: key)
   }
   var pageReady = false
-  static let legendVersion = 2
-  var tourPending = UserDefaults.standard.integer(forKey: "legendSeen") < HeadroomBar.legendVersion
+  static let legendVersion = 3
+  var welcomePending = UserDefaults.standard.integer(forKey: "legendSeen") < HeadroomBar.legendVersion
+  var tourPending = false
+  var welcoming = false
+  var welcomeStill = false
+  var welcomeTimer: Timer?
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageReady = false }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     pageReady = true
-    if tourPending { playTour() }
+    if welcomePending { playWelcome() } else if tourPending { playTour() }
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.body as? String == "welcomeDone" { endWelcome() }
+  }
+
+  func playWelcome() {
+    welcomePending = false
+    UserDefaults.standard.set(HeadroomBar.legendVersion, forKey: "legendSeen")
+    UserDefaults.standard.removeObject(forKey: "tourShown")
+    welcomeTimer?.invalidate()
+    welcoming = true
+    pinned = true
+    hoverTimer?.invalidate()
+    overSince = nil
+    closing = false
+    if panel.isVisible { hideTip(); panel.orderOut(nil) }
+    place()
+    var arrowX = 20
+    if let b = item.button, let w = b.window { arrowX = Int((w.convertToScreen(b.convert(b.bounds, to: nil)).midX - panel.frame.minX).rounded()) }
+    let still = shown.lowPower || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let js = "typeof window.headroomWelcome === 'function' ? window.headroomWelcome({ still: \(still), arrowX: \(arrowX) }) : ''"
+    web.evaluateJavaScript(js) { [weak self] result, _ in
+      guard let self, self.welcoming else { return }
+      let mode = result as? String ?? ""
+      if mode.isEmpty { self.welcoming = false; self.pinned = false; return }
+      self.welcomeStill = mode == "still"
+      self.open(instant: self.welcomeStill)
+      self.welcomeTimer = Timer.scheduledTimer(withTimeInterval: self.welcomeStill ? 10 : 24, repeats: false) { [weak self] _ in self?.endWelcome() }
+    }
+  }
+
+  func endWelcome() {
+    let clean: () -> Void = { [weak self] in self?.web.evaluateJavaScript("window.headroomWelcomeEnd && window.headroomWelcomeEnd()", completionHandler: nil) }
+    guard welcoming else { clean(); return }
+    welcoming = false
+    welcomeTimer?.invalidate()
+    welcomeTimer = nil
+    pinned = false
+    outsideSince = nil
+    hide(instant: welcomeStill, then: clean)
+  }
+
+  @objc func replayWelcome() {
+    if pageReady { playWelcome() } else { welcomePending = true }
   }
 
   func playTour() {
     tourPending = false
-    UserDefaults.standard.set(HeadroomBar.legendVersion, forKey: "legendSeen")
-    UserDefaults.standard.removeObject(forKey: "tourShown")
     pinned = true
     hoverTimer?.invalidate()
     open()
@@ -999,6 +1059,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   @objc func showLegend() {
+    if welcoming {
+      welcoming = false
+      welcomeTimer?.invalidate()
+      welcomeTimer = nil
+      web.evaluateJavaScript("window.headroomWelcomeEnd && window.headroomWelcomeEnd()", completionHandler: nil)
+    }
     pinned = true
     hoverTimer?.invalidate()
     open()
@@ -1208,7 +1274,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   func frameNow() -> BarFrame {
     guard let L = layout, let job = shown.job, !shown.lowPower else { return BarFrame() }
     let t = CACurrentMediaTime() - animStart
-    return BarFrame(scroll: BarDraw.scroll(L.overflow, t), stripe: job.overdue ? BarDraw.stripe(t) : 0)
+    return BarFrame(scroll: BarDraw.scroll(L.loop, t), stripe: job.overdue ? BarDraw.stripe(t) : 0)
   }
 
   func redraw() {

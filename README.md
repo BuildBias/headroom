@@ -15,7 +15,7 @@
   <a href="#let-your-agent-do-it"><img src="docs/setup-button.svg" width="380" alt="Set up with your agent"></a>
 </p>
 
-<p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar panel: running, queued and stuck jobs"></p>
+<p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar item and panel: a build finishes, a queued test starts, a bench waits for memory"></p>
 
 Coding agents start tests, builds and browsers side by side. Too many at once and the Mac runs out of memory: swap,
 out-of-memory kills, frozen apps, crashes, restarts. Headroom shows every agent the memory, CPU, disk and battery left,

@@ -194,6 +194,8 @@ fileprivate struct Fixture {
     #expect(!re("\\b(src|href|action|srcset|poster|data)\\s*=", "i").test(r.body))
     #expect(!re("@import|url\\(\\s*[\"']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<use|<image|<foreignobject|xlink|xmlns", "i").test(r.body))
     #expect(like("window\\.headroomTour = ", r.body))
+    #expect(like("window\\.headroomWelcome = ", r.body))
+    #expect(like("messageHandlers\\.headroom\\.postMessage\\('welcomeDone'\\)", r.body))
     #expect(like("fetch\\('\\/api\\/state'", r.body))
     #expect(r.body == html)
   }
