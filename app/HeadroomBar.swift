@@ -978,7 +978,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     UserDefaults.standard.set(true, forKey: key)
   }
   var pageReady = false
-  var tourPending = !UserDefaults.standard.bool(forKey: "tourShown")
+  static let legendVersion = 2
+  var tourPending = UserDefaults.standard.integer(forKey: "legendSeen") < HeadroomBar.legendVersion
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageReady = false }
 
@@ -989,7 +990,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func playTour() {
     tourPending = false
-    UserDefaults.standard.set(true, forKey: "tourShown")
+    UserDefaults.standard.set(HeadroomBar.legendVersion, forKey: "legendSeen")
+    UserDefaults.standard.removeObject(forKey: "tourShown")
     pinned = true
     hoverTimer?.invalidate()
     open()
