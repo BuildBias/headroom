@@ -556,7 +556,7 @@ extension HeadroomTests {
     #expect(re("heavy test-suite").test(reason))
     #expect(re("\\(about \\d+s[^;]* and \\d+ MB; estimate: 2 runs, \\d+s to \\d+s[^)]*\\)").test(reason), "\(reason)")
     let elsewhere = try JSON.parse(try r0.run(["hook"], input: Self.hookInput("cd code && npm test", r0.dir)).stdout)["hookSpecificOutput"]["permissionDecisionReason"].jsText
-    #expect(re("\\(about 10m00s and 1.5 GB; estimate: guess \\(no runs in code yet; 2 runs elsewhere\\)\\)").test(elsewhere), "\(elsewhere)")
+    #expect(re("\\(about (10m00s|\\d+m\\d+s \\(usual 10m00s, Mac [\\d.]+x overbooked\\)) and 1.5 GB; estimate: guess \\(no runs in code yet; 2 runs elsewhere\\)\\)").test(elsewhere), "\(elsewhere)")
     #expect(reason.components(separatedBy: "\n").last == "You decide: add --force after \"run\" to start now regardless (not possible while the Mac says stop).")
     #expect(reason.contains("Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last)."))
     #expect(reason.components(separatedBy: "\n").count <= 7)

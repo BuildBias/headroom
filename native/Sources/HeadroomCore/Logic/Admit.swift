@@ -4,7 +4,7 @@ public enum Admit {
   public static let FALLBACK: JSON = ["memMB": 500, "cpu": 2, "minutes": 2, "diskMB": 100]
 
   public static func estOf(_ estimates: JSON, _ j: JSON) -> JSON {
-    Estimate.estimateOf(estimates, j["type"].jsText, j["project"]).or(FALLBACK)
+    Estimate.estimateOf(estimates, j["type"].jsText, j["project"], shape: j["shape"].asString).or(FALLBACK)
   }
 
   public static func inLine(_ a: JSON, _ b: JSON) -> Double {

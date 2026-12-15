@@ -34,7 +34,7 @@ public enum Board {
 
   public static func runningRow(_ j: JSON, _ st: JSON, _ q: JSON) -> JSON {
     let now = st["now"].jsNum, estimates = st["estimates"]
-    let e = Estimate.estimateOf(estimates, j["type"].jsText, j["project"])
+    let e = Estimate.estimateOf(estimates, j["type"].jsText, j["project"], shape: j["shape"].asString)
     let elapsedS = jsRound((now - j["startedAt"].jsNum) / 1000)
     let o = Report.overdueOf(elapsedS, e["minutes"].or(0).jsNum * 60, .bool(e["source"].asString != "measured"), q)
     return [

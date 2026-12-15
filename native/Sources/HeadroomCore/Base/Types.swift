@@ -118,14 +118,16 @@ public enum Types {
   static let WRAPPERS: Set<String> = ["time", "nohup", "command", "exec", "caffeinate"]
   static let assign = re("^[A-Za-z_]\\w*=")
 
-  static func verb(_ toks: [Token]) -> Int {
+  static func verb(_ toks: [Token]) -> Int { skip(toks.map(\.text)) }
+
+  static func skip(_ words: [String]) -> Int {
     var i = 0
-    func flags() { while i < toks.count && toks[i].text.hasPrefix("-") { i += 1 } }
-    while i < toks.count {
-      let t = toks[i].text
+    func flags() { while i < words.count && words[i].hasPrefix("-") { i += 1 } }
+    while i < words.count {
+      let t = words[i]
       if assign.test(t) { i += 1 }
       else if t == "env" || WRAPPERS.contains(t) { i += 1; flags() }
-      else if t == "nice" { i += 1; if i < toks.count && toks[i].text == "-n" { i += 2 } else { flags() } }
+      else if t == "nice" { i += 1; if i < words.count && words[i] == "-n" { i += 2 } else { flags() } }
       else if t == "timeout" || t == "gtimeout" { i += 1; flags(); i += 1 }
       else { break }
     }
@@ -136,7 +138,7 @@ public enum Types {
   static let redirectGlued = re("^\\d*(?:>|<|&>)")
   static let dirPrefix = re("^.*\\/")
 
-  static func normal(_ toks: [Token], _ from: Int) -> String {
+  static func words(_ toks: [Token], _ from: Int) -> [String] {
     var out: [String] = []
     var i = from
     while i < toks.count {
@@ -145,7 +147,34 @@ public enum Types {
       else if !redirectGlued.test(t) { out.append(out.isEmpty ? dirPrefix.replace(t, "") : t) }
       i += 1
     }
-    return out.joined(separator: " ")
+    return out
+  }
+
+  static func normal(_ toks: [Token], _ from: Int) -> String { words(toks, from).joined(separator: " ") }
+
+  static let SETUP: Set<String> = ["cd", "pushd", "popd", "export", "set", "unset", "source", ".", "ulimit", "umask", "true", ":"]
+  static let RUNNERS: Set<String> = ["npm", "pnpm", "yarn", "bun"]
+  static let SCRIPTS: Set<String> = ["run", "run-script", "exec"]
+
+  static func inner(_ w: [String]) -> [String]? {
+    var w = Array(w[skip(w)...])
+    if w.count > 1 && w[0] == "node" && dirPrefix.replace(w[1], "") == "headroom.mjs" { w[1] = "headroom"; w.removeFirst() }
+    guard w.count > 1, dirPrefix.replace(w[0], "") == "headroom", w[1] == "run", let dd = w.firstIndex(of: "--") else { return nil }
+    return Array(w[(dd + 1)...])
+  }
+
+  public static func shape(_ cmd: String?) -> String? {
+    guard let cmd else { return nil }
+    for toks in segments(cmd) {
+      if let rest = inner(words(toks, 0)) { return shape(rest.joined(separator: " ")) }
+      let cut = words(toks, 0).joined(separator: " ").jsSlice(0, Store.CMD_LEN).split(separator: " ").map(String.init)
+      let w = Array(cut[skip(cut)...])
+      guard let first = w.first.map({ dirPrefix.replace($0, "") }), !first.isEmpty, !SETUP.contains(first) else { continue }
+      let args = w.dropFirst().filter { !$0.hasPrefix("-") || ($0.hasPrefix("--") && $0.count > 2 && !$0.contains("=")) }
+      guard let a = args.first else { return first }
+      return RUNNERS.contains(first) && SCRIPTS.contains(a) && args.count > 1 ? "\(first) \(a) \(args[1])" : "\(first) \(a)"
+    }
+    return nil
   }
 
   static let ASKING = re("\\s(?:--help|-h|--version|-version|-V|--dry|--dry-run|-showBuildSettings|-list)(?:\\s|$)")

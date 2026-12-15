@@ -35,6 +35,28 @@ import HeadroomCore
     #expect(try Types.buildTypes(["other": ["memMB": 700]]).other.memMB == 700)
   }
 
+  @Test("shape: program and first argument after wrappers, set-up steps and headroom run") func shape() {
+    let cases: [(String?, String?)] = [
+      ("cd native && nice -n 19 swift test --scratch-path .b --filter X 2>&1 | tail -30", "swift test"),
+      ("swift test", "swift test"),
+      ("timeout 90 swift build -c release", "swift build"),
+      ("sh native/build.sh --scratch-path .b", "sh native/build.sh"),
+      ("npm run test:changed -- test/a.test.js", "npm run test:changed"),
+      ("pnpm exec jest --verbose", "pnpm exec jest"),
+      ("node --test test/a.test.js test/b.test.js", "node --test"),
+      ("node --disable-warning=X ./stats.mjs --out x", "node ./stats.mjs"),
+      ("env CI=1 time npx jest __tests__/a.test.js", "npx jest"),
+      ("\"/opt/h/bin/headroom\" run --quiet --type other --label \"Build it\" -- nice -n 19 sh build.sh", "sh build.sh"),
+      ("node /x/headroom.mjs run -- npm test", "npm test"),
+      ("export A=1; ./timing.sh", "timing.sh"),
+      ("ls", "ls"),
+      ("cd /tmp", nil), ("   ", nil), (nil, nil),
+    ]
+    for (c, want) in cases { #expect(Types.shape(c) == want, "\(String(describing: c))") }
+    #expect(Types.shape("swift test --filter " + String(repeating: "x", count: 100)) == "swift test")
+    #expect(Types.shape("node " + String(repeating: "y", count: 100)) == "node " + String(repeating: "y", count: Store.CMD_LEN - 5))
+  }
+
   @Test("locate finds where to put headroom run") func locateFindsWhere() {
     let c = "cd code && CI=1 npm test | tail"
     let hit = Types.locate(c)!

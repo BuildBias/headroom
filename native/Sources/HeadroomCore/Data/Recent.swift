@@ -8,12 +8,16 @@ public enum Recent {
 
   static func jsMax(_ a: Double, _ b: Double) -> Double { a.isNaN || b.isNaN ? .nan : max(a, b) }
 
+  static let NAMES = "CREATE TABLE IF NOT EXISTS cmdnames (id TEXT PRIMARY KEY, name TEXT NOT NULL, seen_at INTEGER NOT NULL)"
+
   public struct Lookup {
     public var peaks: [String: JSON]
     public var runs: [JSON]
-    public init(peaks: [String: JSON] = [:], runs: [JSON] = []) {
+    public var names: [String: String]
+    public init(peaks: [String: JSON] = [:], runs: [JSON] = [], names: [String: String] = [:]) {
       self.peaks = peaks
       self.runs = runs
+      self.names = names
     }
   }
 
@@ -39,6 +43,10 @@ public enum Recent {
         try up.run(c["id"], c["sid"], .number(round1(c["mb"].jsNum)), .number(round1(c["cpu"].jsNum)), .number(at), .number(c["headroom"].truthy ? 1 : 0))
       }
       try db.prepare("DELETE FROM cmdpeaks WHERE seen_at < ?").run(.number(at - DAY))
+      try db.exec(NAMES)
+      let named = try db.prepare("INSERT INTO cmdnames (id, name, seen_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET seen_at = excluded.seen_at")
+      for c in seen where c["name"].truthy { try named.run(c["id"], c["name"], .number(at)) }
+      try db.prepare("DELETE FROM cmdnames WHERE seen_at < ?").run(.number(at - DAY))
     }
     return seen.count
   }
@@ -48,7 +56,7 @@ public enum Recent {
     var peaks: [JSON] = []
     if let p = try? db.prepare("SELECT id, peak_mb AS mb, peak_cpu AS cpu, seen_at AS seenAt FROM cmdpeaks WHERE seen_at >= ?").all(.number(since)) { peaks = p }
     let runs = try db.prepare("""
-      SELECT id, type, session, duration_s AS durationS, peak_mb AS peakMB, started_at AS startedAt, ended_at AS endedAt
+      SELECT id, type, label, cmd, session, duration_s AS durationS, peak_mb AS peakMB, started_at AS startedAt, ended_at AS endedAt
           FROM ledger WHERE ended_at >= ? AND session IS NOT NULL
       """).all(.string(isoString(since))).map { r -> JSON in
       var x = r
@@ -58,7 +66,11 @@ public enum Recent {
     }
     var map: [String: JSON] = [:]
     for p in peaks { map[p["id"].jsText] = p }
-    return Lookup(peaks: map, runs: runs)
+    var names: [String: String] = [:]
+    if let rows = try? db.prepare("SELECT id, name FROM cmdnames WHERE seen_at >= ?").all(.number(since)) {
+      for r in rows { names[r["id"].jsText] = r["name"].jsText }
+    }
+    return Lookup(peaks: map, runs: runs, names: names)
   }
 
   static func headroomRun(_ runs: [JSON], _ sid: JSON, _ startedAt: Double, _ endedAt: Double) -> JSON? {
@@ -98,7 +110,7 @@ public enum Recent {
       let run = headroomRun(look.runs, f["sid"], startedAt, endedAt)
       let took = run.map { $0["durationS"].isNull ? tookS : $0["durationS"].jsNum } ?? tookS
       let item: JSON = [
-        "id": r["u"], "name": r["name"], "startedAt": .number(startedAt), "endedAt": .number(endedAt), "tookS": .number(round1(jsMax(0, took))), "failed": .bool(failed),
+        "id": r["u"], "name": r["name"].truthy ? r["name"] : JSON(look.names[u] ?? run.flatMap { $0["label"].truthy ? $0["label"].jsText : Types.shape($0["cmd"].asString) }), "startedAt": .number(startedAt), "endedAt": .number(endedAt), "tookS": .number(round1(jsMax(0, took))), "failed": .bool(failed),
         "peakMB": (run?["peakMB"]).flatMap { $0.isNull ? JSON?.none : $0 } ?? p?["mb"] ?? .null, "peakCpu": p?["cpu"] ?? .null,
         "headroom": run.map { ["jobId": $0["id"], "type": $0["type"]] } ?? .null,
       ]

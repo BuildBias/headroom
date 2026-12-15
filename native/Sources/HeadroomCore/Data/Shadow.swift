@@ -68,6 +68,9 @@ public enum Shadow {
       for (p, r) in t["projects"].entries {
         let m = Estimate.median(r["ok"].array.map { $0["peakMB"] })
         if let v = m.asDouble { look.medians[Estimate.projectKey(type, .string(p))] = v }
+        for (shape, x) in r["shapes"].entries {
+          if let v = Estimate.median(x["ok"].array.map { $0["peakMB"] }).asDouble { look.medians[Estimate.shapeKey(type, .string(p), shape)] = v }
+        }
       }
     }
     for r in try db.prepare("""
@@ -102,7 +105,9 @@ public enum Shadow {
 
   public static func variantMem(_ v: JSON, _ j: JSON, _ e: JSON, _ look: Lookup) -> Double? {
     let key = Estimate.projectKey(j["type"].jsText, j["project"])
-    if v["estimate"].asString == "median" { return e["source"].asString == "measured" ? look.medians[key] : nil }
+    if v["estimate"].asString == "median" {
+      return e["source"].asString != "measured" ? nil : e["shape"].asString.map { look.medians[Estimate.shapeKey(j["type"].jsText, j["project"], $0)] } ?? look.medians[key]
+    }
     if v["estimate"].asString == "measured" {
       if e["source"].asString == "measured" { return nil }
       let peaks = [j["label"].truthy ? look.outside[j["label"].jsText] : nil, look.failed[key]].compactMap { $0 }

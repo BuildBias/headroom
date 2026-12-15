@@ -282,6 +282,14 @@ public enum Procs {
     init(_ n: Int, _ top: JSON?) { self.n = n; self.top = top }
   }
 
+  static func programOf(_ c: Cmd) -> String? {
+    if let job = c.list.first(where: { $0.job.truthy })?.job {
+      if job["label"].truthy { return job["label"].jsText }
+      if let shape = job["shape"].asString { return shape }
+    }
+    return c.list.map { dash(cut($0.r["name"])) }.first { !$0.isEmpty && !SHELLS.contains($0) }
+  }
+
   public static func agents(_ rows: [JSON], _ jobs: [JSON] = [], names: JSON = nil, at: Double? = nil, sessions: [JSON] = [], recent: ((JSON, JSON) -> JSON)? = nil, idleLimit: ((String, JSON) -> Double)? = nil) -> [JSON] {
     var byPid: [Double: JSON] = [:]
     for r in rows { byPid[r["pid"].jsNum] = r }
@@ -415,7 +423,7 @@ public enum Procs {
         let n = records[c.n]
         let rs = c.list.map(\.r)
         return [
-          "name": n["name"].or("command"), "ageS": c.ageS, "count": JSON(rs.count), "mb": .number(sum(rs, "rssMB")), "cpu": .number(round1(sum(rs, "pcpu"))),
+          "name": n["name"].or(JSON(programOf(c) ?? "command")), "ageS": c.ageS, "count": JSON(rs.count), "mb": .number(sum(rs, "rssMB")), "cpu": .number(round1(sum(rs, "pcpu"))),
           "procs": counted(rs), "headroom": headroomOf(c.list.first { $0.job.truthy }?.job), "agentId": n["agentId"].or(.null), "loop": .bool(c.loop),
         ]
       }) { $1["ageS"].jsNum - $0["ageS"].jsNum }
@@ -445,10 +453,12 @@ public enum Procs {
         let running = JSON(cmds.map { c -> JSON in
           let n = records[c.n]
           let rs = c.list.map(\.r)
-          return [
+          var x: JSON = [
             "id": n["u"].or(.null), "sid": n["sid"].or(.null), "agentId": n["agentId"].or(.null), "count": JSON(c.list.count),
             "mb": .number(sum(rs, "rssMB")), "cpu": .number(sum(rs, "pcpu")), "headroom": .bool(c.list.contains { $0.job.truthy }),
           ]
+          if !n["name"].truthy, let p = programOf(c) { x["name"] = .string(p) }
+          return x
         })
         done = recent(f, running)
       }

@@ -940,6 +940,36 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     #expect(last.hasSuffix(" stop: battery 15% and discharging; memory 20% free; memory pressure warning; swap 5001 MB used; disk 11.7 GB free; load 12.1 on 8 cores; CPU speed limited to 80%; note: 1 process spinning for over 10 min (headroom procs)\n"))
   }
 
+  @Test("runs: measured runs grouped by command shape too; jobs carry their shape") func runsByShape() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir)
+    let now = nowMs()
+    func job(_ cmd: String?) -> JSON { ["type": "other", "project": "native", "cmd": JSON(cmd), "arrived_at": .number(now - 10000), "started_at": .number(now - 5000)] }
+    for (cmd, d, code) in [("swift test --filter A", 10.0, 0.0), ("swift test", 60, 0), ("swift test --scratch-path .b", 1, 1), ("swift build", 5, 0), ("cd x", 2, 0), ("sh b.sh", 3, 1)] {
+      try Store.record(db, job(cmd), ["status": "done", "endedAt": .number(now), "durationS": .number(d), "exitCode": .number(code)])
+    }
+    try Store.record(db, job(nil), ["status": "done", "endedAt": .number(now), "durationS": 7, "exitCode": 0])
+    try Store.record(db, job("swift test"), ["status": "done", "endedAt": .number(now), "durationS": 1, "exitCode": 1, "instantFail": true])
+    let p = try Store.runs(db, Limits.defaults)["other"]["projects"]["native"]
+    #expect(p["n"] == 5 && p["failed"] == 2)
+    #expect(p["shapes"].keys == ["swift build", "swift test"])
+    #expect(p["shapes"]["swift test"]["n"] == 2 && p["shapes"]["swift test"]["failed"] == 1)
+    #expect(p["shapes"]["swift test"]["ok"].array.map { $0["durationS"] } == [60, 10])
+    #expect(!p["shapes"]["swift test"]["ok"][0].has("cmd"))
+    var few = Limits.defaults
+    few["queue"]["measuredLastRuns"] = 1
+    #expect(try Store.runs(db, few)["other"]["projects"]["native"]["shapes"]["swift test"]["ok"].array.map { $0["durationS"] } == [60])
+    let e = try Store.loadEstimates(db, Types.defaultTypes, Limits.defaults)
+    #expect(Estimate.estimateOf(e, "other", "native", shape: "swift test")["basis"] == "2 runs of swift test in native, 10s to 1m00s, load not recorded, disk a guess")
+    let ins = "INSERT INTO jobs (id, state, type, heavy, project, cmd, pid, arrived_at, heartbeat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    try db.prepare(ins).run(1, "running", "other", 0, "native", "nice -n 19 swift test --filter A", 1, .number(now), .number(now))
+    try db.prepare(ins).run(2, "waiting", "other", 0, "native", nil, 1, .number(now), .number(now))
+    let q = try Store.queue(db)
+    #expect(q["running"][0]["shape"] == "swift test")
+    #expect(!q["waiting"][0].has("shape"))
+  }
+
   @Test("today counts runs since local midnight") func today() throws {
     let dir = try tempDir()
     defer { try? FileManager.default.removeItem(atPath: dir) }

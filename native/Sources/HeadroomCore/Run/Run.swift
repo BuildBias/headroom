@@ -525,7 +525,7 @@ public enum Run {
       if let s = SignalBox.shared.take().first { quit(s) }
       return failOpen(reason, o.argv, leave)
     case .admitted(let id, let st):
-      return supervise(db!, limits, id, o, Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd))), note, leave, quit)
+      return supervise(db!, limits, id, o, Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), shape: Types.shape(o.argv.joined(separator: " "))), note, leave, quit)
     }
   }
 
@@ -537,7 +537,7 @@ public enum Run {
       INSERT INTO jobs (state, type, heavy, label, project, session, cmd, priority, forced, pid, arrived_at, heartbeat)
           VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session),
-               .string(o.argv.joined(separator: " ").jsSlice(0, 60)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
+               .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
                .number(arrived), .number(arrived)).lastInsertRowid)
     setId(id)
     let key = jsNumber(id)

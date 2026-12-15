@@ -51,13 +51,14 @@ enum PlanCommand {
       notes = try Notes.active(db, project: .string(here), now: now)
       instant = try Store.instantFails(db, .string(here), now - minutes.jsNum * 60000).count
     } catch {}
-    let me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "arrivedAt": .number(now)]
+    let shape = Types.shape(hit?.text ?? command)
+    let me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape)]
     let all = st["waiting"].array + [me]
     let running = st["running"].array
     let decision = Admit.decide(waiting: all, running: running, reading: st["reading"]["readings"], verdict: st["reading"]["verdict"], estimates: st["estimates"], limits: limits, now: now)
     let admitted = decision["admit"].array.contains(-1)
     let w = Admit.expectedWait(me, waiting: all, running: running, estimates: st["estimates"], decision: decision, now: now)
-    let e = Estimate.estimateOf(st["estimates"], type.name, .string(here))
+    let e = Estimate.estimateOf(st["estimates"], type.name, .string(here), shape: shape)
     let effect = planEffect(st, e, limits)
     let sees = Hook.hookSees(command)
     var data: JSON = ["command": .string(command.jsSlice(0, 60))]

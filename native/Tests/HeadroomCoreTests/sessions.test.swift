@@ -282,7 +282,7 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
       [s["id"], s["description"], s["agentType"], s["lastActiveS"], s["quiet"], .array(s["commands"].array.map { pick($0, ["name", "count", "loop"]) })]
     }) == [
       ["aX", "Server: stay up under load", "general-purpose", 20, false, [["Ask first", 0, false]]],
-      ["aY", "Find the slow query", "Explore", 400, false, [["command", 2, true]]],
+      ["aY", "Find the slow query", "Explore", 400, false, [["sleep", 2, true]]],
       ["aQ", "Started before the hooks", "general-purpose", 30, false, []],
     ])
     #expect(pick(a["subagents"][0], ["model", "effort"]) == ["opus", "medium"])
@@ -296,7 +296,7 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
     #expect(re("^ {4}waiting for you: a permission prompt, for 5s$", "m").test(text))
     #expect(re("^ {4}subagent \"Server: stay up under load\" \\(general-purpose, opus medium\\) {2}last active 20s ago$", "m").test(text))
     #expect(re("^ {6}\"Ask first\" {2}not through Headroom {2}running 1m, no process yet", "m").test(text))
-    #expect(re("^ {6}\"command\" {2}not through Headroom {2}running 5m, 3 MB, 0% CPU \\(zsh sleep\\), wait loop", "m").test(text))
+    #expect(re("^ {6}\"sleep\" {2}not through Headroom {2}running 5m, 3 MB, 0% CPU \\(zsh sleep\\), wait loop", "m").test(text))
     #expect(!re("Build it|Denied one|Quick one|Long done|Stopped one|Old style line").test(text))
     #expect(re("^\"Fix checkout flow.*\" in shop \\(claude 4000\\): 4 commands running, 3 subagents, waiting for a permission prompt for 5s, 1 wait loop$").test(Procs.sessionLine(a)))
   }
@@ -409,6 +409,39 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
     #expect(JSON(a["subagents"].array.map { s -> JSON in [s["id"], .array(s["recent"].array.map { pick($0, ["name", "tookS", "endedAt"]) })] }) == [["aX", [["Sub two", 1, .number(AT - 149000)], ["Sub one", 10, .number(AT - 190000)]]]])
     #expect(try Recent.recordPeaks(db, Procs.parseProcs(now), AT + 2 * 86400000, sess(AT)) == 0)
     #expect(try db.prepare("SELECT COUNT(*) AS n FROM cmdpeaks").get()?["n"] == 0)
+  }
+
+  @Test("sessions: subagent commands left without a description take their program's name, running and finished")
+  func unnamedSubagentCommands() throws {
+    let dir = try tmp()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let state = try fresh(dir, "unnamed/state"), root = try fresh(dir, "unnamed/projects")
+    for d in ["now", "events", "sessions"] { try mkdir(state + "/" + d) }
+    let db = try Store.open(try fresh(dir, "unnamed/db"))
+    defer { db.close() }
+    let A = "a5e1c0ffee0000001"
+    func putAll(_ recs: [String], _ evs: [String]) throws {
+      try put(state + "/now/" + SID, recs.joined(separator: "\n") + "\n")
+      try put(state + "/events/" + SID, evs.joined(separator: "\n") + "\n")
+    }
+    func sess(_ at: Double) -> JSON { JSON(Sessions.loadSessions(state, live: { $0 == 4000 }, root: root, now: at).map { Sessions.facts($0, at) }) }
+    let start = "\((T - 120).js) 4000 SubagentStart\t: a=\(A) t=general-purpose"
+    try putAll([rec(100, "", "toolu_u1", A)], [start])
+    let head = "  PID  PPID  PGID     ELAPSED      TIME  %CPU    RSS COMM\n 4000     1  4000    05:00:00   1:00.00   2.0 204800 claude\n"
+    let early = head + " 4100  4000  4100       00:30   0:00.10   0.0   2048 /bin/zsh\n 4101  4100  4100       00:29   0:05.00  90.0 102400 /usr/bin/swift-build\n"
+    #expect(try Recent.recordPeaks(db, Procs.parseProcs(early), AT - 70000, sess(AT - 70000)) == 1)
+    try putAll([rec(100, "", "toolu_u1", A), rec(30, "", "toolu_u2", A), rec(20, "Named by the agent", "toolu_u5", A), rec(10, "", "toolu_u3", A), rec(5, "", "toolu_u4", A)],
+               [start, "\((T - 40).js) 4000 PostToolUse\t: u=toolu_u1 a=\(A) t=general-purpose d=60000"])
+    try db.prepare("INSERT INTO jobs (id, state, type, heavy, project, session, cmd, pid, child_pid, arrived_at, started_at, heartbeat) VALUES (7, 'running', 'other', 0, 'shop', ?, ?, 4301, 4302, ?, ?, ?)")
+      .run(.string(SID), "nice -n 19 swift test --filter IdleTests", .number(AT - 10000), .number(AT - 10000), .number(AT))
+    let now = head + " 4200  4000  4200       00:30   0:00.10   0.0   2048 /bin/zsh\n 4201  4200  4200       00:29   0:02.00  40.0  51200 node\n"
+      + " 4300  4000  4300       00:10   0:00.10   0.0   2048 /bin/zsh\n 4301  4300  4300       00:10   0:00.10   0.0   8192 headroom\n 4302  4301  4302       00:09   0:05.00  95.0 204800 /usr/bin/swift-test\n"
+    let a = Procs.agents(Procs.parseProcs(now), try Store.queue(db)["running"].array, at: AT, sessions: sess(AT).array, recent: try Recent.recentFn(db, AT))[0]
+    let sub = a["subagents"].array.first { $0["id"].asString == A }
+    #expect(a["commands"] == [])
+    #expect(JSON.array(sub?["commands"].array.map { pick($0, ["name", "count"]) } ?? []) == [["node", 2], ["Named by the agent", 0], ["swift test", 3], ["command", 0]])
+    #expect(JSON.array(sub?["recent"].array.map { pick($0, ["id", "name", "tookS"]) } ?? []) == [["toolu_u1", "swift-build", 60]])
+    #expect(!re("IdleTests|nice").test(a.stringify()))
   }
 
   @Test("recent: at most the set number per session and per subagent, only the last hours")

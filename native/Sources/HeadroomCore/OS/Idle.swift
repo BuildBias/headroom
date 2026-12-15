@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
 
   public static func idleLimit(_ name: String, _ project: JSON, estimates: JSON = .null, types: TypeSet, queue q: JSON) -> Double {
     let t = Types.locate(name, types)?.type ?? types.other
-    let e: JSON = estimates.truthy ? Estimate.estimateOf(estimates, t.name, project) : .null
+    let e: JSON = estimates.truthy ? Estimate.estimateOf(estimates, t.name, project, shape: Types.shape(name)) : .null
     let usual = e["usualMinutes"].or(e["minutes"]).asDouble ?? t.minutes
     return max(q["overdueMinSeconds"].jsNum, q["overdueFactor"].jsNum * usual * 60)
   }

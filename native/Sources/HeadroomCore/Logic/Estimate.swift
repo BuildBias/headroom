@@ -31,7 +31,7 @@ public enum Estimate {
     return .number(max(0, peak - (r["diskPeakSwapMB"].asDouble ?? 0)))
   }
 
-  public static func estimateFor(_ type: JobType, _ runs: [JSON] = [], failed: Double = 0, calm: Double = 1.5) -> JSON {
+  public static func estimateFor(_ type: JobType, _ runs: [JSON] = [], failed: Double = 0, calm: Double = 1.5, of: String? = nil) -> JSON {
     let guess: JSON = ["memMB": .number(type.memMB), "cpu": .number(type.cpu), "minutes": .number(type.minutes), "diskMB": .number(type.diskMB)]
     if runs.isEmpty {
       var g = guess
@@ -64,7 +64,7 @@ public enum Estimate {
       "diskGuessed": .bool(disk.isNull),
     ]
     let parts: [String?] = [
-      Format.plural(n, "run"),
+      Format.plural(n, "run") + (of.map { " of \($0)" } ?? ""),
       e["minS"].isNull ? nil : "\(Format.span(e["minS"])) to \(Format.span(e["maxS"]))",
       load.asString,
       disk.isNull ? "disk a guess" : nil,
@@ -74,6 +74,8 @@ public enum Estimate {
   }
 
   public static func projectKey(_ type: String, _ project: JSON) -> String { "\(type)/\(project.isNull ? "" : project.jsText)" }
+
+  public static func shapeKey(_ type: String, _ project: JSON, _ shape: String) -> String { "\(projectKey(type, project))/\(shape)" }
 
   public static func estimates(_ types: TypeSet, _ runsByType: JSON = .emptyObject, calm: Double? = nil) -> JSON {
     var out = JSONObject()
@@ -92,12 +94,22 @@ public enum Estimate {
         e["project"] = .string(p)
         e["elsewhere"] = .number(all - count(r))
         out[projectKey(t.name, .string(p))] = e
+        for (shape, x) in r["shapes"].entries where !(x["ok"].asArray ?? []).isEmpty {
+          var f: JSON = ["heavy": .bool(t.heavy)]
+          let of = p.isEmpty ? shape : "\(shape) in \(p)"
+          for (k, v) in estimateFor(t, x["ok"].array, failed: x["failed"].asDouble ?? 0, calm: calm ?? 1.5, of: of).entries { f[k] = v }
+          f["project"] = .string(p)
+          f["shape"] = .string(shape)
+          f["elsewhere"] = .number(all - count(x))
+          out[shapeKey(t.name, .string(p), shape)] = f
+        }
       }
     }
     return .object(out)
   }
 
-  public static func estimateOf(_ all: JSON, _ type: String, _ project: JSON) -> JSON {
+  public static func estimateOf(_ all: JSON, _ type: String, _ project: JSON, shape: String? = nil) -> JSON {
+    if let shape, case let s = all[shapeKey(type, project, shape)], s["source"].asString == "measured" { return s }
     let own = all[projectKey(type, project)]
     if own["source"].asString == "measured" { return own }
     let e = own.isNull ? all[type] : own

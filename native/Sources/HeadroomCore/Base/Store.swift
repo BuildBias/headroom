@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 
 public enum Store {
+  public static let CMD_LEN = 60
   static let SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, state TEXT NOT NULL, type TEXT NOT NULL, heavy INTEGER NOT NULL, label TEXT, project TEXT, session TEXT,
@@ -246,12 +247,14 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
   }
 
   public static func asJob(_ j: JSON) -> JSON {
-    [
+    var x: JSON = [
       "id": j["id"], "state": j["state"], "type": j["type"], "heavy": .bool(j["heavy"].truthy), "label": j["label"], "project": j["project"], "session": j["session"],
       "priority": j["priority"], "force": .bool(j["forced"].truthy), "pid": j["pid"], "arrivedAt": j["arrived_at"], "startedAt": j["started_at"], "heartbeat": j["heartbeat"],
       "orphan": .bool(!alive(j["pid"])), "quietS": j["quiet_s"], "queueWaitedS": j["queue_wait_s"].or(0), "tmpDir": j["tmp_dir"], "childPid": j["child_pid"],
       "peakMB": j["peak_mb"],
     ]
+    if let shape = Types.shape(j["cmd"].asString) { x["shape"] = .string(shape) }
+    return x
   }
 
   public static func queue(_ db: Database) throws -> JSON {
@@ -274,25 +277,46 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       if !by[type]["projects"].has(project) { by[type]["projects"][project] = ["ok": [], "n": 0, "failed": 0] }
     }
     let rows = try db.prepare("""
-      SELECT type, project, duration_s AS durationS, peak_mb AS peakMB, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
+      SELECT type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
           load_avg AS loadAvg FROM ledger WHERE status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC
       """).all()
     let keep = limits["queue"]["measuredLastRuns"].jsNum
+    var shapes: [String: String?] = [:]
+    func shapeOf(_ cmd: JSON) -> String? {
+      guard let c = cmd.asString else { return nil }
+      if let hit = shapes[c] { return hit }
+      let s = Types.shape(c)
+      shapes[c] = s
+      return s
+    }
+    func add(_ s: inout JSON, _ r: JSON) {
+      s["n"] = .number(s["n"].jsNum + 1)
+      if Double(s["ok"].array.count) < keep { s["ok"].append(r) }
+    }
     for row in rows {
       var r = row
-      let project = r["project"]
+      let project = r["project"], shape = shapeOf(r["cmd"])
       r.remove("project")
+      r.remove("cmd")
       let type = r["type"].jsText, p = project.isNull ? "" : project.jsText
       ensure(type, p)
       var s = by[type]["projects"][p]
-      s["n"] = .number(s["n"].jsNum + 1)
-      if Double(s["ok"].array.count) < keep { s["ok"].append(r) }
+      add(&s, r)
+      if let shape {
+        if !s.has("shapes") { s["shapes"] = .emptyObject }
+        var x = s["shapes"][shape].isNull ? ["ok": [], "n": 0, "failed": 0] : s["shapes"][shape]
+        add(&x, r)
+        s["shapes"][shape] = x
+      }
       by[type]["projects"][p] = s
     }
-    for r in try db.prepare("SELECT type, project, COUNT(*) AS n FROM ledger WHERE status = 'done' AND exit_code != 0 AND COALESCE(instant_fail, 0) = 0 GROUP BY type, project").all() {
+    for r in try db.prepare("SELECT type, project, cmd FROM ledger WHERE status = 'done' AND exit_code != 0 AND COALESCE(instant_fail, 0) = 0").all() {
       let type = r["type"].jsText, p = r["project"].isNull ? "" : r["project"].jsText
       ensure(type, p)
-      by[type]["projects"][p]["failed"] = r["n"]
+      by[type]["projects"][p]["failed"] = .number(by[type]["projects"][p]["failed"].jsNum + 1)
+      if let shape = shapeOf(r["cmd"]), by[type]["projects"][p]["shapes"].has(shape) {
+        by[type]["projects"][p]["shapes"][shape]["failed"] = .number(by[type]["projects"][p]["shapes"][shape]["failed"].jsNum + 1)
+      }
     }
     return by
   }

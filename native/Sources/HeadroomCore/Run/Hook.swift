@@ -111,13 +111,14 @@ public enum Hook {
     let estimates = Estimate.adjust(try Store.loadEstimates(db, types, limits), Estimate.slowdown(fresh ? r["readings"] : liveCpu(), cap: limits["queue"]["maxSlowdown"].jsNum))
     let cwd = event["cwd"].asString.flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
     let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at)))
-    let e = Estimate.estimateOf(estimates, hit.type.name, .string(project))
+    let shape = Types.shape(hit.text)
+    let e = Estimate.estimateOf(estimates, hit.type.name, .string(project), shape: shape)
     let cutoff = cutoffLine(e, timeoutOf(event, env))
     if run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty) { return context(tell + [cutoff].compactMap { $0 }) }
     var freeGB: Double? = fresh ? r["readings"]["disk"]["freeGB"].asDouble : nil
     if freeGB == nil { freeGB = Read.readDisk()?["freeGB"].asDouble }
     let d = Report.diskEffect(freeGB, e["diskMB"].asDouble, limits)
-    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now)]
+    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape)]
     var wait = !waiting.isEmpty || !running.isEmpty ? "unknown" : "none from other jobs"
     if fresh {
       let all = waiting + [me]

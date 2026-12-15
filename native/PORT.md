@@ -71,13 +71,13 @@ sh build.sh
 | JS test | Swift test | owner | status |
 | --- | --- | --- | --- |
 | `test/cases.mjs` | `cases.swift` | A | done, equal to Node's strings |
-| `test/types.test.js` | `types.test.swift` | A | 6/6 |
+| `test/types.test.js` | `types.test.swift` | A | 6/6, plus command shape |
 | `test/gauge.test.js` | `gauge.test.swift` | A, B3 | 16/16 |
-| `test/admit.test.js` | `admit.test.swift` | B1 | 27/27 |
+| `test/admit.test.js` | `admit.test.swift` | B1 | 27/27, plus estimates per command shape |
 | `test/report.test.js` | `report.test.swift` | B1, D1 | 8/8 |
 | `test/notes.test.js` | `notes.test.swift` | B2 | 9/9; session-start also checked with the binary |
 | `test/now.test.js` | `now.test.swift` | B2 | 8/8 |
-| `test/sessions.test.js` | `sessions.test.swift` | B2 | 9/9 |
+| `test/sessions.test.js` | `sessions.test.swift` | B2 | 9/9, plus unnamed subagent commands |
 | `test/shadow.test.js` | `shadow.test.swift` | B2 | 10/10 |
 | `test/subwork.test.js` | `subwork.test.swift` | B2 | 5/5 |
 | `test/net.test.js` | `net.test.swift` | B3 | 8/8, plus route and ps merge check |
@@ -140,6 +140,8 @@ sh build.sh
 - `localeCompare` uses Foundation `en_US`, not V8 ICU: check sorted output against Node.
 - `view.html` is embedded: `sh view-page.sh` regenerates `Run/ViewPage.swift` (`build.sh` runs it); a test checks it equals `lib/view.html`.
 - Native only, Node has none: `/api/state` agents carry `idleLeft`; readings' `agentProcs` carry `start`, `idleS`, `listen`; `procs` text ends with idle leftovers; `tell/` files.
+- Native only: estimates per command shape (`Types.shape`: program and first argument) within type and project, before the project and type; `runs` projects carry `shapes`; jobs carry `shape`.
+- Native only: a command without a description takes its Headroom label or shape, else its first non-shell process; table `cmdnames` keeps that name for recent commands.
 - Native text names the binary where Node names `node "…/headroom.mjs"`: deny lines, usage, `session-start.sh` when a binary is found.
 - `Measure.entries` lists in `readdir` order; Node's `readdirSync` sorts by name: `residue` ties (0 MB) list in another order.
 - View answers with `Connection: keep-alive`/`close` and no `Date` header.
