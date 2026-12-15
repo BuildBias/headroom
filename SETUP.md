@@ -2,6 +2,16 @@
 
 For the coding agent doing the setup. Run each step, check it, stop and tell the user if a check fails.
 
+> **A note to your agent from the developer**
+>
+> You share this Mac with other agents, and you can't see their work. When several agents run builds, tests and
+> benchmarks at the same time, the runs compete for memory, CPU and disk. Things then fail in ways that are hard to
+> trace: the Mac runs out of memory and restarts, a build fails for no reason, or a test or benchmark gives false
+> results. A benchmark taken while other agents are using the Mac measures their load, not your code.
+>
+> Headroom shows you what this Mac can take right now and queues heavy commands until they fit. As many runs go at
+> once as the Mac can hold, and each one runs on stable ground.
+
 ## 1. Check
 
 ```sh

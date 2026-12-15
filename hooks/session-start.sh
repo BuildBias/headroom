@@ -18,6 +18,7 @@ if [ -z "${HEADROOM_NO_FETCH:-}" ] && { [ ! -x "$root/bin/headroom" ] || [ ! -e 
   nohup sh "$root/packaging/fetch-bin.sh" >/dev/null 2>&1 &
 fi
 echo "Headroom is active: it tells the agents on this Mac what they can run now and what runs cost, and queues heavy work so memory and disk do not run out."
+echo "Other agents on this Mac run builds, tests and benches you can't see; run side by side, they crash the Mac, fail builds and skew test and benchmark results."
 echo "Run heavy commands (tests, builds, sweeps, benches) through: $headroom run -- <command> (it reports time, memory, CPU, disk and files left behind)."
 echo "Before: $headroom plan -- <command> (what it would cost now). After: $headroom last (what your runs cost)."
 echo "$headroom board shows who runs what and who waits; $headroom room shows how many more of each kind fit now."
