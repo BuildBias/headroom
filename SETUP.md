@@ -78,13 +78,24 @@ pgrep -x Headroom
 - `status`: one line per resource, ends with `go`, `light` or `stop`.
 - `plan`: type `test-suite`, an estimate, start now or wait.
 
-## 6. Finish
+## 6. Test it (when the user asks)
+
+Headroom acts when work competes; one quick command alone passes straight through, 5–19 ms added.
+
+- Load: several heavy jobs at once whose memory adds up past what is free.
+- Measure: runs completed, swap written (`vm_stat` swapouts), out-of-memory kills, total time.
+- Benchmarks: run one with other agents' jobs running, with and without Headroom; compare the spread.
+- First run of a command uses a type default; later runs use its measured time and memory.
+- Keep a disk floor in your test; stop your own jobs by PID.
+
+## 7. Finish
 
 Tell the user, one line each:
 
+- What changes: agents' heavy jobs take turns while memory and disk fit, the next starts as one ends; benches run alone.
 - Tool: the path in `$H`.
 - Hooks: the files `headroom install` changed, and their backups.
-- Data and settings: `~/Library/Application Support/Headroom` (`headroom.config.json` goes here).
+- Data and settings: `~/Library/Application Support/Headroom`, on this Mac only (`headroom.config.json` goes here).
 - Menu bar app: `~/Applications/Headroom.app` (one line) or `/Applications/Headroom.app` (Homebrew).
 - Next: start a new Claude Code or Codex session; in Codex, open `/hooks` and trust the Headroom hooks.
 

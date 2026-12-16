@@ -37,8 +37,8 @@ before(() => {
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const headroom = (args, input) => spawnSync(process.execPath, [HEADROOM, ...args], { env, input, encoding: 'utf8', cwd: dir })
-const headroomAsync = args => new Promise(resolve => {
-  const c = spawn(process.execPath, [HEADROOM, ...args], { env, cwd: dir })
+const headroomAsync = (args, extra = {}) => new Promise(resolve => {
+  const c = spawn(process.execPath, [HEADROOM, ...args], { env: { ...env, ...extra }, cwd: dir })
   let err = ''
   c.stderr.on('data', d => { err += d })
   c.on('exit', code => resolve({ code, err }))
@@ -112,10 +112,12 @@ test('run passes a failure through and records it', () => {
   assert.equal(headroom(['ledger', '--json']).stdout.includes('"failures": 1'), true)
 })
 
-test('two heavy jobs that fit run side by side', async () => {
+test('two heavy jobs that fit run side by side when the config lifts the cap', async () => {
+  const config = path.join(dir, 'open.json')
+  writeFileSync(config, JSON.stringify({ queue: { maxHeavy: null, maxLight: null } }))
   const [a, b] = await Promise.all([
-    headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)]),
-    headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)]),
+    headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)], { HEADROOM_CONFIG: config }),
+    headroomAsync(['run', '--type', 'test-suite', '--', ...SLEEP(2000)], { HEADROOM_CONFIG: config }),
   ])
   assert.equal(a.code, 0, a.err)
   assert.equal(b.code, 0, b.err)
@@ -130,23 +132,26 @@ test('max wait gives up with 75 and runs nothing', () => {
   const now = Date.now()
   db.prepare("INSERT INTO jobs (state, type, heavy, project, session, pid, arrived_at, started_at, heartbeat) VALUES ('running', 'rust-build', 1, 'Other', 'abcdef123456', ?, ?, ?, ?)").run(process.pid, now, now, now)
   db.close()
-  const r = headroom(['run', '--type', 'bench', '--max-wait', '1', '--', 'touch', path.join(dir, 'ran')])
-  assert.equal(r.status, 75)
-  assert.match(r.stderr, /gave up after 1s \(--max-wait 1\) without running the command, behind other Headroom jobs: running rust-build in Other \(session abcdef12, about \S+ left\): 1 heavy job running, a bench runs alone; exit 75/)
-  assert.equal(spawnSync('ls', [path.join(dir, 'ran')]).status, 1)
-  const board = JSON.parse(headroom(['board', '--json']).stdout)
-  assert.equal(board.waiting.length, 0)
-  assert.equal(board.running.length, 1)
-  const room = JSON.parse(headroom(['room', '--json']).stdout).types
-  assert.deepEqual(room.find(t => t.type === 'bench'), { ...room.find(t => t.type === 'bench'), more: 0, why: '1 heavy job running, a bench runs alone' })
-  assert.equal(room.find(t => t.type === 'test-file').more, 2)
-  assert.equal(room.find(t => t.type === 'test-file').why, null)
-  const plan = JSON.parse(headroom(['plan', '--json', '--', 'cargo', 'build']).stdout)
-  assert.equal(plan.type, 'rust-build')
-  assert.equal(plan.admitNow, false)
-  const db2 = open(env.HEADROOM_STATE)
-  db2.exec('DELETE FROM jobs')
-  db2.close()
+  try {
+    const r = headroom(['run', '--type', 'bench', '--max-wait', '1', '--', 'touch', path.join(dir, 'ran')])
+    assert.equal(r.status, 75)
+    assert.match(r.stderr, /gave up after 1s \(--max-wait 1\) without running the command, behind other Headroom jobs: running rust-build in Other \(session abcdef12, about \S+ left\): 1 heavy job running, a bench runs alone; exit 75/)
+    assert.equal(spawnSync('ls', [path.join(dir, 'ran')]).status, 1)
+    const board = JSON.parse(headroom(['board', '--json']).stdout)
+    assert.equal(board.waiting.length, 0)
+    assert.equal(board.running.length, 1)
+    const room = JSON.parse(headroom(['room', '--json']).stdout).types
+    assert.deepEqual(room.find(t => t.type === 'bench'), { ...room.find(t => t.type === 'bench'), more: 0, why: '1 heavy job running, a bench runs alone' })
+    assert.equal(room.find(t => t.type === 'test-file').more, 2)
+    assert.equal(room.find(t => t.type === 'test-file').why, null)
+    const plan = JSON.parse(headroom(['plan', '--json', '--', 'cargo', 'build']).stdout)
+    assert.equal(plan.type, 'rust-build')
+    assert.equal(plan.admitNow, false)
+  } finally {
+    const db2 = open(env.HEADROOM_STATE)
+    db2.exec('DELETE FROM jobs')
+    db2.close()
+  }
 })
 
 test('jobs of dead processes are cleaned up, lost runs recorded', () => {

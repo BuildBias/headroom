@@ -1,5 +1,23 @@
+import Foundation
 import Testing
 import HeadroomCore
+
+fileprivate let ROOT = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+fileprivate let AGENT: [(String, String?, String?)] = (try! JSON.parse(String(contentsOfFile: ROOT + "/test/agent-commands.json", encoding: .utf8))).array.map { ($0[0].jsText, $0[1].asString, $0[2].asString) }
+
+fileprivate func sh(_ args: [String]) -> (status: Int32, stdout: String) {
+  let p = Process(), out = Pipe()
+  p.executableURL = URL(fileURLWithPath: "/bin/sh")
+  p.arguments = args
+  p.standardOutput = out
+  p.standardError = FileHandle.nullDevice
+  try! p.run()
+  let data = out.fileHandleForReading.readDataToEndOfFile()
+  p.waitUntilExit()
+  return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+}
+
+fileprivate func structure(_ cmd: String) -> [String] { Types.parse(cmd).map { "\($0.toks.map(\.text).joined(separator: " "))|\($0.sep)|\($0.parent != nil)" } }
 
 @Suite struct TypesTests {
   func type(_ c: String?) -> String? { Types.classify(c)?["type"].asString }
@@ -62,5 +80,48 @@ import HeadroomCore
     let hit = Types.locate(c)!
     #expect(c.jsSlice(hit.at) == "npm test | tail")
     #expect(Types.segments("a \"b c\" && d'e'").map { $0.map(\.text).joined(separator: ",") }.joined(separator: "|") == "a,b c|de")
+  }
+
+  @Test("agent commands: type by real shell structure, not by words in text") func agentCommands() {
+    #expect(AGENT.count >= 30)
+    for (c, want, how) in AGENT {
+      let hit = Types.locate(c)
+      #expect(hit?.type.name == want, "\(c)")
+      if let hit { #expect((Hook.wrapped(c, hit) == nil ? "prefix" : "wrap") == how, "\(c)") }
+    }
+  }
+
+  @Test("the suggested command runs exactly what the agent wrote") func suggestedRunsTheSame() {
+    let run = "\"\(Paths.SELF)\" run --session s1"
+    for (c, want, _) in AGENT where want != nil {
+      let hit = Types.locate(c)!, r = Hook.redirect(c, hit, "s1")
+      #expect(sh(["-n", "-c", r]).status == 0, "\(r)")
+      guard let w = Hook.wrapped(c, hit) else {
+        #expect(r.replacingOccurrences(of: "\(run) -- ", with: "") == c, "\(r)")
+        #expect(structure(r).map { $0.replacingOccurrences(of: "\(Paths.SELF) run --session s1 -- ", with: "") } == structure(c), "\(r)")
+        continue
+      }
+      let prefix = "\(w.head.isEmpty ? "" : "\(w.head) ")\(run) --type \(hit.type.name) -- sh -c "
+      #expect(r.hasPrefix(prefix), "\(r)")
+      #expect(sh(["-c", "printf %s " + r.jsSlice(prefix.utf16.count)]).stdout == w.body, "\(r)")
+      #expect(sh(["-n", "-c", w.body]).status == 0, "\(w.body)")
+      let strip = { (x: [String]) in x.map { $0.split(separator: "|", omittingEmptySubsequences: false).enumerated().filter { $0.offset != 1 }.map { String($0.element) }.joined(separator: "|") } }
+      #expect(strip(structure(re("&&$").replace(w.head, "")) + structure(w.body)) == strip(structure(c)), "\(r)")
+    }
+  }
+
+  @Test("reviewer case: a script that only contains npm test passes through") func reviewerCase() {
+    for c in ["cat > t.sh <<'EOF'\nnpm test\nEOF", "echo \"npm test\" > t.sh", "printf '%s\\n' 'npm test' > t.sh", "tee t.sh <<EOF\nnpm test\nEOF"] { #expect(Types.locate(c) == nil, "\(c)") }
+    let c = "cat > t.sh <<'EOF'\nnpm test\nEOF\nnpm test"
+    let hit = Types.locate(c)!
+    #expect(c.jsSlice(hit.at) == "npm test")
+    #expect(Hook.redirect(c, hit, .null) == "cat > t.sh <<'EOF'\nnpm test\nEOF\n\"\(Paths.SELF)\" run -- npm test")
+  }
+
+  @Test("lexer: quotes, heredocs, comments, substitutions") func lexer() {
+    func texts(_ c: String) -> [String] { Types.parse(c).map { $0.toks.map(\.text).joined(separator: ",") } }
+    #expect(texts("a 'b c' \"d $(e f) g\" # h\ni <<-X\n\tj\n\tX\nk") == ["a,b c,d $(e f) g", "e,f", "i", "k"])
+    #expect(texts("a `b` <(c) $((1+2)) ${d:-e} 2>&1 &>/dev/null") == ["a,`b`,<(c),$((1+2)),${d:-e},2>&1,&>/dev/null", "b", "c"])
+    #expect(Types.parse("a && b || c | d; e & f").map(\.sep) == ["&&", "||", "|", ";", "&", ""])
   }
 }

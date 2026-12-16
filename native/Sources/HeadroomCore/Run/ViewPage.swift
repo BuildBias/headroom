@@ -256,7 +256,7 @@ function dur(s) {
 }
 function mb(m) { return m == null ? '—' : m >= 9.95 * 1024 ? Math.round(m / 1024) + 'G' : m >= 1000 ? (m / 1024).toFixed(1) + 'G' : Math.round(m) + 'M' }
 function who(a) { return a.title || String(a.pid) }
-const TYPE_ICON = { 'test-file': 'testtube.2', 'test-suite': 'testtube.2', 'rust-build': 'hammer', xcode: 'hammer', 'browser-sweep': 'safari', bench: 'gauge.with.needle', seed: 'tray.and.arrow.down', install: 'shippingbox', other: 'terminal' }
+const TYPE_ICON = { 'test-file': 'testtube.2', 'test-suite': 'testtube.2', 'rust-build': 'hammer', xcode: 'hammer', 'js-build': 'hammer', 'jvm-build': 'hammer', 'image-build': 'hammer', 'browser-sweep': 'safari', bench: 'gauge.with.needle', seed: 'tray.and.arrow.down', install: 'shippingbox', other: 'terminal' }
 function icon(name, cls) {
   const png = (window.headroomIcons || {})[name]
   if (!png) return null
@@ -471,7 +471,7 @@ function svg(name) {
   w.innerHTML = '<svg class="si" viewBox="0 0 12 12" aria-hidden="true">' + SVG[name] + '</svg>'
   return w.firstChild
 }
-const KIND = { 'rust-build': 'build', xcode: 'build', 'test-file': 'test', 'test-suite': 'test', 'browser-sweep': 'browser', bench: 'bench', install: 'install' }
+const KIND = { 'rust-build': 'build', xcode: 'build', 'js-build': 'build', 'jvm-build': 'build', 'image-build': 'build', 'test-file': 'test', 'test-suite': 'test', 'browser-sweep': 'browser', bench: 'bench', install: 'install' }
 function kindOf(type) { return KIND[type] || 'other' }
 function gb(m) { return m == null ? '—' : (m / 1024).toFixed(1) + ' GB' }
 function clock(s) {

@@ -39,6 +39,24 @@ and holds heavy work until it fits.
 - Leftover processes and temp files, listed per agent
 - Works in every Claude Code and Codex session
 
+## Where it matters
+
+- Two or more agents on one Mac, each starting tests, builds, simulators or browsers
+- Macs with 8–16 GB, where three heavy jobs at once fill memory
+- Benchmarks: a bench runs alone, so its numbers are the code's, not the neighbours'
+- One agent with short builds: commands pass straight through, 5–19 ms each
+
+## Measured
+
+Outside tests on an 8 GB Mac, December 2026, default settings.
+
+| | without Headroom | with Headroom |
+| --- | --- | --- |
+| 4 heavy jobs, 2.4 GB: rounds completed | 0 of 3 | 2 of 3 |
+| 4 heavy jobs: swap written | 2.0–3.3 GB in 11 s | 0–76 MB |
+| Job memory, Headroom vs macOS | | 406 MB vs 409 MB |
+| Time added per agent command | | 5–19 ms |
+
 ## Requirements
 
 - macOS (Apple silicon or Intel)
@@ -95,6 +113,11 @@ headroom uninstall --all
 - History stays in `~/Library/Application Support/Headroom`; `--purge` deletes it.
 - `--dry-run` lists what goes. Homebrew: `brew uninstall --cask headroom`.
 
+### Data
+
+- Kept on this Mac in `~/Library/Application Support/Headroom`: run labels, times, memory, CPU, disk.
+- Sent nowhere. Network use: GitHub, for downloads and updates.
+
 ## Use
 
 | command | what it does |
@@ -117,10 +140,13 @@ headroom uninstall --all
 | type | matches | heavy | MB | cores | min | disk MB |
 | --- | --- | --- | --- | --- | --- | --- |
 | test-file | `node --test <one file>` | no | 400 | 1 | 1 | 100 |
-| test-suite | `npm test`, `node --test` with a glob, folder or several files | yes | 1500 | 4 | 10 | 400 |
+| test-suite | `npm/pnpm/yarn/bun test`, `run test*`, `node --test` with a glob, folder or several files, `vitest`, `jest`, `mocha`, `pytest`, `go test` | yes | 1500 | 4 | 10 | 400 |
 | rust-build | `cargo build/check/test/clippy/run`, `tauri build/dev` | yes | 2500 | 6 | 8 | 3000 |
-| browser-sweep | `playwright` | yes | 1500 | 4 | 10 | 200 |
-| bench | `npm run bench*`, `colima start`, `docker run`, `docker compose up` | yes | 2500 | 4 | 15 | 5000 |
+| js-build | `npm/pnpm/yarn/bun run build*`, `vite build`, `next build` | yes | 1500 | 4 | 10 | 400 |
+| jvm-build | `gradle`, `gradlew`, `mvn` | yes | 2500 | 6 | 8 | 3000 |
+| image-build | `docker build`, `docker buildx build` | yes | 2500 | 6 | 8 | 3000 |
+| browser-sweep | `playwright test`, `cypress run` | yes | 1500 | 4 | 10 | 200 |
+| bench | `npm/pnpm/yarn/bun run bench*` | yes | 2500 | 4 | 15 | 5000 |
 | xcode | `xcodebuild`, `swift build`, `swift test` | yes | 3000 | 6 | 10 | 3000 |
 | install | `npm ci/install`, `pnpm install`, `yarn` | no | 600 | 2 | 2 | 500 |
 | other | anything else given to `headroom run` | no | 500 | 2 | 2 | 100 |
@@ -146,7 +172,7 @@ Guesses until a project has its own runs; then measured.
 
 - `types`: new types, or overrides of built-in ones (`match` replaces the built-in list).
 - `stop`, `light`, `queue`: limits; defaults in `lib/limits.mjs`.
-- `queue.maxHeavy`, `queue.maxLight`: optional caps on running jobs; none by default.
+- `queue.maxHeavy`, `queue.maxLight`: jobs running at once; 1 heavy and 4 light by default.
 - A `bench` runs alone: it waits for other heavy jobs, and they wait for it.
 - `hold.batteryPercent`: heavy work waits on battery below this.
 - The hook sees a custom type only if its command contains a keyword from `HOOK_KEYWORDS` in `lib/hook.mjs`.

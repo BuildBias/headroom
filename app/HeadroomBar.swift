@@ -92,7 +92,7 @@ struct BarState: Equatable {
 
   static func kind(_ type: String) -> String {
     switch type {
-    case "rust-build", "xcode": return "build"
+    case "rust-build", "xcode", "js-build", "jvm-build", "image-build": return "build"
     case "test-file", "test-suite": return "test"
     case "browser-sweep": return "browser"
     case "bench": return "bench"
@@ -100,7 +100,7 @@ struct BarState: Equatable {
     default: return "other"
     }
   }
-  static let heavyTypes: Set<String> = ["test-suite", "rust-build", "browser-sweep", "bench", "xcode"]
+  static let heavyTypes: Set<String> = ["test-suite", "rust-build", "browser-sweep", "bench", "xcode", "js-build", "jvm-build", "image-build"]
 
   static func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
 

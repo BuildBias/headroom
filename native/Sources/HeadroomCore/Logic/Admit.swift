@@ -65,9 +65,9 @@ public enum Admit {
       else if !heavy, let s = starved { why = "a heavy \(s["type"]) job has waited \(Format.roughSpan(s["queueWaitedS"])) for its turn, later light jobs let it go first" }
       else if heavy && heavyHeld { why = "behind an earlier heavy job" }
       else if heavy && benchOn { why = "a bench is running alone" }
-      else if heavy, let mh = q["maxHeavy"].asDouble, Double(heavyN) >= mh { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, at most \(mh.js) (your setting)" }
-      else if !heavy, let ml = q["maxLight"].asDouble, Double(lightN) >= ml { why = "\(lightN) light jobs running, at most \(ml.js) (your setting)" }
       else if bench && heavyN > 0 { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, a bench runs alone" }
+      else if heavy, let mh = q["maxHeavy"].asDouble, Double(heavyN) >= mh { why = "\(heavyN) heavy job\(heavyN == 1 ? "" : "s") running, at most \(mh.js)" }
+      else if !heavy, let ml = q["maxLight"].asDouble, Double(lightN) >= ml { why = "\(lightN) light jobs running, at most \(ml.js)" }
       else if diskRoom == nil { why = "disk free unknown"; kind = "mac" }
       else if eDisk > diskAfter! {
         why = "stuck: needs \(e["diskMB"]) MB disk, \(max(0, jsRound(diskAfter!)).js) MB above the stop floor even after Headroom jobs end"; kind = "stuck"
@@ -101,7 +101,9 @@ public enum Admit {
       if heavy && kind != "stuck" { heavyHeld = true }
       if heavy && kind == "queue" && starved == nil && j["queueWaitedS"].or(0).jsNum >= q["heavyPatienceSeconds"].jsNum { starved = j }
     }
-    return result()
+    var out = result()
+    out["free"] = ["memMB": room.map { .number($0) } ?? .null, "cpu": .number(cpu), "cores": cores.map { .number($0) } ?? .null, "perCore": .number(perCore), "maxHeavy": q["maxHeavy"].asDouble.map { .number($0) } ?? .null]
+    return out
   }
 
   public static func remaining(_ job: JSON, _ estimates: JSON, _ now: Double) -> Double {
@@ -113,8 +115,28 @@ public enum Admit {
     if decision["blocked"][job["id"].jsText].asString != "queue" { return nil }
     let left = running.map { remaining($0, estimates, now) }
     if !job["heavy"].truthy { return left.min() ?? 0 }
-    let ahead = jsSort(waiting, inLine).filter { $0["heavy"].truthy && $0["id"] != job["id"] && inLine($0, job) < 0 }
-    let sum = running.filter { $0["heavy"].truthy }.reduce(0.0) { $0 + remaining($1, estimates, now) } + ahead.reduce(0.0) { $0 + estOf(estimates, $1)["minutes"].jsNum * 60 }
-    return sum != 0 && !sum.isNaN ? sum : (left.max() ?? 0)
+    let f = decision["free"], admitted = decision["admit"].array
+    var busy: [(j: JSON, end: Double)] = zip(running, left).map { ($0, $1) } + waiting.filter { admitted.contains($0["id"]) }.map { ($0, estOf(estimates, $0)["minutes"].jsNum * 60) }
+    let ahead = jsSort(waiting, inLine).filter { $0["heavy"].truthy && $0["id"] != job["id"] && inLine($0, job) < 0 && !admitted.contains($0["id"]) && decision["blocked"][$0["id"].jsText].asString != "stuck" }
+    if ahead.contains(where: { decision["blocked"][$0["id"].jsText].asString == "mac" }) { return nil }
+    var mem = f["memMB"].asDouble ?? .infinity, cpu = f["cpu"].asDouble ?? 0, after = 0.0
+    let cores = f["cores"].asDouble ?? .infinity, perCore = f["perCore"].asDouble ?? 1, maxHeavy = f["maxHeavy"].asDouble
+    for w in ahead + [job] {
+      let e = estOf(estimates, w), eMem = e["memMB"].jsNum, eCpu = e["cpu"].jsNum
+      let times = ([after] + busy.map(\.end).filter { $0 > after }).sorted()
+      let at = times.first { t in
+        let gone = busy.filter { $0.end <= t }, still = busy.filter { $0.end > t }
+        let m = mem + gone.reduce(0.0) { $0 + estOf(estimates, $1.j)["memMB"].jsNum }
+        let c = cpu - gone.reduce(0.0) { $0 + estOf(estimates, $1.j)["cpu"].jsNum } + eCpu
+        let heavyN = Double(still.filter { $0.j["heavy"].truthy }.count)
+        return eMem <= m && c <= cores * (isBench(w) ? 1 : perCore) && !still.contains { isBench($0.j) } && !(isBench(w) && heavyN > 0) && (maxHeavy == nil || heavyN < maxHeavy!)
+      }
+      guard let at else { return left.max() ?? 0 }
+      busy.append((w, at + e["minutes"].jsNum * 60))
+      mem -= eMem
+      cpu += eCpu
+      after = at
+    }
+    return after != 0 ? after : left.min()
   }
 }

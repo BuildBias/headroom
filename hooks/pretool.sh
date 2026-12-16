@@ -117,7 +117,7 @@ case $c in
   *headroom.mjs*|*'headroom\" run '*|*'headroom run '*)
     case $c in *--label*) tell ;; *" run "*) ;; *) tell ;; esac
     case $input in *\"description\"*) ;; *) tell ;; esac ;;
-  *"npm t"*|*"npm run"*|*"npm exec"*|*--test*|*test.mjs*|*cargo*|*tauri*|*bench*|*xcodebuild*|*"swift "*|*docker*|*colima*|*playwright*|*"npm ci"*|*"npm i"*|*"pnpm "*|*yarn*) ;;
+  *npm*|*yarn*|*"bun "*|*--test*|*test.mjs*|*cargo*|*tauri*|*bench*|*xcodebuild*|*"swift "*|*docker*|*playwright*|*cypress*|*vite*|*jest*|*mocha*|*pytest*|*"go test"*|*"deno test"*|*gradle*|*mvn*|*"next build"*) ;;
   *) tell ;;
 esac
 if [ -z "${HEADROOM_NODE:-}" ]; then

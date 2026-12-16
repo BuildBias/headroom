@@ -651,6 +651,42 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
       "basis": "guess",
       "elsewhere": 0
     },
+    "js-build": {
+      "heavy": true,
+      "memMB": 1500,
+      "cpu": 4,
+      "minutes": 10,
+      "diskMB": 400,
+      "source": "guess",
+      "runs": 0,
+      "failed": 0,
+      "basis": "guess",
+      "elsewhere": 0
+    },
+    "jvm-build": {
+      "heavy": true,
+      "memMB": 2500,
+      "cpu": 6,
+      "minutes": 8,
+      "diskMB": 3000,
+      "source": "guess",
+      "runs": 0,
+      "failed": 0,
+      "basis": "guess",
+      "elsewhere": 0
+    },
+    "image-build": {
+      "heavy": true,
+      "memMB": 2500,
+      "cpu": 6,
+      "minutes": 8,
+      "diskMB": 3000,
+      "source": "guess",
+      "runs": 0,
+      "failed": 0,
+      "basis": "guess",
+      "elsewhere": 0
+    },
     "browser-sweep": {
       "heavy": true,
       "memMB": 1500,

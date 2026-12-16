@@ -20,8 +20,7 @@ fi
 echo "Headroom is active: it tells the agents on this Mac what they can run now and what runs cost, and queues heavy work so memory and disk do not run out."
 echo "Other agents on this Mac run builds, tests and benches you can't see; run side by side, they crash the Mac, fail builds and skew test and benchmark results."
 echo "Run heavy commands (tests, builds, sweeps, benches) through: $headroom run -- <command> (it reports time, memory, CPU, disk and files left behind)."
-echo "Before: $headroom plan -- <command> (what it would cost now). After: $headroom last (what your runs cost)."
-echo "$headroom board shows who runs what and who waits; $headroom room shows how many more of each kind fit now."
+echo "Before: $headroom plan -- <command> (cost now). After: $headroom last (what your runs cost). Who runs and waits: $headroom board. What fits now: $headroom room."
 echo "Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last)."
 if [ -f "$state/last.txt" ] && [ -n "$(find "$state/last.txt" -mmin -10 2>/dev/null)" ]; then
   IFS= read -r last < "$state/last.txt" && echo "Last reading: $last"

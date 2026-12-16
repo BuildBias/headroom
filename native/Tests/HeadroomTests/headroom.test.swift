@@ -263,14 +263,17 @@ test-suite     proj       2      1    0   1m36s 1m36s to 1m36s      812 MB     1
 """#
 
   static let NODE_ROOM = #"""
-test-file      9 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
-test-suite     4 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
+test-file      4 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
+test-suite     1 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
 rust-build     1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
-browser-sweep  2 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
+js-build       1 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 400 MB disk; estimate: guess)
+jvm-build      1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
+image-build    1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
+browser-sweep  1 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
 bench          1 more  (heavy, about 15m00s, 2.5 GB, 4 cores, 5.0 GB disk; estimate: guess)
 xcode          1 more  (heavy, about 10m00s, 3.0 GB, 6 cores, 3.0 GB disk; estimate: guess)
-install        6 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
-other          20+ more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
+install        4 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
+other          4 more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
 project   proj (estimates from its own runs, else the guess)
 now       0 running, 0 waiting
 verdict   go
@@ -503,9 +506,11 @@ extension HeadroomTests {
     #expect(try r0.ledger().last!["exit_code"] == 1)
   }
 
-  @Test("two heavy jobs that fit run side by side") func twoHeavy() throws {
-    let r0 = try Self.runEnv()
+  @Test("two heavy jobs that fit run side by side when the config lifts the cap") func twoHeavy() throws {
+    var r0 = try Self.runEnv()
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
+    try Data(#"{"queue":{"maxHeavy":null,"maxLight":null}}"#.utf8).write(to: URL(fileURLWithPath: r0.dir + "/open.json"))
+    r0.env["HEADROOM_CONFIG"] = r0.dir + "/open.json"
     try Store.open(r0.state).close()
     let a = try r0.start(["run", "--type", "test-suite", "--", "sleep", "2"])
     let b = try r0.start(["run", "--type", "test-suite", "--", "sleep", "2"])
@@ -536,7 +541,7 @@ extension HeadroomTests {
     let t0 = nowMs()
     let err = a.finish() + b.finish()
     #expect(a.p.terminationStatus == 0 && b.p.terminationStatus == 0, "\(err)")
-    #expect(err.contains("1 heavy job running, at most 1 (your setting)"), "\(err)")
+    #expect(err.contains("1 heavy job running, at most 1"), "\(err)")
     #expect(nowMs() - t0 < 10_000)
     let rows = try r0.ledger().filter { $0["type"] == "test-suite" }
     #expect(rows.count == 2)
@@ -555,6 +560,12 @@ extension HeadroomTests {
     try db.prepare("INSERT INTO jobs (state, type, heavy, project, session, pid, arrived_at, started_at, heartbeat) VALUES ('running', 'rust-build', 1, 'Other', 'abcdef123456', ?, ?, ?, ?)")
       .run(.number(Double(getpid())), .number(now), .number(now), .number(now))
     db.close()
+    defer {
+      if let db3 = try? Store.open(r0.state) {
+        try? db3.exec("DELETE FROM jobs")
+        db3.close()
+      }
+    }
     let r = try r0.run(["run", "--type", "bench", "--max-wait", "1", "--", "touch", r0.dir + "/ran"])
     #expect(r.code == 75)
     #expect(re("gave up after 1s \\(--max-wait 1\\) without running the command, behind other Headroom jobs: running rust-build in Other \\(session abcdef12, about \\S+ left\\): 1 heavy job running, a bench runs alone; exit 75").test(r.stderr), "\(r.stderr)")

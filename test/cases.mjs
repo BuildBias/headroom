@@ -1,9 +1,13 @@
 export const SEED_CASES = {
   'test-file': ['node --test test/gauge.test.js', 'node --test --test-concurrency=1 test/a.test.mjs', 'node --test src/cart.test.ts'],
-  'test-suite': ['npm test', 'npm run test', 'node --test', 'node --test test/', 'node --test "test/*.test.js"', 'node --test a.test.js b.test.js', 'npm test -- --watch', 'npm t'],
-  'rust-build': ['cargo build --release', 'cargo +nightly check', 'cargo test -p x', 'cargo clippy', 'cargo run', 'npx tauri build', 'tauri dev', 'npm run tauri build', 'cargo tauri build'],
-  'browser-sweep': ['npx playwright test', 'playwright test', 'pnpm exec playwright test'],
-  bench: ['npm run bench', 'npm run bench:real', 'npm run bench:fresh -- --keep', 'colima start --cpu 2', 'docker run --rm x', 'docker compose up -d', 'docker compose -f a.yml up', 'docker-compose up'],
+  'test-suite': ['npm test', 'npm run test', 'node --test', 'node --test test/', 'node --test "test/*.test.js"', 'node --test a.test.js b.test.js', 'npm test -- --watch', 'npm t',
+    'pnpm test', 'yarn test', 'bun test', 'npm run test:unit', 'npx vitest run', 'vitest', 'jest --ci', 'npx mocha', 'pytest -x', 'python3 -m pytest', 'go test ./...'],
+  'rust-build': ['cargo build --release', 'cargo +nightly check', 'cargo test -p x', 'cargo clippy', 'cargo run', 'npx tauri build', 'tauri dev', 'npm run tauri build', 'cargo tauri build', 'pnpm tauri build'],
+  'js-build': ['npm run build', 'pnpm build', 'yarn build', 'bun run build', 'npm run build:web', 'npx vite build', 'next build'],
+  'jvm-build': ['./gradlew test', 'gradle build', 'mvn -q package', './mvnw verify'],
+  'image-build': ['docker build -t app .', 'docker buildx build --platform linux/amd64 .'],
+  'browser-sweep': ['npx playwright test', 'playwright test', 'pnpm exec playwright test', 'cypress run', 'npx cypress run'],
+  bench: ['npm run bench', 'npm run bench:real', 'npm run bench:fresh -- --keep', 'pnpm run bench', 'yarn bench'],
   xcode: ['xcodebuild -scheme App build', 'swift build', 'swift test'],
   install: ['npm ci', 'npm install', 'npm i', 'pnpm install', 'yarn install', 'yarn'],
 }

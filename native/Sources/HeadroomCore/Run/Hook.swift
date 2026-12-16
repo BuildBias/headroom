@@ -12,8 +12,8 @@ public enum Hook {
 
   public static func usual(_ e: JSON) -> String { "\(Estimate.forecast(e)) and \(Format.size(e["memMB"])); estimate: \(e["basis"])" }
 
-  public static let HOOK_KEYWORDS = ["npm t", "npm run", "npm exec", "--test", "test.mjs", "cargo", "tauri", "bench", "xcodebuild", "swift ", "docker", "colima",
-                                     "playwright", "npm ci", "npm i", "pnpm ", "yarn"]
+  public static let HOOK_KEYWORDS = ["npm", "yarn", "bun ", "--test", "test.mjs", "cargo", "tauri", "bench", "xcodebuild", "swift ", "docker", "playwright", "cypress",
+                                     "vite", "jest", "mocha", "pytest", "go test", "deno test", "gradle", "mvn", "next build"]
 
   static let binCallRe = re("(?:^|[\\s/\"'])headroom[\"']?\\s+(?:run|status|check|board|room|ledger|last|plan|residue|shadow|procs|note|notes|view|hook|install|uninstall|reading)(?=\\s|$)")
 
@@ -44,9 +44,26 @@ public enum Hook {
 
   static let sidRe = re("^[\\w-]+$")
 
-  public static func redirect(_ command: String, _ at: Int, _ session: JSON) -> String {
+  public static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+  public static func wrapped(_ command: String, _ hit: Located) -> (head: String, body: String)? {
+    if !hit.nested && hit.hits == 1 { return nil }
+    var from = 0
+    for s in Types.parse(command) {
+      if s.parent != nil || s.toks[0].text != "cd" || s.sep != "&&" { break }
+      from = s.next
+    }
+    return (command.jsSlice(0, from).jsTrim, command.jsSlice(from).jsTrim)
+  }
+
+  static let typeNameRe = re("^[\\w.-]+$")
+
+  public static func redirect(_ command: String, _ hit: Located, _ session: JSON) -> String {
     let sid = session.isString && sidRe.test(session.jsText) ? " --session \(session.jsText)" : ""
-    return "\(command.jsSlice(0, at))\"\(Paths.SELF)\" run\(sid) -- \(command.jsSlice(at))".jsTrim
+    let run = "\"\(Paths.SELF)\" run\(sid)"
+    guard let w = wrapped(command, hit) else { return "\(command.jsSlice(0, hit.at))\(run) -- \(command.jsSlice(hit.at))".jsTrim }
+    let type = typeNameRe.test(hit.type.name) ? " --type \(hit.type.name)" : ""
+    return "\(w.head.isEmpty ? "" : "\(w.head) ")\(run)\(type) -- sh -c \(quote(w.body))"
   }
 
   static let UNIT: [String: Double] = ["": 1, "s": 1, "m": 60, "h": 3600, "d": 86400]
@@ -144,7 +161,7 @@ public enum Hook {
       : "Headroom: other jobs are running or queued on this Mac, so this \(hit.type.name) command (\(usual(e))) takes its turn too."
     var lines: [String?] = [
       head,
-      "Run exactly this instead (keep any cd ... && in front, as shown): \(redirect(command, hit.at, event["session_id"]))",
+      "Run exactly this instead (keep any cd ... && in front, as shown): \(redirect(command, hit, event["session_id"]))",
       "Other Headroom jobs now running: \(busy.isEmpty ? "nothing" : busy); \(waiting.count) waiting\(queued); estimated wait \(wait)\(fresh ? "" : " (no recent reading)").",
       d["crosses"].truthy ? "Disk (the Mac's state): \(d["nowGB"]) GB free now, about \(d["atPeakGB"]) GB at its peak (\(Format.size(e["diskMB"]))), under the \(d["limitGB"]) GB \(d["crosses"]) limit." : nil,
       instant.count >= 2 ? "\(Report.instantHereText(JSON(instant.count), limits["queue"]["instantFailWindowMinutes"]))." : nil,
@@ -158,7 +175,8 @@ public enum Hook {
       "You decide: add --force after \"run\" to start now regardless (not possible while the Mac says stop).",
     ]
     let reason = lines.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
-    _ = try? Hints.saveHint(db, session: event["session_id"], key: JSON(Hints.commandKey(command, hit.at)), description: event["tool_input"]["description"], now: now)
+    let key = wrapped(command, hit).map { Hints.keyOf(["sh", "-c", $0.body]) } ?? Hints.commandKey(command, hit.at)
+    _ = try? Hints.saveHint(db, session: event["session_id"], key: JSON(key), description: event["tool_input"]["description"], now: now)
     return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
   }
 

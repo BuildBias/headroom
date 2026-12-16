@@ -20,24 +20,35 @@ public struct Located {
   public var type: JobType
   public var at: Int
   public var text: String
+  public var nested = false
+  public var hits = 1
 }
 
 public enum Types {
   static let E = "(?=\\s|$)"
   static let NODE = "node(?: -\\S+)*"
+  static let PM = "(?:npm|pnpm|yarn|bun)"
+  static let SCRIPT = "(?:run |run-script )?"
 
   public static let SEED: [(String, JSON)] = [
     ("test-file", ["heavy": false, "memMB": 400, "cpu": 1, "minutes": 1, "diskMB": 100,
                    "match": [.string("^\(NODE) --test(?: -\\S+)* [^\\s*?\\[-][^\\s*?\\[]*\\.[cm]?[jt]sx?$")]]),
     ("test-suite", ["heavy": true, "memMB": 1500, "cpu": 4, "minutes": 10, "diskMB": 400,
-                    "match": [.string("^npm (?:run |run-script )?test\(E)"), .string("^npm t\(E)"), .string("^\(NODE) --test\(E)")]]),
+                    "match": [.string("^\(PM) \(SCRIPT)test\\S*\(E)"), .string("^npm t\(E)"), .string("^\(NODE) --test\(E)"), .string("^(?:vitest|jest|mocha|pytest)\(E)"),
+                              .string("^python3? -m pytest\(E)"), .string("^(?:go|deno) test\(E)")]]),
     ("rust-build", ["heavy": true, "memMB": 2500, "cpu": 6, "minutes": 8, "diskMB": 3000,
                     "match": [.string("^cargo(?: [+-]\\S+)* (?:build|check|test|clippy|run|b|c|t|r)\(E)"), .string("^(?:npx |pnpm |yarn |cargo |npm exec )?tauri (?:build|dev)\(E)"),
-                              .string("^npm run tauri (?:-- )?(?:build|dev)\(E)")]]),
+                              .string("^\(PM) \(SCRIPT)tauri (?:-- )?(?:build|dev)\(E)")]]),
+    ("js-build", ["heavy": true, "memMB": 1500, "cpu": 4, "minutes": 10, "diskMB": 400,
+                  "match": [.string("^\(PM) \(SCRIPT)build\\S*\(E)"), .string("^(?:vite|next) build\(E)")]]),
+    ("jvm-build", ["heavy": true, "memMB": 2500, "cpu": 6, "minutes": 8, "diskMB": 3000,
+                   "match": [.string("^(?:gradlew?|mvnw?)\(E)")]]),
+    ("image-build", ["heavy": true, "memMB": 2500, "cpu": 6, "minutes": 8, "diskMB": 3000,
+                     "match": [.string("^docker (?:buildx )?build\(E)")]]),
     ("browser-sweep", ["heavy": true, "memMB": 1500, "cpu": 4, "minutes": 10, "diskMB": 200,
-                       "match": [.string("^(?:npx |pnpm exec |yarn )?playwright\(E)")]]),
+                       "match": [.string("^(?:pnpm |yarn )?playwright test\(E)"), .string("^cypress run\(E)")]]),
     ("bench", ["heavy": true, "memMB": 2500, "cpu": 4, "minutes": 15, "diskMB": 5000,
-               "match": [.string("^npm run bench(?::\\S+)?\(E)"), .string("^colima start\(E)"), .string("^docker run\(E)"), .string("^docker(?: |-)compose(?: \\S+)* up\(E)")]]),
+               "match": [.string("^\(PM) \(SCRIPT)bench\\S*\(E)")]]),
     ("xcode", ["heavy": true, "memMB": 3000, "cpu": 6, "minutes": 10, "diskMB": 3000,
                "match": [.string("^xcodebuild\(E)"), .string("^swift (?:build|test)\(E)")]]),
     ("install", ["heavy": false, "memMB": 600, "cpu": 2, "minutes": 2, "diskMB": 500,
@@ -72,50 +83,154 @@ public enum Types {
 
   public struct Token { public var text: String; public var at: Int }
 
-  public static func segments(_ cmd: String) -> [[Token]] {
-    let c = Array(cmd.utf16)
-    var segs: [[Token]] = []
-    var toks: [(units: [UInt16], at: Int)] = []
-    var cur: (units: [UInt16], at: Int)? = nil
-    var quote: UInt16? = nil
-    func end() { if let x = cur { toks.append(x) }; cur = nil }
-    func cut() {
-      end()
-      if !toks.isEmpty { segs.append(toks.map { Token(text: String(decoding: $0.units, as: UTF16.self), at: $0.at) }) }
-      toks = []
+  public struct Simple { public var toks: [Token]; public var parent: Int?; public var sep: String; public var next: Int }
+
+  public static func parse(_ cmd: String) -> [Simple] {
+    let c = Array(cmd.utf16), n = c.count
+    let bs = u("\\"), sq = u("'"), dq = u("\""), nl = u("\n"), amp = u("&"), lt = u("<"), gt = u(">"), lp = u("("), rp = u(")")
+    let dollar = u("$"), tick = u("`"), lb = u("{"), rb = u("}"), hash = u("#"), pipe = u("|"), tab = u("\t"), dash = u("-")
+    let ops: Set<UInt16> = [u(";"), amp, pipe, lp, rp]
+    let stops: Set<UInt16> = [u(";"), amp, pipe, lp, rp, lt, gt]
+    let escaped: Set<UInt16> = [dollar, tick, dq, bs]
+    var out: [Simple?] = []
+    var pending: [(word: String, dash: Bool)] = []
+    func at(_ i: Int) -> UInt16? { i < n ? c[i] : nil }
+    func str(_ a: Int, _ b: Int) -> String { a < min(b, n) ? String(decoding: c[a..<min(b, n)], as: UTF16.self) : "" }
+    func close(_ from: Int, _ open: UInt16, _ shut: UInt16) -> Int {
+      var d = 0, j = from
+      while j < n {
+        if c[j] == open { d += 1 } else if c[j] == shut { d -= 1; if d == 0 { break } }
+        j += 1
+      }
+      return j
     }
-    func add(_ ch: UInt16, _ i: Int) {
-      if cur == nil { cur = ([], i) }
-      cur!.units.append(ch)
+    func body(_ from: Int) -> Int {
+      var i = from
+      for d in pending {
+        while i < n {
+          var j = i
+          while j < n && c[j] != nl { j += 1 }
+          var k = i
+          if d.dash { while k < j && c[k] == tab { k += 1 } }
+          let line = str(k, j)
+          i = j + 1
+          if line == d.word { break }
+        }
+      }
+      pending = []
+      return min(i, n)
     }
-    let bs = u("\\"), sq = u("'"), dq = u("\""), nl = u("\n"), amp = u("&")
-    let cutters: Set<UInt16> = [u(";"), u("|"), u("("), u(")")]
-    var i = 0
-    while i < c.count {
-      let ch = c[i]
-      if let q = quote {
-        if ch == q { quote = nil }
-        else if ch == bs && q == dq && i + 1 < c.count { i += 1; cur!.units.append(c[i]) }
-        else { cur!.units.append(ch) }
-      } else if ch == bs {
-        if i + 1 < c.count && c[i + 1] == nl { i += 1 }
-        else if i + 1 < c.count { i += 1; add(c[i], i - 1) }
-      } else if ch == sq || ch == dq {
-        if cur == nil { cur = ([], i) }
-        quote = ch
-      } else if ch == nl { cut() }
-      else if isJSSpace(ch) { end() }
-      else if cutters.contains(ch) || (ch == amp && !(cur?.units.last.map { $0 == u("<") || $0 == u(">") } ?? false)) {
-        cut()
-        if i + 1 < c.count && c[i + 1] == ch { i += 1 }
-      } else { add(ch, i) }
-      i += 1
+    func lex(_ from: Int, _ parent: Int?, _ shut: UInt16?) -> Int {
+      var i = from
+      var toks: [Token] = [], cur: Token? = nil
+      out.append(nil)
+      var slot = out.count - 1
+      func end() { if let t = cur { toks.append(t) }; cur = nil }
+      func cut(_ sep: String, _ next: Int) {
+        end()
+        if !toks.isEmpty { out[slot] = Simple(toks: toks, parent: parent, sep: sep, next: next) }
+        toks = []
+        out.append(nil)
+        slot = out.count - 1
+      }
+      func add(_ s: String, _ p: Int) {
+        if cur == nil { cur = Token(text: "", at: p) }
+        cur!.text += s
+      }
+      func sub(_ j: Int, _ to: UInt16) -> Int { lex(j, slot, to) }
+      while i < n {
+        let ch = c[i], nx = at(i + 1)
+        if ch == shut { cut(String(decoding: [ch], as: UTF16.self), i + 1); return i + 1 }
+        if ch == bs {
+          if let x = nx, x != nl { add(String(decoding: [x], as: UTF16.self), i) }
+          i += 2
+        } else if ch == sq {
+          var j = i + 1
+          while j < n && c[j] != sq { j += 1 }
+          add(str(i + 1, j), i)
+          i = j + 1
+        } else if ch == dq {
+          add("", i)
+          i += 1
+          while i < n && c[i] != dq {
+            let x = c[i]
+            if x == bs && i + 1 < n {
+              let e = c[i + 1]
+              if e != nl { cur!.text += escaped.contains(e) ? str(i + 1, i + 2) : str(i, i + 2) }
+              i += 2
+            } else if x == dollar && at(i + 1) == lp && at(i + 2) != lp {
+              let j = sub(i + 2, rp)
+              cur!.text += str(i, j)
+              i = j
+            } else if x == tick {
+              let j = sub(i + 1, tick)
+              cur!.text += str(i, j)
+              i = j
+            } else { cur!.text += str(i, i + 1); i += 1 }
+          }
+          i += 1
+        } else if ch == dollar && nx == lp && at(i + 2) == lp {
+          let j = close(i + 1, lp, rp)
+          add(str(i, j + 1), i)
+          i = j + 1
+        } else if (ch == dollar || ch == lt || ch == gt) && nx == lp {
+          let j = sub(i + 2, rp)
+          add(str(i, j), i)
+          i = j
+        } else if ch == dollar && nx == lb {
+          let j = close(i + 1, lb, rb)
+          add(str(i, j + 1), i)
+          i = j + 1
+        } else if ch == tick {
+          let j = sub(i + 1, tick)
+          add(str(i, j), i)
+          i = j
+        } else if ch == hash && cur == nil {
+          while i < n && c[i] != nl { i += 1 }
+        } else if ch == nl {
+          cut("\n", i + 1)
+          i = body(i + 1)
+        } else if ch == lt && nx == lt && at(i + 2) != lt {
+          end()
+          var j = i + 2, word = ""
+          let dashed = at(j) == dash
+          if dashed { j += 1 }
+          while j < n && (c[j] == u(" ") || c[j] == tab) { j += 1 }
+          while j < n && !isJSSpace(c[j]) && !stops.contains(c[j]) {
+            let x = c[j]
+            if x == sq || x == dq {
+              var k = j + 1
+              while k < n && c[k] != x { k += 1 }
+              word += str(j + 1, k)
+              j = k + 1
+            } else if x == bs { word += str(j + 1, j + 2); j += 2 }
+            else { word += str(j, j + 1); j += 1 }
+          }
+          if !word.isEmpty { pending.append((word, dashed)) }
+          i = j
+        } else if isJSSpace(ch) { end(); i += 1 }
+        else if ch == amp && (nx == gt || (cur?.text.utf16.last.map { $0 == lt || $0 == gt } ?? false)) { add("&", i); i += 1 }
+        else if ops.contains(ch) {
+          let two = nx == ch || (ch == pipe && nx == amp)
+          cut(str(i, i + (two ? 2 : 1)), i + (two ? 2 : 1))
+          i += two ? 2 : 1
+        } else { add(str(i, i + 1), i); i += 1 }
+      }
+      cut("", n)
+      return n
     }
-    cut()
+    _ = lex(0, nil, nil)
+    var index: [Int: Int] = [:]
+    var segs: [Simple] = []
+    for (k, s) in out.enumerated() { if let s { index[k] = segs.count; segs.append(s) } }
+    for k in segs.indices { segs[k].parent = segs[k].parent.flatMap { index[$0] } }
     return segs
   }
 
+  public static func segments(_ cmd: String) -> [[Token]] { parse(cmd).map(\.toks) }
+
   static let WRAPPERS: Set<String> = ["time", "nohup", "command", "exec", "caffeinate"]
+  static let KEYWORDS: Set<String> = ["!", "{", "if", "then", "else", "elif", "while", "until", "do"]
   static let assign = re("^[A-Za-z_]\\w*=")
 
   static func verb(_ toks: [Token]) -> Int { skip(toks.map(\.text)) }
@@ -125,7 +240,7 @@ public enum Types {
     func flags() { while i < words.count && words[i].hasPrefix("-") { i += 1 } }
     while i < words.count {
       let t = words[i]
-      if assign.test(t) { i += 1 }
+      if assign.test(t) || KEYWORDS.contains(t) { i += 1 }
       else if t == "env" || WRAPPERS.contains(t) { i += 1; flags() }
       else if t == "nice" { i += 1; if i < words.count && words[i] == "-n" { i += 2 } else { flags() } }
       else if t == "timeout" || t == "gtimeout" { i += 1; flags(); i += 1 }
@@ -134,7 +249,7 @@ public enum Types {
     return i
   }
 
-  static let redirectAlone = re("^\\d*(?:>>?|<<?|&>>?)$")
+  static let redirectAlone = re("^\\d*(?:>>?|<{1,3}|&>>?)$")
   static let redirectGlued = re("^\\d*(?:>|<|&>)")
   static let dirPrefix = re("^.*\\/")
 
@@ -177,18 +292,58 @@ public enum Types {
     return nil
   }
 
+  static func start(_ toks: [Token]) -> Int? {
+    var i = 0
+    while i < toks.count {
+      let t = toks[i].text
+      if assign.test(t) || KEYWORDS.contains(t) || t == "exec" || t == "command" { i += 1 }
+      else if t == "time" { i += 1; while i < toks.count && toks[i].text.hasPrefix("-") { i += 1 } }
+      else { break }
+    }
+    return i < toks.count ? toks[i].at : nil
+  }
+
+  static func bare(_ w: [String]) -> [String] {
+    var i: Int
+    if ["npx", "bunx", "pnpx"].contains(w.first ?? "") { i = 1 }
+    else if w.count > 1 && ["pnpm", "yarn"].contains(w[0]) && ["dlx", "exec"].contains(w[1]) { i = 2 }
+    else if w.count > 1 && w[0] == "npm" && ["exec", "x"].contains(w[1]) { i = 2 }
+    else { return w }
+    while i < w.count && w[i].hasPrefix("-") {
+      i += 1
+      if w[i - 1] == "--" { break }
+      if ["-p", "--package"].contains(w[i - 1]) { i += 1 }
+    }
+    return i < w.count ? [dirPrefix.replace(w[i], "")] + w[(i + 1)...] : w
+  }
+
+  static let PRINTS: Set<String> = ["echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "sed", "awk", "head", "tail", "jq", "tee", "wc"]
+
+  static func prints(_ w: [String]) -> Bool {
+    guard let first = w.first else { return false }
+    let second = w.count > 1 ? w[1] : ""
+    return PRINTS.contains(first) || (first == "git" && ["commit", "tag", "notes"].contains(second)) || (first == "gh" && ["pr", "issue", "release", "api"].contains(second))
+  }
+
   static let ASKING = re("\\s(?:--help|-h|--version|-version|-V|--dry|--dry-run|-showBuildSettings|-list)(?:\\s|$)")
 
   public static func locate(_ cmd: String?, _ types: TypeSet = defaultTypes) -> Located? {
     guard let cmd, !cmd.jsTrim.isEmpty else { return nil }
-    let segs = segments(cmd).map { toks -> (text: String, at: Int?) in
-      let at = toks.first { !assign.test($0.text) }?.at
-      return (normal(toks, verb(toks)), at)
+    let segs = parse(cmd)
+    let info = segs.map { s -> (text: String, bare: String, at: Int?, prints: Bool) in
+      let w = words(s.toks, verb(s.toks))
+      return (w.joined(separator: " "), bare(w).joined(separator: " "), start(s.toks), prints(w))
     }
+    func quiet(_ k: Int) -> Bool {
+      var p = segs[k].parent
+      while let q = p { if info[q].prints { return true }; p = segs[q].parent }
+      return false
+    }
+    let live = segs.indices.filter { info[$0].at != nil && !quiet($0) && !ASKING.test(" " + info[$0].bare) }
+    func matches(_ t: JobType, _ k: Int) -> Bool { t.match.contains { $0.test(info[k].bare) } }
+    let hits = live.filter { k in types.list.contains { matches($0, k) } }.count
     for t in types.list {
-      for s in segs {
-        if let at = s.at, !ASKING.test(s.text), t.match.contains(where: { $0.test(s.text) }) { return Located(type: t, at: at, text: s.text) }
-      }
+      for k in live where matches(t, k) { return Located(type: t, at: info[k].at!, text: info[k].text, nested: segs[k].parent != nil, hits: hits) }
     }
     return nil
   }

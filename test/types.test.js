@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classify, buildTypes, locate, segments } from '../lib/types.mjs'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { classify, buildTypes, locate, parse, segments } from '../lib/types.mjs'
+import { HEADROOM, redirect, wrapped } from '../lib/hook.mjs'
 import { PREFIX_CASES, SEED_CASES } from './cases.mjs'
+
+const AGENT = JSON.parse(readFileSync(new URL('./agent-commands.json', import.meta.url), 'utf8'))
 
 const type = c => classify(c)?.type ?? null
 
@@ -39,4 +44,50 @@ test('locate finds where to put headroom run', () => {
   const hit = locate(c)
   assert.equal(c.slice(hit.at), 'npm test | tail')
   assert.equal(segments('a "b c" && d\'e\'').map(s => s.map(t => t.text)).join('|'), 'a,b c|de')
+})
+
+test('agent commands: type by real shell structure, not by words in text', () => {
+  assert.ok(AGENT.length >= 30)
+  for (const [c, want, how] of AGENT) {
+    const hit = locate(c)
+    assert.equal(hit?.type.name ?? null, want, c)
+    if (hit) assert.equal(wrapped(c, hit) ? 'wrap' : 'prefix', how, c)
+  }
+})
+
+const shape = cmd => parse(cmd).map(s => [s.toks.map(t => t.text).join(' '), s.sep, !!s.parent])
+const sh = (...args) => spawnSync('/bin/sh', args, { encoding: 'utf8' })
+
+test('the suggested command runs exactly what the agent wrote', () => {
+  const run = `node "${HEADROOM}" run --session s1`
+  for (const [c, want] of AGENT) {
+    if (!want) continue
+    const hit = locate(c), r = redirect(c, hit, 's1'), w = wrapped(c, hit)
+    assert.equal(sh('-n', '-c', r).status, 0, r)
+    if (!w) {
+      assert.equal(r.replace(`${run} -- `, ''), c, r)
+      assert.deepEqual(shape(r).map(([t, ...x]) => [t.replace(`node ${HEADROOM} run --session s1 -- `, ''), ...x]), shape(c), r)
+      continue
+    }
+    const out = sh('-c', `node() { while [ "$1" != -- ]; do shift; done; shift; printf '%s\\0' "$@"; }; cd() { :; }; ${r}`)
+    assert.deepEqual(out.stdout.split('\0').slice(0, -1), ['sh', '-c', w.body], r)
+    assert.equal(sh('-n', '-c', w.body).status, 0, w.body)
+    assert.deepEqual([...shape(w.head.replace(/&&$/, '')), ...shape(w.body)].map(([t, , p]) => [t, p]), shape(c).map(([t, , p]) => [t, p]), r)
+    assert.match(r, new RegExp(`^${w.head ? `${w.head} ` : ''}node ".*" run --session s1 --type ${hit.type.name} -- sh -c '`))
+  }
+})
+
+test('reviewer case: a script that only contains npm test passes through', () => {
+  for (const c of ["cat > t.sh <<'EOF'\nnpm test\nEOF", 'echo "npm test" > t.sh', "printf '%s\\n' 'npm test' > t.sh", "tee t.sh <<EOF\nnpm test\nEOF"]) assert.equal(locate(c), null, c)
+  const c = "cat > t.sh <<'EOF'\nnpm test\nEOF\nnpm test"
+  const hit = locate(c)
+  assert.equal(c.slice(hit.at), 'npm test')
+  assert.equal(redirect(c, hit, null), `cat > t.sh <<'EOF'\nnpm test\nEOF\nnode "${HEADROOM}" run -- npm test`)
+})
+
+test('lexer: quotes, heredocs, comments, substitutions', () => {
+  const texts = c => parse(c).map(s => s.toks.map(t => t.text).join(','))
+  assert.deepEqual(texts("a 'b c' \"d $(e f) g\" # h\ni <<-X\n\tj\n\tX\nk"), ['a,b c,d $(e f) g', 'e,f', 'i', 'k'])
+  assert.deepEqual(texts('a `b` <(c) $((1+2)) ${d:-e} 2>&1 &>/dev/null'), ['a,`b`,<(c),$((1+2)),${d:-e},2>&1,&>/dev/null', 'b', 'c'])
+  assert.deepEqual(parse('a && b || c | d; e & f').map(s => s.sep), ['&&', '||', '|', ';', '&', ''])
 })
