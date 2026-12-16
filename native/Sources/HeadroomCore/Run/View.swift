@@ -16,6 +16,7 @@ public enum View {
       "id": j["id"], "state": j["state"].or("running"), "type": j["type"], "label": j["label"], "project": j["project"], "session": sid(j["session"]),
       "forced": j["forced"], "orphan": j["orphan"], "elapsedS": j["elapsedS"], "remainingS": j["remainingS"], "quietSeconds": j["quietSeconds"],
       "overdue": j["overdue"], "usualS": j["usualS"], "usualIsGuess": j["usualIsGuess"], "peakMB": j["peakMB"], "heavy": .bool(j["heavy"].truthy), "shape": j["shape"],
+      "standing": j["standing"], "counted": j["counted"], "overS": j["overS"],
     ]
   }
 
@@ -62,8 +63,7 @@ public enum View {
     let r = try Store.reading(db, lim, net: true, env: env)
     let now = nowMs()
     let q = try Store.queue(db)
-    func live(_ j: JSON) -> Bool { Store.alive(j["pid"]) || (j["state"].asString == "running" && Store.alive(j["childPid"])) }
-    let waiting = q["waiting"].array.filter { Store.alive($0["pid"]) }, running = q["running"].array.filter(live), finishing = q["finishing"].array.filter(live)
+    let waiting = q["waiting"].array.filter(Store.supervised), running = q["running"].array.filter(Store.supervised), finishing = q["finishing"].array.filter(Store.supervised)
     let estimates = Estimate.adjust(try Store.loadEstimates(db, types, limits), Estimate.slowdown(r["readings"], cap: limits["queue"]["maxSlowdown"].jsNum))
     let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
     let st: JSON = ["now": .number(now), "waiting": .array(waiting), "running": .array(running), "estimates": estimates, "decision": decision, "reading": r]

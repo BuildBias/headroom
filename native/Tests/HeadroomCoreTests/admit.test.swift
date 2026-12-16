@@ -22,7 +22,8 @@ final class JobIds {
   let minute: Double = 60_000
 
   func reading(_ freePercent: Double = 60, _ freeGB: Double = 50, _ cores: Double = 8) -> JSON {
-    ["memory": ["totalBytes": .number(8 * 1073741824), "freePercent": .number(freePercent)], "cpu": ["cores": .number(cores)], "disk": ["freeGB": .number(freeGB)]]
+    ["memory": ["totalBytes": .number(8 * 1073741824), "freePercent": .number(freePercent), "availableMB": .number(8192 * freePercent / 100), "floorMB": .number(8192 * 0.15)],
+     "cpu": ["cores": .number(cores)], "disk": ["freeGB": .number(freeGB)]]
   }
 
   func job(_ type: String, _ extra: JSON = .emptyObject) -> JSON {
@@ -33,7 +34,7 @@ final class JobIds {
   }
 
   func run(_ type: String, _ extra: JSON = .emptyObject) -> JSON {
-    var e: JSON = ["startedAt": .number(NOW - 600_000)]
+    var e: JSON = ["startedAt": .number(NOW - 30_000), "footMB": EST[type]["memMB"]]
     for (k, v) in extra.entries { e[k] = v }
     return job(type, e)
   }
@@ -70,23 +71,24 @@ final class JobIds {
     #expect(d["blocked"][k(h)] == "queue")
   }
 
-  @Test("rule 3: 1 heavy and 4 light jobs by default; a config can raise or lift the caps") func rule3() {
+  @Test("rule 3: no job-count caps by default; a config can set them, shown as your setting") func rule3() {
     let h = job("heavy")
-    let d = go(waiting: [h], running: [run("heavy")], reading: reading(80))
+    #expect(go(waiting: [h], running: [run("heavy")], reading: reading(80))["admit"] == ids([h]))
+    let one = Limits.mergeLimits(defaults, ["queue": ["maxHeavy": 1, "maxLight": 4]])
+    let h1 = job("heavy")
+    let d = go(waiting: [h1], running: [run("heavy")], reading: reading(80), limits: one)
     #expect(d["admit"] == [])
-    #expect(d["because"][k(h)] == "1 heavy job running, at most 1")
-    #expect(d["blocked"][k(h)] == "queue")
+    #expect(d["because"][k(h1)] == "1 heavy job running, at most 1 (your setting)")
+    #expect(d["blocked"][k(h1)] == "queue")
     let ls = [job("light"), job("light"), job("light"), job("light"), job("light")]
-    let d2 = go(waiting: ls)
+    let d2 = go(waiting: ls, limits: one)
     #expect(d2["admit"] == ids(Array(ls[0..<4])))
-    #expect(d2["because"][k(ls[4])] == "4 light jobs running, at most 4")
+    #expect(d2["because"][k(ls[4])] == "4 light jobs running, at most 4 (your setting)")
     let raised = Limits.mergeLimits(defaults, ["queue": ["maxHeavy": 3]])
-    #expect(go(waiting: [job("heavy")], running: [run("heavy"), run("heavy")], reading: reading(80), limits: raised)["admit"].array.count == 1)
     let h3 = job("heavy")
-    #expect(go(waiting: [h3], running: [run("heavy"), run("heavy"), run("heavy")], reading: reading(80), limits: raised)["because"][k(h3)] == "3 heavy jobs running, at most 3")
+    #expect(go(waiting: [h3], running: [run("heavy"), run("heavy"), run("heavy")], reading: reading(80), limits: raised)["because"][k(h3)] == "3 heavy jobs running, at most 3 (your setting)")
     let ls2 = [job("light"), job("light"), job("light"), job("light"), job("light")]
-    #expect(go(waiting: ls2, limits: open)["admit"] == ids(ls2))
-    #expect(go(waiting: [job("heavy")], running: [run("heavy"), run("heavy")], reading: reading(80), limits: open)["admit"].array.count == 1)
+    #expect(go(waiting: ls2)["admit"] == ids(ls2))
   }
 
   @Test("rule 3: heavy jobs that fit start together; the next waits for memory") func rule3Together() {
@@ -97,7 +99,7 @@ final class JobIds {
     #expect(d["blocked"][k(hs[3])] == "queue")
     #expect(d["need"][k(hs[3])] == ["resource": "memory", "needMB": 1500, "roomMB": 825, "afterMB": 5325])
     let fourth = job("heavy")
-    let ramping = (0..<3).map { _ in run("heavy", ["startedAt": .number(NOW - 10_000)]) }
+    let ramping = (0..<3).map { _ in run("heavy", ["startedAt": .number(NOW - 10_000), "footMB": nil]) }
     let d2 = go(waiting: [fourth], running: ramping, reading: reading(80), limits: open)
     #expect(d2["admit"] == [])
     #expect(d2["because"][k(fourth)] == "needs 1500 MB, room for 825 MB")
@@ -125,18 +127,71 @@ final class JobIds {
     #expect(go(waiting: [job("bench")], running: [run("light")])["admit"].array.count == 1)
   }
 
-  @Test("rule 4: memory room minus jobs still ramping up") func rule4() {
+  @Test("rule 4: memory room is available minus the floor minus what running jobs may still grow by") func rule4() {
     let h = job("heavy")
     #expect(go(waiting: [h], reading: reading(35))["admit"] == ids([h]))
-    let ramping = run("light", ["startedAt": .number(NOW - 10_000)])
     let l = job("heavy")
-    let d = go(waiting: [l], running: [ramping], reading: reading(35))
+    let d = go(waiting: [l], running: [run("light", ["footMB": nil])], reading: reading(35))
     #expect(d["admit"] == [])
     #expect(d["because"][k(l)] == "needs 1500 MB, room for 1238 MB")
-    let old = run("light", ["startedAt": .number(NOW - 100_000)])
-    #expect(go(waiting: [job("heavy")], running: [old], reading: reading(35))["admit"].array.count == 1)
+    #expect(d["free"]["chargesMB"] == 400)
+    #expect(go(waiting: [job("heavy")], running: [run("light", ["footMB": 400])], reading: reading(35))["admit"].array.count == 1)
+    #expect(go(waiting: [job("heavy")], running: [run("light", ["footMB": 900])], reading: reading(35))["admit"].array.count == 1)
+    let half = job("heavy")
+    #expect(go(waiting: [half], running: [run("light", ["footMB": 150])], reading: reading(35))["because"][k(half)] == "needs 1500 MB, room for 1388 MB")
     let ls = [job("light"), job("light"), job("light")]
     #expect(go(waiting: ls, reading: reading(25))["admit"] == ids(Array(ls[0..<2])))
+    let fallback: JSON = ["memory": ["totalBytes": .number(8 * 1073741824), "availableMB": 2910], "cpu": ["cores": 8], "disk": ["freeGB": 50]]
+    let f = job("heavy")
+    #expect(go(waiting: [f], running: [run("light", ["footMB": 400])], reading: fallback)["admit"] == ids([f]))
+    let f2 = job("heavy")
+    #expect(go(waiting: [f2], running: [run("light", ["footMB": 380])], reading: fallback)["because"][k(f2)] == "needs 1500 MB, room for 1497 MB")
+    #expect(go(waiting: [job("light")], reading: fallback)["free"]["floorMB"] == 1393)
+  }
+
+  @Test("while the Mac swaps, heavy work gets no memory room; light work still fits, and a heavy job may run alone") func swapping() {
+    var r = reading(80)
+    r["memory"]["swapping"] = true
+    let h = job("heavy"), l = job("light")
+    let d = go(waiting: [h, l], running: [run("light", ["footMB": nil])], reading: r)
+    #expect(d["because"][k(h)] == "needs 1500 MB, room for 0 MB, the Mac is swapping")
+    #expect(d["blocked"][k(h)] == "queue")
+    #expect(d["admit"] == ids([l]))
+    let alone = job("heavy")
+    #expect(go(waiting: [alone], reading: r)["because"][k(alone)].jsText.hasPrefix("alone: needs 1500 MB, room for 0 MB, the Mac is swapping"))
+  }
+
+  @Test("a running job that stops beating, stalls or passes the overdue line frees its slot; its standing says so") func released() {
+    let stalled = run("heavy", ["quietS": 150])
+    let b = job("bench")
+    let d = go(waiting: [b], running: [stalled])
+    #expect(d["admit"] == ids([b]))
+    #expect(d["running"][k(stalled)] == ["state": "stalled", "counted": false, "forS": 150])
+    #expect(Admit.standingText(d["running"][k(stalled)]) == "stalled 3m, slot freed")
+    let over = run("heavy", ["startedAt": .number(NOW - 1_900_000)])
+    let d2 = go(waiting: [job("bench")], running: [over])
+    #expect(d2["admit"].array.count == 1)
+    #expect(d2["running"][k(over)] == ["state": "overdue", "counted": false, "overS": 1300])
+    #expect(Admit.standingText(d2["running"][k(over)]) == "overdue by 21m40s, slot freed")
+    let stopped = run("heavy", ["heartbeat": .number(NOW - 30_000), "beatEvery": 2000])
+    let d3 = go(waiting: [job("bench")], running: [stopped])
+    #expect(d3["admit"].array.count == 1)
+    #expect(Admit.standingText(d3["running"][k(stopped)]) == "no heartbeat for 30s, slot freed")
+    let beating = run("heavy", ["heartbeat": .number(NOW - 13_000), "beatEvery": 2000])
+    let b4 = job("bench")
+    #expect(go(waiting: [b4], running: [beating])["because"][k(b4)] == "1 heavy job running, a bench runs alone")
+    let late = run("heavy", ["startedAt": .number(NOW - 700_000)])
+    let one = Limits.mergeLimits(defaults, ["queue": ["maxHeavy": 1]])
+    let w = job("heavy")
+    let d5 = Admit.decide(waiting: [w], running: [late], reading: reading(80), verdict: "go", estimates: EST, limits: one, now: NOW)
+    #expect(d5["running"][k(late)] == ["state": "late", "counted": true, "overS": 100, "leftS": 1100])
+    #expect(Admit.standingText(d5["running"][k(late)]) == "over its estimate by 1m40s")
+    #expect(Admit.expectedWait(w, waiting: [w], running: [late], estimates: EST, decision: d5, now: NOW) == 1100)
+    let gone = job("heavy", ["heartbeat": .number(NOW - 60_000), "beatEvery": 5000]), next = job("heavy")
+    let d6 = go(waiting: [gone, next], running: [run("heavy")], reading: reading(30))
+    #expect(d6["blocked"][k(gone)] == "stopped")
+    #expect(d6["because"][k(gone)] == "its headroom run has not checked in for 1m00s")
+    #expect(d6["because"][k(next)] != "behind an earlier heavy job")
   }
 
   @Test("rule 4: a job bigger than the room runs alone when nothing runs and the verdict is go") func rule4Alone() {
@@ -169,7 +224,7 @@ final class JobIds {
     #expect(d["admit"] == [])
     #expect(d["because"][k(j)] == "stuck: needs 60000 MB disk, 2000 MB above the stop floor even after Headroom jobs end")
     #expect(d["blocked"][k(b)] == "stuck")
-    let queued = job("disky"), r = run("disky", ["startedAt": .number(NOW - 600_000)])
+    let queued = job("disky"), r = run("disky")
     let d2 = go(waiting: [queued], running: [r], reading: reading(60, 64))
     #expect(d2["blocked"][k(queued)] == "mac")
     #expect(d2["need"][k(queued)] == ["resource": "disk", "needMB": 60000, "roomMB": 59000, "afterMB": 119000])
@@ -363,7 +418,7 @@ final class JobIds {
 
   func healthy(_ freeGB: Double = 50) -> JSON {
     [
-      "memory": ["totalBytes": 8589934592, "freePercent": 60, "pressureLevel": 1, "swapUsedMB": 100, "swapTotalMB": 1024],
+      "memory": ["totalBytes": 8589934592, "freePercent": 60, "availableMB": 4915, "pressureLevel": 1, "swapUsedMB": 100, "swapTotalMB": 1024],
       "cpu": ["cores": 8, "load": [2, 2, 2], "perCore": 0.25],
       "disk": ["freeGB": .number(freeGB)],
       "battery": ["present": false],
@@ -460,7 +515,7 @@ final class JobIds {
     #expect(d["admit"] == [])
     #expect(d["because"][k(l2)].jsText.hasPrefix("a heavy big job has waited 15m for its turn"))
     #expect(d["because"][k(h2)] == "behind an earlier heavy job")
-    let ramp = run("light", ["startedAt": .number(NOW - 10_000)])
+    let ramp = run("light", ["startedAt": .number(NOW - 10_000), "footMB": nil])
     let q2 = job("big", ["queueWaitedS": 900])
     #expect(go(waiting: [q2], running: [ramp], reading: reading(46))["blocked"][k(q2)] == "queue")
   }

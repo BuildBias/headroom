@@ -3,7 +3,7 @@ import Foundation
 public enum Limits {
   public static let RECENT: JSON = ["main": 8, "sub": 5, "hours": 2]
   public static let HOLDERS: JSON = ["top": 3]
-  public static let MEMORY_HISTORY: JSON = ["keepDays": 14, "gapSeconds": 120]
+  public static let MEMORY_HISTORY: JSON = ["keepDays": 14, "gapSeconds": 120, "floorPercentile": 90, "floorFallbackPercent": 17]
   public static let SHADOW: JSON = [
     "keepDays": 14,
     "lookupSeconds": 60,
@@ -22,7 +22,7 @@ public enum Limits {
       "cpuSpeedLimit": 100, "diskFallGBper10min": 1,
     ],
     "queue": [
-      "maxHeavy": 1, "maxLight": 4, "reserveFreePercent": 15, "rampSeconds": 90, "pollSeconds": 5, "statusEverySeconds": 30, "readingMaxAgeSeconds": 5,
+      "maxHeavy": nil, "maxLight": nil, "reserveFreePercent": 0, "pollSeconds": 5, "statusEverySeconds": 30, "readingMaxAgeSeconds": 5,
       "historyEverySeconds": 30, "historyKeepHours": 24, "sampleSeconds": 2, "measuredLastRuns": 50, "calmLoadPerCore": 1.5, "maxSlowdown": 5,
       "ownTmp": true, "stallSeconds": 120, "overdueFactor": 3, "overdueMinSeconds": 300, "heavyPatienceSeconds": 300, "duSeconds": 4, "walkMaxEntries": 200000, "walkSeconds": 3,
       "tmpKeepHours": 24, "stopGraceSeconds": 10, "instantFailSeconds": 5, "instantFailWindowMinutes": 15,

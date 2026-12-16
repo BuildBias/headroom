@@ -49,7 +49,7 @@ import Testing
     try writeText(file, #"{"queue":{"maxHeavy":2},"hold":{"batteryPercent":40},"watch":["a","",3,"b"],"types":{"verify":{"heavy":true}}}"#)
     let l = Limits.loadLimits(file)
     #expect(l.keys == ["stop", "hold", "light", "queue", "watch", "types"])
-    #expect(l.queue.maxHeavy == 2 && l.queue.maxLight == 4 && l.hold.batteryPercent == 40)
+    #expect(l.queue.maxHeavy == 2 && l.queue.maxLight.isNull && l.hold.batteryPercent == 40)
     #expect(l.watch == ["a", "b"])
     #expect(l.types.verify.heavy == true)
     #expect(Limits.mergeLimits(Limits.defaults, ["watch": "x"]).watch == [])
@@ -60,7 +60,7 @@ import Testing
   }
 
   @Test("defaults equal Node's") func defaults() {
-    let node = #"{"stop":{"batteryPercent":20,"batteryMinutes":30,"diskFreeGB":5,"memoryFreePercent":10,"pressureLevel":4,"cpuSpeedLimit":70,"diskMinutesToFloor":10},"hold":{"batteryPercent":null},"light":{"diskFreeGB":15,"memoryFreePercent":25,"swapUsedMB":4096,"pressureLevel":2,"loadPerCore":1,"overbookedPerCore":3,"load5PerCore":4,"cpuSpeedLimit":100,"diskFallGBper10min":1},"queue":{"maxHeavy":1,"maxLight":4,"reserveFreePercent":15,"rampSeconds":90,"pollSeconds":5,"statusEverySeconds":30,"readingMaxAgeSeconds":5,"historyEverySeconds":30,"historyKeepHours":24,"sampleSeconds":2,"measuredLastRuns":50,"calmLoadPerCore":1.5,"maxSlowdown":5,"ownTmp":true,"stallSeconds":120,"overdueFactor":3,"overdueMinSeconds":300,"heavyPatienceSeconds":300,"duSeconds":4,"walkMaxEntries":200000,"walkSeconds":3,"tmpKeepHours":24,"stopGraceSeconds":10,"instantFailSeconds":5,"instantFailWindowMinutes":15},"watch":[],"types":{}}"#
+    let node = #"{"stop":{"batteryPercent":20,"batteryMinutes":30,"diskFreeGB":5,"memoryFreePercent":10,"pressureLevel":4,"cpuSpeedLimit":70,"diskMinutesToFloor":10},"hold":{"batteryPercent":null},"light":{"diskFreeGB":15,"memoryFreePercent":25,"swapUsedMB":4096,"pressureLevel":2,"loadPerCore":1,"overbookedPerCore":3,"load5PerCore":4,"cpuSpeedLimit":100,"diskFallGBper10min":1},"queue":{"maxHeavy":null,"maxLight":null,"reserveFreePercent":0,"pollSeconds":5,"statusEverySeconds":30,"readingMaxAgeSeconds":5,"historyEverySeconds":30,"historyKeepHours":24,"sampleSeconds":2,"measuredLastRuns":50,"calmLoadPerCore":1.5,"maxSlowdown":5,"ownTmp":true,"stallSeconds":120,"overdueFactor":3,"overdueMinSeconds":300,"heavyPatienceSeconds":300,"duSeconds":4,"walkMaxEntries":200000,"walkSeconds":3,"tmpKeepHours":24,"stopGraceSeconds":10,"instantFailSeconds":5,"instantFailWindowMinutes":15},"watch":[],"types":{}}"#
     #expect(Limits.defaults.stringify() == node)
     #expect(Limits.SHADOW.stringify() == #"{"keepDays":14,"lookupSeconds":60,"variants":[{"name":"measured","estimate":"measured"},{"name":"median","estimate":"median"},{"name":"reserve0","queue":{"reserveFreePercent":0}}]}"#)
   }

@@ -16,7 +16,8 @@ enum StatusCommand {
       let swapUsed: JSON = m["swapUsedMB"].truthy ? .number(jsRound(m["swapUsedMB"].jsNum)) : m["swapUsedMB"]
       let swapTotal: JSON = m["swapTotalMB"].truthy ? .number(jsRound(m["swapTotalMB"].jsNum)) : m["swapTotalMB"]
       let pressure = m["pressureLevel"].asDouble.flatMap { PRESSURE[$0] } ?? q(m["pressureLevel"])
-      return "\(gb(m["totalBytes"])) GB, \(q(m["freePercent"]))% free, pressure \(pressure), swap \(q(swapUsed))/\(q(swapTotal)) MB"
+      let avail = m["availableMB"].isNull ? "" : ", \(Format.size(m["availableMB"])) available, floor \(Format.size(m["floorMB"]))\(m["swapping"].truthy ? ", swapping" : "")"
+      return "\(gb(m["totalBytes"])) GB, \(q(m["freePercent"]))% free\(avail), pressure \(pressure), swap \(q(swapUsed))/\(q(swapTotal)) MB"
     }),
     ("cpu", { c in "\(c["cores"]) cores (\(q(c["performanceCores"]))P+\(q(c["efficiencyCores"]))E), load \(c["load"].array.map(\.jsText).joined(separator: " ")), \(c["perCore"]) per core" }),
     ("disk", { d in "\(d["freeGB"]) GB free of \(gb(d["totalBytes"])) GB, \(d["usedPercent"])% used" }),

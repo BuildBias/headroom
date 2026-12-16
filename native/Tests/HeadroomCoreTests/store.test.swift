@@ -6,10 +6,10 @@ import Testing
   static let NODE_SCHEMA = #"""
 cmdpeaks:id TEXT*,session TEXT,peak_mb REAL,peak_cpu REAL,seen_at INTEGER!,headroom INTEGER
 hints:id INTEGER*,session TEXT,key TEXT!,description TEXT!,at INTEGER!
-jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL
+jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL
 latest:id INTEGER*,at INTEGER!,claimed INTEGER,data TEXT
-ledger:id INTEGER*,type TEXT!,label TEXT,project TEXT,session TEXT,cmd TEXT,forced INTEGER!,status TEXT!,waited_s REAL,duration_s REAL,peak_mb REAL,cpu_s REAL,disk_mb REAL,exit_code INTEGER,started_at TEXT,ended_at TEXT,disk_peak_mb REAL,disk_peak_swap_mb REAL,swap_grew_mb REAL,tmp_left_mb REAL,tmp_files INTEGER,tmp_at_least INTEGER,tmp_state TEXT,tmp_path TEXT,cwd_grew_mb REAL,watch_grew TEXT,load_start REAL,load_avg REAL,cores_used REAL,quiet_max_s REAL,signal TEXT,pgid INTEGER,est_minutes REAL,est_mem_mb REAL,est_basis TEXT,measure_ms TEXT,left_alive INTEGER,left_procs TEXT,overdue INTEGER,stopped_by TEXT,instant_fail INTEGER,job_id INTEGER,job_arrived_at INTEGER
-memhist:at INTEGER*,free_pct REAL,swap_mb REAL,swapouts INTEGER,pageouts INTEGER,pressure INTEGER
+ledger:id INTEGER*,type TEXT!,label TEXT,project TEXT,session TEXT,cmd TEXT,forced INTEGER!,status TEXT!,waited_s REAL,duration_s REAL,peak_mb REAL,cpu_s REAL,disk_mb REAL,exit_code INTEGER,started_at TEXT,ended_at TEXT,disk_peak_mb REAL,disk_peak_swap_mb REAL,swap_grew_mb REAL,tmp_left_mb REAL,tmp_files INTEGER,tmp_at_least INTEGER,tmp_state TEXT,tmp_path TEXT,cwd_grew_mb REAL,watch_grew TEXT,load_start REAL,load_avg REAL,cores_used REAL,quiet_max_s REAL,signal TEXT,pgid INTEGER,est_minutes REAL,est_mem_mb REAL,est_basis TEXT,measure_ms TEXT,left_alive INTEGER,left_procs TEXT,overdue INTEGER,stopped_by TEXT,instant_fail INTEGER,job_id INTEGER,job_arrived_at INTEGER,mem_basis TEXT
+memhist:at INTEGER*,free_pct REAL,swap_mb REAL,swapouts INTEGER,pageouts INTEGER,pressure INTEGER,avail_mb REAL,onset_mb REAL
 notes:id INTEGER*,project TEXT,session TEXT,text TEXT!,created_at INTEGER!,expires_at INTEGER!
 readings:at INTEGER*,free_gb REAL,memory_free REAL,verdict TEXT,reasons TEXT,load_per_core REAL
 shadow:job_id INTEGER!*,arrived_at INTEGER!*,variant TEXT!*,at INTEGER!,room_mb REAL,est_mb REAL,real_est_mb REAL,type TEXT,project TEXT,kind TEXT
@@ -43,7 +43,12 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
         "queueWaitedS": 0,
         "tmpDir": null,
         "childPid": null,
-        "peakMB": null
+        "peakMB": null,
+        "footMB": null,
+        "pidStart": null,
+        "childStart": null,
+        "beatEvery": null,
+        "beatGap": null
       }
     ],
     "running": [
@@ -66,7 +71,12 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
         "queueWaitedS": 3.5,
         "tmpDir": "/tmp/h/x",
         "childPid": 1,
-        "peakMB": 512.5
+        "peakMB": 512.5,
+        "footMB": null,
+        "pidStart": null,
+        "childStart": null,
+        "beatEvery": null,
+        "beatGap": null
       },
       {
         "id": 3,
@@ -87,7 +97,12 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
         "queueWaitedS": 0,
         "tmpDir": "/tmp/h/y",
         "childPid": 2147484,
-        "peakMB": 100
+        "peakMB": 100,
+        "footMB": null,
+        "pidStart": null,
+        "childStart": null,
+        "beatEvery": null,
+        "beatGap": null
       }
     ],
     "finishing": [
@@ -110,7 +125,12 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
         "queueWaitedS": 0,
         "tmpDir": null,
         "childPid": null,
-        "peakMB": null
+        "peakMB": null,
+        "footMB": null,
+        "pidStart": null,
+        "childStart": null,
+        "beatEvery": null,
+        "beatGap": null
       }
     ]
   },
@@ -525,6 +545,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
               "type": "cargo-x",
               "durationS": 5,
               "peakMB": 10,
+              "memBasis": null,
               "cpuS": 1,
               "diskPeakMB": null,
               "diskPeakSwapMB": null,
@@ -544,6 +565,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
               "type": "test-suite",
               "durationS": 90,
               "peakMB": 1200,
+              "memBasis": null,
               "cpuS": 300,
               "diskPeakMB": null,
               "diskPeakSwapMB": null,
@@ -559,6 +581,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
               "type": "test-suite",
               "durationS": 30,
               "peakMB": 700,
+              "memBasis": null,
               "cpuS": 15,
               "diskPeakMB": null,
               "diskPeakSwapMB": null,
@@ -568,6 +591,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
               "type": "test-suite",
               "durationS": 60,
               "peakMB": 900.5,
+              "memBasis": null,
               "cpuS": 120,
               "diskPeakMB": 300,
               "diskPeakSwapMB": 100,
@@ -766,7 +790,11 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
         "swapUsedMB": 5000.5,
         "swapTotalMB": 6144,
         "swapouts": 10,
-        "pageouts": 20
+        "pageouts": 20,
+        "floorMB": 1393,
+        "floorBasis": "17% of memory, no swap onset yet",
+        "swapping": false,
+        "swapWindowS": 10
       },
       "cpu": {
         "cores": 8,
@@ -1035,6 +1063,73 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     try db.exec("BEGIN IMMEDIATE")
     #expect(throws: SQLiteError.self) { try other.exec("BEGIN IMMEDIATE") }
     try db.exec("COMMIT")
+  }
+
+  @Test("sweep: a row is its job only while its supervisor pid has the same start time; rows without one fall back to the pid") func sweepIdentity() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir)
+    let me = Double(getpid()), start = Native.startTime(getpid())!, T = nowMs()
+    let ins = "INSERT INTO jobs (id, state, type, heavy, pid, pid_start, arrived_at, started_at, heartbeat) VALUES (?, ?, 'test-suite', 1, ?, ?, ?, ?, ?)"
+    try db.prepare(ins).run(1, "running", .number(me), .number(start), .number(T), .number(T), .number(T))
+    try db.prepare(ins).run(2, "running", .number(me), .number(start - 5000), .number(T), .number(T), .number(T))
+    try db.prepare(ins).run(3, "waiting", .number(me), .number(start + 1), .number(T), nil, .number(T))
+    try db.prepare(ins).run(4, "running", .number(me), nil, .number(T), .number(T), .number(T))
+    try db.prepare(ins).run(5, "finishing", 2147483, .number(start), .number(T), .number(T), .number(T))
+    #expect(try Store.sweep(db, T + 1000) == [2, 3, 5])
+    #expect(try db.prepare("SELECT status, job_id FROM ledger ORDER BY id").all() == [["status": "lost", "job_id": 2], ["status": "lost", "job_id": 5]])
+    let q = try Store.queue(db)
+    #expect(q["running"].array.map { [$0["id"], $0["orphan"]] } == [[1, false], [4, false]])
+    #expect(Native.startTime(2147483) == nil)
+    #expect((Native.footprint(getpid()) ?? 0) > 1_000_000)
+    #expect(Native.memory()["availableMB"].jsNum > 0 && Native.memory()["compressedMB"].isNumber)
+  }
+
+  @Test("beats: the job's gap between beats is measured; a beat after it went stale does not widen it") func beats() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir)
+    let T = 1800000000000.0
+    try db.prepare("INSERT INTO jobs (id, state, type, heavy, pid, arrived_at, heartbeat) VALUES (1, 'running', 'x', 1, 1, ?, ?)").run(.number(T), .number(T))
+    func row() throws -> JSON { Store.asJob(try db.prepare("SELECT * FROM jobs").get()!) }
+    #expect(Store.beatAge(try row(), T + 1_000_000) == nil)
+    try Store.beat(db, 1, T + 2100, every: 2000)
+    #expect([try row()["beatGap"], try row()["beatEvery"]] == [2100, 2000])
+    try Store.beat(db, 1, T + 4000, every: 2000)
+    #expect(try row()["beatGap"] == 2100)
+    try Store.beat(db, 1, T + 60000, every: 2000, ", peak_mb = ?", [7])
+    #expect([try row()["beatGap"], try row()["peakMB"]] == [2100, 7])
+    #expect(Store.beatLimit(try row()) == 14000)
+    #expect(Store.beatAge(try row(), T + 73000) == nil)
+    #expect(Store.beatAge(try row(), T + 75000) == 15)
+  }
+
+  @Test("memory history: onsets mark where swapouts started rising; the floor is their p90, else 17% of memory; swapouts in the window mean swapping") func memoryFloor() throws {
+    func r(_ at: Double, _ so: Double?, _ avail: Double? = nil) -> JSON { ["at": .number(at), "swapouts": JSON(so), "avail_mb": JSON(avail)] }
+    #expect(Shadow.onsetMB([r(0, 10, 900), r(5000, 12)]) == 900)
+    #expect(Shadow.onsetMB([r(0, 8, 950), r(5000, 10, 900), r(10000, 12)]) == .null)
+    #expect(Shadow.onsetMB([r(0, 10, 950), r(5000, 10, 900), r(10000, 12)]) == 900)
+    #expect(Shadow.onsetMB([r(0, 10, 900), r(200_000, 12)]) == .null)
+    #expect(Shadow.onsetMB([r(0, 10, 900), r(5000, 10)]) == .null)
+    #expect(Shadow.onsetMB([r(0, 10), r(5000, 12)]) == .null)
+    let m: JSON = ["totalBytes": 8589934592, "availableMB": 1500, "swapouts": 12]
+    let none = Shadow.withFloor(m, [], .null, 10)
+    #expect([none["floorMB"], none["floorBasis"], none["swapping"]] == [1393, "17% of memory, no swap onset yet", false])
+    let some = Shadow.withFloor(m, [1000, 1100, 900], 12, 10)
+    #expect([some["floorMB"], some["floorBasis"], some["swapping"]] == [1100, "p90 of 3 swap onsets", false])
+    #expect(Shadow.withFloor(m, [], 11, 10)["swapping"] == true)
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir)
+    let T = nowMs()
+    try Store.saveMemory(db, T - 20000, ["availableMB": 1300, "swapouts": 100])
+    try Store.saveMemory(db, T - 15000, ["availableMB": 1200, "swapouts": 100])
+    try Store.saveMemory(db, T - 10000, ["availableMB": 1100, "swapouts": 105])
+    try Store.saveMemory(db, T - 5000, ["availableMB": 1000, "swapouts": 109])
+    #expect(try db.prepare("SELECT onset_mb FROM memhist ORDER BY at").all().map { $0["onset_mb"] } == [.null, .null, 1200, .null])
+    let f = try Store.memoryFacts(db, ["totalBytes": 8589934592, "availableMB": 1000, "swapouts": 109], Limits.defaults, T)
+    #expect([f["floorMB"], f["swapping"], f["swapWindowS"]] == [1200, true, 10])
+    #expect(try Store.memoryFacts(db, ["totalBytes": 8589934592, "swapouts": 109], Limits.defaults, T + 30000)["swapping"] == false)
   }
 
   @Test("alive like process.kill(pid, 0)") func alive() {

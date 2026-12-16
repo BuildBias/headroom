@@ -130,7 +130,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
       ["pid": 7601, "ppid": 7600, "ageS": 1000, "cpuS": 0, "pcpu": 0, "rssMB": 2, "name": "git"],
     ]
     let fake: JSON = ["readings": [
-      "memory": ["totalBytes": 17179869184, "freePercent": 60, "pressureLevel": 1, "swapUsedMB": 0, "swapTotalMB": 0],
+      "memory": ["totalBytes": 17179869184, "freePercent": 60, "availableMB": 9830, "pressureLevel": 1, "swapUsedMB": 0, "swapTotalMB": 0],
       "cpu": ["cores": 8, "load": [1, 1, 1], "perCore": 0.12], "disk": ["freeGB": 200, "totalBytes": 500000000000, "freeBytes": 200000000000, "usedPercent": 60],
       "agentProcs": procs,
     ]]

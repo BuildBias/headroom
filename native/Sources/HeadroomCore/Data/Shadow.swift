@@ -149,10 +149,8 @@ public enum Shadow {
   }
 
   public static func roomAt(_ id: JSON, _ vd: VariantDecision, _ ctx: Ctx) -> JSON {
-    let m = ctx.reading["memory"]
-    if m["freePercent"].isNull || !m["totalBytes"].truthy { return .null }
-    var room = (m["totalBytes"].jsNum / MB) * (m["freePercent"].jsNum - vd.limits["queue"]["reserveFreePercent"].jsNum) / 100
-    for j in ctx.running where ctx.now - j["startedAt"].jsNum < vd.limits["queue"]["rampSeconds"].jsNum * 1000 { room -= vd.memOf(j) }
+    guard var room = Admit.baseRoom(ctx.reading["memory"], vd.limits["queue"]) else { return .null }
+    for j in ctx.running where vd.decision["running"][j["id"].jsText]["counted"].truthy { room -= Admit.charge(j, vd.memOf(j)) }
     for a in vd.decision["admit"].array {
       if a.jsNum == id.jsNum { break }
       room -= vd.memOf(ctx.waiting.first { $0["id"].jsNum == a.jsNum } ?? .null)
@@ -219,6 +217,32 @@ public enum Shadow {
       "maxPressure": vals("pressure").isEmpty ? .null : .number(vals("pressure").max()!),
       "swapGrewMB": round1(delta("swap_mb")), "swapouts": so == nil || so! < 0 ? .null : .number(so!),
     ]
+  }
+
+  public static func onsetMB(_ rows: [JSON], _ gapMs: Double = Limits.MEMORY_HISTORY["gapSeconds"].jsNum * 1000) -> JSON {
+    func grows(_ a: JSON, _ b: JSON) -> Bool? {
+      guard b["at"].jsNum - a["at"].jsNum <= gapMs, !a["swapouts"].isNull, !b["swapouts"].isNull, b["swapouts"].jsNum >= a["swapouts"].jsNum else { return nil }
+      return b["swapouts"].jsNum > a["swapouts"].jsNum
+    }
+    let n = rows.count
+    guard n >= 2, grows(rows[n - 2], rows[n - 1]) == true, !rows[n - 2]["avail_mb"].isNull else { return .null }
+    if n >= 3 && grows(rows[n - 3], rows[n - 2]) == true { return .null }
+    return rows[n - 2]["avail_mb"]
+  }
+
+  public static func withFloor(_ m: JSON, _ onsets: [JSON], _ since: JSON, _ windowS: Double) -> JSON {
+    var x = m
+    let h = Limits.MEMORY_HISTORY, p = Estimate.percentile(onsets, h["floorPercentile"].jsNum)
+    if p.isNull {
+      x["floorMB"] = m["totalBytes"].asDouble.map { .number(jsRound($0 / MB * h["floorFallbackPercent"].jsNum / 100)) } ?? .null
+      x["floorBasis"] = .string("\(h["floorFallbackPercent"])% of memory, no swap onset yet")
+    } else {
+      x["floorMB"] = .number(jsRound(p.jsNum))
+      x["floorBasis"] = .string("p\(h["floorPercentile"]) of \(Format.plural(Double(onsets.count), "swap onset"))")
+    }
+    x["swapping"] = .bool(!since.isNull && !m["swapouts"].isNull && m["swapouts"].jsNum > since.jsNum)
+    x["swapWindowS"] = .number(windowS)
+    return x
   }
 
   public static func swapOnsets(_ rows: [JSON], _ gapMs: Double = Limits.MEMORY_HISTORY["gapSeconds"].jsNum * 1000) -> JSON {

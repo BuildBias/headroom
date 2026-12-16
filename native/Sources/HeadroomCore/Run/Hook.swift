@@ -148,7 +148,8 @@ public enum Hook {
         : w == nil ? "unknown (\(blocked == "mac" ? "held by the Mac's state: " : "")\(undef(decision["because"]["-1"])))"
         : "about \(Format.span(w))"
     }
-    let busy = running.map { Format.who($0, "\(Format.span(Admit.remaining($0, estimates, now))) left") }.joined(separator: ", ")
+    let standing = Admit.decide(running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)["running"]
+    let busy = running.map { Format.who($0, Admit.standingText(standing[$0["id"].jsText])) }.joined(separator: ", ")
     let queued = waiting.isEmpty ? "" : " (\(waiting.prefix(3).map { Format.who($0) }.joined(separator: ", "))\(waiting.count > 3 ? " and more" : ""))"
     var notes: [String] = [], instant: [JSON] = []
     do {

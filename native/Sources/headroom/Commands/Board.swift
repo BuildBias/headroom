@@ -19,10 +19,8 @@ enum BoardCommand {
     func label(_ j: JSON) -> String { j["label"].truthy ? "\(j["label"])  " : "" }
     func proj(_ j: JSON) -> String { j["project"].isNull ? "?" : j["project"].jsText }
     for j in b["running"].array {
-      let state = j["overdue"].truthy
-        ? "overdue: \(Format.span(j["elapsedS"])), usual \(Format.roughSpan(j["usualS"]))\(j["usualIsGuess"].truthy ? " (usual is a guess)" : ""), it may be stuck in a loop"
-        : "\(Format.span(j["elapsedS"])) elapsed, about \(Format.span(j["remainingS"])) left"
-      let quiet = j["quietSeconds"].truthy ? "  quiet for \(Format.roughSpan(j["quietSeconds"]))" : ""
+      let state = "\(Format.span(j["elapsedS"])) elapsed, \(j["standingText"].truthy ? j["standingText"].jsText : "about \(Format.span(j["remainingS"])) left")"
+      let quiet = j["quietSeconds"].truthy && j["standing"].asString != "stalled" ? "  quiet for \(Format.roughSpan(j["quietSeconds"]))" : ""
       lines.append(row("running", "\(label(j))\(j["type"])  \(proj(j))  \(sid(j["session"]))  \(state)\(quiet)\(j["orphan"].truthy ? "  (headroom run gone, command still running)" : "")\(j["forced"].truthy ? "  forced" : "")"))
     }
     if b["running"].array.isEmpty { lines.append(row("running", "none")) }

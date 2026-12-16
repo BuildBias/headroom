@@ -23,6 +23,11 @@ public enum Native {
     return kr == KERN_SUCCESS ? stats : nil
   }
 
+  static func pageMB() -> Double? {
+    var size: vm_size_t = 0
+    return host_page_size(mach_host_self(), &size) == KERN_SUCCESS && size > 0 ? Double(size) / 1048576 : nil
+  }
+
   public static func memory() -> JSON {
     var swapUsed: JSON = .null, swapTotal: JSON = .null
     var sw = xsw_usage()
@@ -31,16 +36,37 @@ public enum Native {
       swapTotal = .number(roundTo(Double(sw.xsu_total) / 1048576, 2))
       swapUsed = .number(roundTo(Double(sw.xsu_used) / 1048576, 2))
     }
-    let v = vmStats()
+    let v = vmStats(), page = pageMB()
+    func mb(_ pages: (vm_statistics64) -> UInt64) -> JSON {
+      guard let v, let page else { return .null }
+      return .number(roundTo(Double(pages(v)) * page, 1))
+    }
     return [
       "totalBytes": JSON(sysctlNum("hw.memsize")),
       "freePercent": JSON(sysctlNum("kern.memorystatus_level")),
+      "availableMB": mb { UInt64($0.free_count) + UInt64($0.external_page_count) + UInt64($0.purgeable_count) },
+      "compressedMB": mb { UInt64($0.compressor_page_count) },
       "pressureLevel": JSON(sysctlNum("kern.memorystatus_vm_pressure_level")),
       "swapUsedMB": swapUsed,
       "swapTotalMB": swapTotal,
       "swapouts": JSON(v.map { Int64($0.swapouts) }),
       "pageouts": JSON(v.map { Int64($0.pageouts) }),
     ]
+  }
+
+  public static func startTime(_ pid: pid_t) -> Double? {
+    var bsd = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size else { return nil }
+    return Double(bsd.pbi_start_tvsec) * 1000 + Double(bsd.pbi_start_tvusec) / 1000
+  }
+
+  public static func footprint(_ pid: pid_t) -> Double? {
+    var ri = rusage_info_v2()
+    let rc = withUnsafeMutablePointer(to: &ri) { p in
+      p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V2, $0) }
+    }
+    return rc == 0 ? Double(ri.ri_phys_footprint) : nil
   }
 
   public static func cpu() -> JSON {

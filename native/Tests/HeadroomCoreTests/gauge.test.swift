@@ -6,7 +6,7 @@ import HeadroomCore
 
   func healthy() -> JSON {
     [
-      "memory": ["totalBytes": 8589934592, "freePercent": 60, "pressureLevel": 1, "swapUsedMB": 100, "swapTotalMB": 1024],
+      "memory": ["totalBytes": 8589934592, "freePercent": 60, "availableMB": 4915, "pressureLevel": 1, "swapUsedMB": 100, "swapTotalMB": 1024],
       "cpu": ["cores": 8, "performanceCores": 4, "efficiencyCores": 4, "load": [2, 2, 2], "perCore": 0.25],
       "disk": ["freeBytes": 50e9, "totalBytes": 245e9, "freeGB": 50, "usedPercent": 80],
       "battery": ["present": true, "percent": 90, "state": "discharging", "source": "Battery Power", "minutesRemaining": 300],

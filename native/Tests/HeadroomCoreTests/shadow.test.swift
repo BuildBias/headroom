@@ -20,7 +20,7 @@ fileprivate let EST: JSON = [
 ]
 
 fileprivate func reading(_ freePercent: Double) -> JSON {
-  ["memory": ["totalBytes": .number(8000 * MB), "freePercent": .number(freePercent)], "cpu": ["cores": 8], "disk": ["freeGB": 50]]
+  ["memory": ["totalBytes": .number(8000 * MB), "freePercent": .number(freePercent), "availableMB": .number(80 * freePercent), "floorMB": 0], "cpu": ["cores": 8], "disk": ["freeGB": 50]]
 }
 
 fileprivate func job(_ id: Double, _ type: String, _ extra: JSON = .emptyObject) -> JSON {
@@ -28,6 +28,8 @@ fileprivate func job(_ id: Double, _ type: String, _ extra: JSON = .emptyObject)
   for (k, v) in extra.entries { j[k] = v }
   return j
 }
+
+fileprivate let LIM = Limits.mergeLimits(Limits.defaults, ["queue": ["reserveFreePercent": 15]])
 
 fileprivate let LOOK = Shadow.Lookup(medians: ["suite/code": 900], failed: ["xcode/ios": 2126], outside: ["Build iOS": 1800])
 
@@ -45,7 +47,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
   @Test("shadow variants never change the real admit, because, blocked or need")
   func neverChanges() {
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"]), job(2, "suite"), job(3, "light")]
-    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(40), verdict: "light", estimates: EST, limits: Limits.defaults, now: NOW)
+    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(40), verdict: "light", estimates: EST, limits: LIM, now: NOW)
     let real = decide(ctx)
     ctx.decision = real
     ctx.look = LOOK
@@ -60,7 +62,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
   @Test("shadow records what each variant would admit while memory holds the job")
   func records() {
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"])]
-    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: Limits.defaults, now: NOW, look: LOOK)
+    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
     let real = decide(ctx)
     #expect(real["blocked"]["1"] == "stuck")
     ctx.decision = real
@@ -71,7 +73,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     ])
     var ctx2 = ctx
     ctx2.waiting = [job(2, "suite")]
-    ctx2.running = [job(9, "light", ["startedAt": .number(NOW - 600000)])]
+    ctx2.running = [job(9, "light", ["startedAt": .number(NOW - 30000), "footMB": 400])]
     ctx2.reading = reading(31)
     let d2 = decide(ctx2)
     #expect(d2["blocked"]["2"] == "queue")
@@ -86,7 +88,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     let d = try Store.open(dir + "/once")
     defer { d.close() }
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"])]
-    let ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: Limits.defaults, now: NOW, look: LOOK)
+    let ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
     for i in 0..<5 {
       var c = ctx
       c.now = NOW + Double(i) * 5000
@@ -111,7 +113,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let d = try Store.open(dir + "/idle")
     defer { d.close() }
-    var ctx = Shadow.Ctx(waiting: [job(1, "light")], reading: reading(60), verdict: "go", estimates: EST, limits: Limits.defaults, now: NOW)
+    var ctx = Shadow.Ctx(waiting: [job(1, "light")], reading: reading(60), verdict: "go", estimates: EST, limits: LIM, now: NOW)
     ctx.decision = decide(ctx)
     #expect(try Shadow.shadowStep(d, ctx) == 0)
   }

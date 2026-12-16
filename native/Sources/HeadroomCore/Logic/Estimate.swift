@@ -50,8 +50,10 @@ public enum Estimate {
       let d = r["durationS"].asDouble ?? .nan
       return d > 0 ? .number(r["cpuS"].jsNum / d) : 0
     }
+    let footprint = runs.filter { $0["memBasis"].asString == "footprint" }
+    let mem = footprint.isEmpty ? runs : footprint
     var e: JSON = [
-      "memMB": .number(round(top(runs.map { $0["peakMB"] }, n).asDouble ?? type.memMB)),
+      "memMB": .number(round(top(mem.map { $0["peakMB"] }, mem.count).asDouble ?? type.memMB)),
       "cpu": .number(max(1, round(median(cpuShares).asDouble ?? 1, 1))),
       "minutes": .number(round(median((quiet.isEmpty ? runs : quiet).map { $0["durationS"] }).jsNum / 60, 2)),
       "diskMB": disk.isNull ? .number(type.diskMB) : .number(round(disk.asDouble!)),

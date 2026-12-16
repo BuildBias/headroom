@@ -152,14 +152,20 @@ public enum Run {
   }
 
   public static func treeUsage(_ rows: [PsRow], _ root: Double?, _ seen: PidMap<Double>, _ members: Members) -> (rssMB: Double, cpuS: Double) {
+    let u = treeUsage(rows, root, seen, members, foot: { _ in nil })
+    return (u.rssMB, u.cpuS)
+  }
+
+  public static func treeUsage(_ rows: [PsRow], _ root: Double?, _ seen: PidMap<Double>, _ members: Members, foot: (Double) -> Double?) -> (rssMB: Double, cpuS: Double, footMB: Double) {
     let t = tree(rows, root, members)
-    var rss = 0.0
+    var rss = 0.0, kept = 0.0
     for r in rows where t.contains(r.pid) {
       rss += r.rss
+      kept += foot(r.pid).map { $0 / 1024 } ?? r.rss
       if !members.map.has(r.pid) { members.map.set(r.pid, r.start) }
       seen.set(r.pid, Swift.max(seen[r.pid] ?? 0, r.cpu))
     }
-    return (jsRound(rss / 1024), jsRound(seen.values.reduce(0, +) * 100) / 100)
+    return (jsRound(rss / 1024), jsRound(seen.values.reduce(0, +) * 100) / 100, jsRound(kept / 1024))
   }
 
   public static func treeUsage(_ psText: String, _ root: Double?, _ seen: PidMap<Double> = PidMap(), _ members: Members = Members(), _ now: Double = nowMs()) -> JSON {
@@ -218,7 +224,10 @@ public enum Run {
     if blocked == "mac" { return "held by the Mac's state, not by other jobs" }
     if blocked == "stuck" { return "stuck, too big even after Headroom jobs end" }
     let ahead = jsSort(ctx["waiting"].array, Admit.inLine).filter { $0["id"] != job["id"] && Admit.inLine($0, job) < 0 }
-    let parts = ctx["running"].array.map { "running \(Format.who($0, "about \(Format.span(Admit.remaining($0, estimates, now))) left"))" } + ahead.map { "waiting \(Format.who($0))" }
+    let parts = ctx["running"].array.map { j -> String in
+      let s = decision["running"][idText(j)]
+      return "running \(Format.who(j, s.truthy ? Admit.standingText(s) : "about \(Format.span(Admit.remaining(j, estimates, now))) left"))"
+    } + ahead.map { "waiting \(Format.who($0))" }
     if parts.isEmpty { return "held by Headroom's queue rules" }
     return "behind other Headroom jobs: \(parts.prefix(3).joined(separator: ", "))\(parts.count > 3 ? " and \(parts.count - 3) more" : "")"
   }
@@ -269,11 +278,12 @@ public enum Run {
     return stuckLines(job, ctx, n, held)
   }
 
-  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, admit: Bool = true, fresh: Bool = false) throws -> JSON {
+  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, admit: Bool = true, fresh: Bool = false, every: Double = 0) throws -> JSON {
     let r = try Store.reading(db, limits, fresh: fresh)
     var seen: Shadow.Ctx? = nil
     let st: JSON = try db.tx {
       let now = nowMs()
+      if let me { try Store.beat(db, me, now, every: every) }
       try Store.sweep(db, now)
       let q = try Store.queue(db)
       let waiting = q["waiting"].array, running = q["running"].array
@@ -285,7 +295,6 @@ public enum Run {
           try db.prepare("UPDATE jobs SET state = 'running', started_at = ? WHERE id = ? AND state = 'waiting'").run(.number(now), jid)
         }
       }
-      if let me { try db.prepare("UPDATE jobs SET heartbeat = ? WHERE id = ?").run(.number(now), .number(me)) }
       let mine = try me.flatMap { try db.prepare("SELECT state FROM jobs WHERE id = ?").get(.number($0)) }
       var out: JSON = ["now": .number(now)]
       if admit && !decision["admit"].array.isEmpty {
@@ -580,11 +589,11 @@ public enum Run {
     let arrived = nowMs()
     let cwd = FileManager.default.currentDirectoryPath
     let id = Double(try db.prepare("""
-      INSERT INTO jobs (state, type, heavy, label, project, session, cmd, priority, forced, pid, arrived_at, heartbeat)
-          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO jobs (state, type, heavy, label, project, session, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat)
+          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session),
                .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
-               .number(arrived), .number(arrived)).lastInsertRowid)
+               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived)).lastInsertRowid)
     setId(id)
     let key = jsNumber(id)
     var shown = 0.0, polled = arrived
@@ -592,9 +601,11 @@ public enum Run {
     var lastKey: String? = nil
     let waker = Waker(db.dir)
     var woke = false
+    let pollEnv = Env.get("HEADROOM_POLL_SECONDS").map { JSON.string($0).jsNum } ?? 0
+    let pollMs = (pollEnv.isNaN || pollEnv == 0 ? q["pollSeconds"].jsNum : pollEnv) * 1000
     while true {
       if let s = SignalBox.shared.take().first { quit(s) }
-      let st = try step(db, limits, types, id, fresh: woke)
+      let st = try step(db, limits, types, id, fresh: woke, every: pollMs)
       if st["state"].asString == "running" {
         let w = (nowMs() - arrived) / 1000
         if shown != 0 && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(lastWhy.truthy ? " (was held: \(lastWhy))" : "")") }
@@ -626,8 +637,6 @@ public enum Run {
         lastWhy = why
         lastKey = shownNow
       }
-      let pollEnv = Env.get("HEADROOM_POLL_SECONDS").map { JSON.string($0).jsNum } ?? 0
-      let pollMs = (pollEnv.isNaN || pollEnv == 0 ? q["pollSeconds"].jsNum : pollEnv) * 1000
       let ms = o.maxWait.map { Swift.max(10, Swift.min(pollMs, $0 * 1000 - (nowMs() - arrived))) } ?? pollMs
       if let s = pause(ms, { woke = waker.take(); return woke }) { quit(s) }
     }
@@ -687,6 +696,7 @@ public enum Run {
       }
       job = j
       tmp = o.ownTmp ? makeTmp(db, id) : nil
+      _ = try? Store.beat(db, id, nowMs(), every: q["duSeconds"].jsNum * 1000 * Double(1 + watch.count))
       before = [Measure.du(cwd, q["duSeconds"].jsNum)] + watch.map { Measure.du($0.dir, q["duSeconds"].jsNum) }
     } catch {
       if let tmp { try? FileManager.default.removeItem(atPath: tmp) }
@@ -726,7 +736,9 @@ public enum Run {
     case .failure(let e): spawnError = e
     }
     let childPid: Double? = child.map { Double($0.pid) }
-    _ = guarded { try db.prepare("UPDATE jobs SET child_pid = ?, free_before = ? WHERE id = ?").run(JSON(childPid), JSON(free0), .number(id)) }
+    let sampleMs = q["sampleSeconds"].jsNum * 1000
+    func beat(_ every: Double, _ set: String = "", _ args: [JSON] = []) { _ = try? Store.beat(db, id, nowMs(), every: every, set, args) }
+    beat(sampleMs + 250, ", child_pid = ?, child_start = ?, free_before = ?", [JSON(childPid), JSON(child.flatMap { Native.startTime($0.pid) }), JSON(free0)])
     func disk() {
       guard let f = Read.readDisk()?["freeBytes"].asDouble else { return }
       if minFree == nil || f < minFree! {
@@ -738,9 +750,11 @@ public enum Run {
     func sample() {
       let rows = childPid != nil ? liveRows() : nil
       let now = nowMs()
+      var foot: JSON = .null
       if let rows {
-        let u = treeUsage(rows, exited ? nil : childPid, seen, members)
-        peak = Swift.max(peak, u.rssMB)
+        let u = treeUsage(rows, exited ? nil : childPid, seen, members, foot: { Native.footprint(pid_t($0)) })
+        peak = Swift.max(peak, u.footMB)
+        foot = .number(u.footMB)
         cpuS = Swift.max(cpuS, u.cpuS)
         samples.append(["t": .number(now), "cpuS": .number(cpuS)])
         while samples.count > 2 && cpuS - samples[1]["cpuS"].jsNum >= 1 { samples.removeFirst() }
@@ -757,8 +771,7 @@ public enum Run {
       let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
       if ov["overdue"].truthy && !late { warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running") }
       late = late || ov["overdue"].truthy
-      _ = try? db.prepare("UPDATE jobs SET heartbeat = ?, peak_mb = ?, cpu_s = ?, quiet_s = ? WHERE id = ?")
-        .run(.number(now), .number(peak), .number(cpuS), stalled ? .number(jsRound(quiet)) : .null, .number(id))
+      beat(sampleMs, ", peak_mb = ?, cpu_s = ?, quiet_s = ?, foot_mb = ?", [.number(peak), .number(cpuS), stalled ? .number(jsRound(quiet)) : .null, foot])
     }
     func treeNow() -> Set<Double> {
       guard let p = childPid else { return [] }
@@ -801,7 +814,7 @@ public enum Run {
         }
         if nowMs() >= next {
           sample()
-          next = nowMs() + q["sampleSeconds"].jsNum * 1000
+          next = nowMs() + sampleMs
         }
         usleep(20000)
       }
@@ -812,6 +825,7 @@ public enum Run {
     if stopUntil != nil {
       while true {
         usleep(300000)
+        beat(300)
         if !SignalBox.shared.take().isEmpty { killTree() }
         if treeNow().isEmpty { break }
         if let u = stopUntil, nowMs() >= u { killTree(); break }
@@ -819,16 +833,19 @@ public enum Run {
     }
     if let stopSig { warn("headroom: stopped by \(stopSig) sent to headroom run (for example a command timeout); the command was stopped too") }
     if let why { warn("headroom: \(why)") }
+    let stepMs = Swift.max(q["duSeconds"].jsNum * Double(1 + watch.count), q["walkSeconds"].jsNum) * 1000
     _ = guarded { try db.prepare("UPDATE jobs SET state = 'finishing' WHERE id = ?").run(.number(id)) }
+    beat(stepMs)
     Store.wake(db.dir)
     let finalRows = childPid != nil ? liveRows(names: true) : nil
     let left: [JSON]
     if let finalRows { left = stillAlive(finalRows, childPid, members) }
     else { left = members.keys.filter { $0 != childPid && Store.alive(.number($0)) }.map { ["pid": .number($0), "name": "?"] } }
     disk()
+    beat(stepMs)
     let swapEnd = Measure.swapMB()
     var stats: JSON = [
-      "status": "done", "durationS": .number(durationS), "peakMB": .number(peak), "cpuS": .number(cpuS), "exitCode": .number(Double(code)), "signal": JSON(signal),
+      "status": "done", "durationS": .number(durationS), "peakMB": .number(peak), "memBasis": childPid != nil ? "footprint" : .null, "cpuS": .number(cpuS), "exitCode": .number(Double(code)), "signal": JSON(signal),
       "pgid": JSON(childPid), "stoppedBy": JSON(stopSig),
       "diskPeakMB": free0 == nil || minFree == nil ? .null : .number(Swift.max(0, jsRound((free0! - minFree!) / 1e6))), "diskPeakSwapMB": swapAtPeak,
       "swapGrewMB": swapEnd.isNull || swap0.isNull ? .null : .number(swapEnd.jsNum - swap0.jsNum),
@@ -841,6 +858,7 @@ public enum Run {
     var measured: JSON = ["duBefore": before[0]["ms"]]
     if let tmp {
       let w = Measure.walk(tmp, maxEntries: q["walkMaxEntries"].jsNum, maxMs: q["walkSeconds"].jsNum * 1000)
+      beat(stepMs)
       measured["walk"] = w["ms"]
       var state = !left.isEmpty ? "kept, still in use" : o.keepTmp ? "kept (--keep-tmp)" : w["files"].truthy || w["atLeast"].truthy ? "kept" : "removed"
       if state == "removed" {
@@ -849,6 +867,7 @@ public enum Run {
       for (k, v) in [("tmpLeftMB", w["mb"]), ("tmpFiles", w["files"]), ("tmpAtLeast", w["atLeast"]), ("tmpState", JSON.string(state)), ("tmpPath", JSON.string(tmp))] { stats[k] = v }
     }
     let after = [Measure.du(cwd, q["duSeconds"].jsNum)] + watch.map { Measure.du($0.dir, q["duSeconds"].jsNum) }
+    beat(stepMs)
     measured["duAfter"] = after[0]["ms"]
     func grew(_ i: Int) -> JSON {
       before[i]["mb"].isNull || after[i]["mb"].isNull ? .null : .number(jsRound((after[i]["mb"].jsNum - before[i]["mb"].jsNum) * 10) / 10)

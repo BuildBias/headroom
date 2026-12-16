@@ -6,7 +6,7 @@ import { readAll } from './lib/read.mjs'
 import { judge } from './lib/verdict.mjs'
 import { loadLimits } from './lib/limits.mjs'
 import { buildTypes, locate, describe } from './lib/types.mjs'
-import { decide, expectedWait } from './lib/admit.mjs'
+import { baseRoom, decide, expectedWait } from './lib/admit.mjs'
 import { estimateOf, forecast, projectKey } from './lib/estimate.mjs'
 import { instantFails, loadEstimates, open, queue, reading, rows, stateDir, sweep, tmpRoot, tx, verdictLine } from './lib/store.mjs'
 import { run as headroomRun, slowNote, step } from './lib/run.mjs'
@@ -61,7 +61,7 @@ const sid = s => (s ? s.slice(0, 8) : '-')
 const est = e => `${forecast(e)}, ${size(e.memMB)}, ${e.cpu} cores, ${size(e.diskMB)} disk; estimate: ${e.basis}`
 
 const SHOW = {
-  memory: m => `${gb(m.totalBytes)} GB, ${q(m.freePercent)}% free, pressure ${PRESSURE[m.pressureLevel] ?? q(m.pressureLevel)}, swap ${q(m.swapUsedMB && Math.round(m.swapUsedMB))}/${q(m.swapTotalMB && Math.round(m.swapTotalMB))} MB`,
+  memory: m => `${gb(m.totalBytes)} GB, ${q(m.freePercent)}% free${m.availableMB == null ? '' : `, ${size(m.availableMB)} available, floor ${size(m.floorMB)}${m.swapping ? ', swapping' : ''}`}, pressure ${PRESSURE[m.pressureLevel] ?? q(m.pressureLevel)}, swap ${q(m.swapUsedMB && Math.round(m.swapUsedMB))}/${q(m.swapTotalMB && Math.round(m.swapTotalMB))} MB`,
   cpu: c => `${c.cores} cores (${q(c.performanceCores)}P+${q(c.efficiencyCores)}E), load ${c.load.join(' ')}, ${c.perCore} per core`,
   disk: d => `${d.freeGB} GB free of ${gb(d.totalBytes)} GB, ${d.usedPercent}% used`,
   battery: b => (b.present ? `${b.percent}%, ${b.state}, ${hm(b.minutesRemaining, b.state)}, ${q(b.source)}` : `none, ${q(b.source)}`),
@@ -121,7 +121,7 @@ const opt = name => {
 
 function boardText(b, notes = []) {
   const lines = []
-  for (const j of b.running) lines.push(row('running', `${j.label ? `${j.label}  ` : ''}${j.type}  ${j.project ?? '?'}  ${sid(j.session)}  ${j.overdue ? `overdue: ${span(j.elapsedS)}, usual ${roughSpan(j.usualS)}${j.usualIsGuess ? ' (usual is a guess)' : ''}, it may be stuck in a loop` : `${span(j.elapsedS)} elapsed, about ${span(j.remainingS)} left`}${j.quietSeconds ? `  quiet for ${roughSpan(j.quietSeconds)}` : ''}${j.orphan ? '  (headroom run gone, command still running)' : ''}${j.forced ? '  forced' : ''}`))
+  for (const j of b.running) lines.push(row('running', `${j.label ? `${j.label}  ` : ''}${j.type}  ${j.project ?? '?'}  ${sid(j.session)}  ${span(j.elapsedS)} elapsed, ${j.standingText ?? `about ${span(j.remainingS)} left`}${j.quietSeconds && j.standing !== 'stalled' ? `  quiet for ${roughSpan(j.quietSeconds)}` : ''}${j.orphan ? '  (headroom run gone, command still running)' : ''}${j.forced ? '  forced' : ''}`))
   if (!b.running.length) lines.push(row('running', 'none'))
   for (const j of b.waiting) lines.push(row('waiting', `${j.position}. ${j.label ? `${j.label}  ` : ''}${j.type}  ${j.project ?? '?'}  ${sid(j.session)}  waited ${span(j.waitedS)}, starts ${j.startsInS == null ? 'unknown' : j.startsInS === 0 ? 'now' : `in about ${span(j.startsInS)}`}: ${j.why}`))
   if (!b.waiting.length) lines.push(row('waiting', 'none'))
@@ -148,19 +148,20 @@ function roomData(st, types, limits, project) {
   })
 }
 
-function planEffect(st, e, limits) {
+function planEffect(st, e, limits, free = {}) {
   const r = st.reading.readings
   const m = r.memory
-  const memNow = m?.freePercent ?? null
-  const memAfter = memNow != null && m.totalBytes ? Math.round(memNow - (e.memMB * 2 ** 20 / m.totalBytes) * 100) : null
+  const base = baseRoom(m, limits.queue)
+  const roomNow = base == null ? null : Math.round(base - (free.chargesMB ?? 0))
+  const roomAfter = roomNow == null ? null : roomNow - e.memMB
   const disk = diskEffect(r.disk?.freeGB ?? null, e.diskMB, limits)
   const risks = []
   if (st.reading.verdict === 'stop') risks.push('the Mac says stop: nothing starts until that clears')
   if (disk.crosses) risks.push(`would leave under ${disk.limitGB} GB free disk`)
   if (disk.nowGB == null) risks.push('free disk unknown')
-  if (memAfter != null && memAfter < limits.stop.memoryFreePercent) risks.push(`would leave under ${limits.stop.memoryFreePercent}% memory free`)
-  else if (memAfter != null && memAfter < limits.light.memoryFreePercent) risks.push(`would leave under ${limits.light.memoryFreePercent}% memory free`)
-  if (memNow == null) risks.push('memory free unknown')
+  if (m?.swapping) risks.push('the Mac is swapping')
+  if (roomAfter != null && roomAfter < 0) risks.push(`needs ${size(e.memMB)}, room ${size(Math.max(0, roomNow))}`)
+  if (roomNow == null) risks.push('memory free unknown')
   if (e.source === 'guess') risks.push(e.failed ? `estimate is a guess (${e.failed} failed runs, none successful)` : 'estimate is a guess')
   else if (e.runs === 1) risks.push('estimate is from 1 run')
   if (e.load) risks.push(`duration ${e.load}`)
@@ -168,7 +169,10 @@ function planEffect(st, e, limits) {
   const perCore = r.cpu?.perCore
   if (perCore != null && perCore > limits.light.loadPerCore) risks.push(`Mac overbooked (${perCore.toFixed(1)}x): timings unreliable`)
   return {
-    memory: { freePercentNow: memNow, freePercentAfterStart: memAfter, estimateMB: e.memMB },
+    memory: {
+      freePercentNow: m?.freePercent ?? null, availableMB: m?.availableMB ?? null, floorMB: m?.floorMB ?? null, floorBasis: m?.floorBasis ?? null, swapping: !!m?.swapping,
+      roomMBNow: roomNow, roomMBAfterStart: roomAfter, estimateMB: e.memMB,
+    },
     disk: { freeGBNow: disk.nowGB, freeGBAtPeak: disk.atPeakGB, crosses: disk.crosses, limitGB: disk.limitGB ?? null, estimateMB: e.diskMB },
     duration: { usualS: Math.round((e.usualMinutes ?? e.minutes) * 60), expectedS: Math.round(e.minutes * 60), slowdown: e.factor ?? 1, text: forecast(e) },
     risks,
@@ -231,9 +235,15 @@ if (cmd === 'status' || cmd === 'check') {
   say(b, boardText(b, noteLines(list, 5, now).map((l, i) => (list[i] && i < 5 ? `${scope(list[i])}: ${l}` : l))))
 } else if (cmd === 'room') {
   const st = await step(open(), limits, types, null, false)
-  const data = { verdict: st.reading.verdict, reasons: st.reading.reasons, project: here, running: st.running.length, waiting: st.waiting.length, types: roomData(st, types, limits, here) }
+  const f = st.decision.free ?? {}
+  const m = {
+    roomMB: f.memMB == null ? null : Math.round(f.memMB), availableMB: f.availableMB ?? null, floorMB: f.floorMB ?? null, floorBasis: st.reading.readings.memory?.floorBasis ?? null,
+    reserveMB: f.reserveMB ?? null, chargesMB: f.chargesMB ?? 0, swapping: !!f.swapping,
+  }
+  const data = { verdict: st.reading.verdict, reasons: st.reading.reasons, project: here, running: st.running.length, waiting: st.waiting.length, types: roomData(st, types, limits, here), memory: m }
   say(data, [
     ...data.types.map(t => `${t.type.padEnd(14)} ${t.more}${t.more === 20 ? '+' : ''} more${t.why ? `: ${t.why}` : ''}  (${t.heavy ? 'heavy, ' : ''}${est(t.estimate)})`),
+    row('memory', m.roomMB == null ? 'unknown' : `room ${size(m.roomMB)}: ${size(m.availableMB)} available − floor ${size(m.floorMB)} (${m.floorBasis}) − Headroom jobs ${size(m.chargesMB)}${m.reserveMB > 0 ? ` − your margin ${size(m.reserveMB)}` : ''}${m.swapping ? '; swapping, heavy room 0' : ''}`),
     row('project', `${here} (estimates from its own runs, else the guess)`),
     row('now', `${data.running} running, ${data.waiting} waiting`),
     row('verdict', verdictLine(data)),
@@ -281,20 +291,20 @@ if (cmd === 'status' || cmd === 'check') {
     const admitted = decision.admit.includes(-1)
     const w = expectedWait(me, { waiting: all, running: st.running, estimates: st.estimates, decision, now: st.now })
     const e = estimateOf(st.estimates, type.name, here)
-    const effect = planEffect(st, e, limits)
+    const effect = planEffect(st, e, limits, decision.free)
     const sees = hookSees(command)
     const data = {
       command: command.slice(0, 60), ...describe(type), project: here, matched: !!hit, hookSees: sees, estimate: e, admitNow: admitted, why: decision.because[-1],
       waitS: w == null ? null : Math.round(w), effect, verdict: st.reading.verdict, reasons: st.reading.reasons,
       instantFailures: { count: instant, minutes }, notes: notes.map(n => noteJson(n, st.now)),
     }
-    const pct = v => (v == null ? 'unknown' : `${v}%`)
+    const mem = v => (v == null ? 'unknown' : size(v))
     const gbv = v => (v == null ? 'unknown' : `${v} GB`)
     say(data, [
       row('type', `${type.name}${type.heavy ? ' (heavy)' : ''}${hit ? '' : ' (no match: the hook ignores it; headroom run treats it as other)'}`),
       row('estimate', est(e)),
       row('now', admitted ? `would start now (${data.why})` : `would wait: ${data.why}; estimated wait ${w == null ? 'unknown' : `${span(w)}${w ? slowNote(st.estimates) : ''}`}`),
-      row('effect', `memory ${pct(effect.memory.freePercentNow)} free now, about ${pct(effect.memory.freePercentAfterStart)} after it starts; disk ${gbv(effect.disk.freeGBNow)} free now, about ${gbv(effect.disk.freeGBAtPeak)} at its peak${effect.disk.crosses ? ` (under the ${effect.disk.limitGB} GB ${effect.disk.crosses} limit)` : ''}`),
+      row('effect', `memory room ${mem(effect.memory.roomMBNow)} now (${mem(effect.memory.availableMB)} available, floor ${mem(effect.memory.floorMB)}), ${mem(effect.memory.roomMBAfterStart)} after it starts; disk ${gbv(effect.disk.freeGBNow)} free now, about ${gbv(effect.disk.freeGBAtPeak)} at its peak${effect.disk.crosses ? ` (under the ${effect.disk.limitGB} GB ${effect.disk.crosses} limit)` : ''}`),
       row('risks', effect.risks.length ? effect.risks.join('; ') : 'none known'),
       ...(hit && !sees ? [row('hook', 'does not see this command (no built-in keyword in it): run it through headroom run yourself')] : []),
       row('queue', `${st.running.length} running, ${st.waiting.length} waiting`),

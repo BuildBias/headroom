@@ -16,7 +16,7 @@ const SLEEP = ms => ['node', '-e', `setTimeout(()=>{},${ms})`]
 let dir, env
 
 const healthy = {
-  memory: { totalBytes: 8589934592, freePercent: 60, pressureLevel: 1, swapUsedMB: 100, swapTotalMB: 1024 },
+  memory: { totalBytes: 8589934592, freePercent: 60, availableMB: 4915, pressureLevel: 1, swapUsedMB: 100, swapTotalMB: 1024 },
   cpu: { cores: 8, performanceCores: 4, efficiencyCores: 4, load: [2, 2, 2], perCore: 0.25 },
   disk: { freeBytes: 50e9, totalBytes: 245e9, freeGB: 50, usedPercent: 80 },
   battery: { present: false, source: 'AC Power' },
@@ -420,7 +420,8 @@ test('board marks quiet and overdue jobs and lists processes left behind', () =>
   assert.equal(b.running[0].overdue, true)
   assert.equal(b.leftBehind[0].procs[0].pid, process.pid)
   const text = headroom(['board']).stdout
-  assert.match(text, /overdue: 2h00m, usual \d+s, it may be stuck in a loop {2}quiet for 3m/)
+  assert.equal(b.running[0].standing, 'stalled')
+  assert.match(text, /2h00m elapsed, stalled 3m, slot freed\n/)
   assert.match(text, new RegExp(`left +behind by #\\d+ xcode .*still running: node \\(pid ${process.pid}\\)`))
   const db2 = open(env.HEADROOM_STATE)
   db2.exec('DELETE FROM jobs')
@@ -506,7 +507,7 @@ test('incident 944: a stuck job says so, names who holds memory and its options,
     { pid: 4250, ppid: 4242, ageS: 300, cpuS: 10, pcpu: 5, rssMB: 500, name: 'node' },
   ]
   const memory = [{ name: 'Simulator', count: 1, mb: 1400, cpu: 5 }, { name: 'node', count: 3, mb: 700, cpu: 9 }, { name: 'claude', count: 1, mb: 600, cpu: 5 }]
-  const fake = { ...healthy, memory: { ...healthy.memory, freePercent: 30, pressureLevel: 2 }, processes: { ...healthy.processes, groups: { memory, cpu: [] } }, agentProcs: rows }
+  const fake = { ...healthy, memory: { ...healthy.memory, freePercent: 30, availableMB: 2622, pressureLevel: 2 }, processes: { ...healthy.processes, groups: { memory, cpu: [] } }, agentProcs: rows }
   writeFileSync(path.join(sub, 'fake.json'), JSON.stringify({ readings: fake }))
   const r = spawnSync(process.execPath, [HEADROOM, 'run', '--quiet', '--type', 'xcode', '--max-wait', '1', '--', 'true'],
     { env: { ...env, HEADROOM_STATE: path.join(sub, 'state'), HEADROOM_FAKE_READING: path.join(sub, 'fake.json') }, encoding: 'utf8', cwd: dir })

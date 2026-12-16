@@ -944,7 +944,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     return !fm.fileExists(atPath: inState.path) && fm.fileExists(atPath: beside.path) ? beside : inState
   }
   static let stopFloor = 20
-  static let marginDefault = 15
+  static let marginDefault = 0
   static func marginPercent() -> Int {
     guard let d = try? Data(contentsOf: configURL), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
           let q = j["queue"] as? [String: Any], let v = q["reserveFreePercent"] as? Int else { return marginDefault }

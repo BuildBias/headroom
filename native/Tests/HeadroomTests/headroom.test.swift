@@ -34,7 +34,11 @@ verdict   stop: battery 15% and discharging; memory 20% free; memory pressure wa
       "swapUsedMB": 5000.5,
       "swapTotalMB": 6144,
       "swapouts": 10,
-      "pageouts": 20
+      "pageouts": 20,
+      "floorMB": 1393,
+      "floorBasis": "17% of memory, no swap onset yet",
+      "swapping": false,
+      "swapWindowS": 10
     },
     "cpu": {
       "cores": 8,
@@ -239,7 +243,7 @@ INSERT INTO ledger (type, label, project, session, cmd, forced, status, exit_cod
 """#
 
   static let SEED_FAKE = #"""
-{"readings":{"memory":{"totalBytes":8589934592,"freePercent":60,"pressureLevel":1,"swapUsedMB":100,"swapTotalMB":1024},"cpu":{"cores":8,"performanceCores":4,"efficiencyCores":4,"load":[2,2,2],"perCore":0.25},"disk":{"freeBytes":50000000000,"totalBytes":245000000000,"freeGB":50,"usedPercent":80},"battery":{"present":false,"source":"AC Power"},"thermal":{"speedLimit":null},"network":{"defaultRoute":true,"interface":"en0"},"processes":{"topMemory":[],"topCpu":[],"heavy":{}}}}
+{"readings":{"memory":{"totalBytes":8589934592,"freePercent":60,"availableMB":4915,"pressureLevel":1,"swapUsedMB":100,"swapTotalMB":1024},"cpu":{"cores":8,"performanceCores":4,"efficiencyCores":4,"load":[2,2,2],"perCore":0.25},"disk":{"freeBytes":50000000000,"totalBytes":245000000000,"freeGB":50,"usedPercent":80},"battery":{"present":false,"source":"AC Power"},"thermal":{"speedLimit":null},"network":{"defaultRoute":true,"interface":"en0"},"processes":{"topMemory":[],"topCpu":[],"heavy":{}}}}
 """#
 
   static let NODE_LEDGER = #"""
@@ -263,17 +267,18 @@ test-suite     proj       2      1    0   1m36s 1m36s to 1m36s      812 MB     1
 """#
 
   static let NODE_ROOM = #"""
-test-file      4 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
-test-suite     1 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
+test-file      8 more  (about 1m00s, 400 MB, 1 cores, 100 MB disk; estimate: guess)
+test-suite     4 more  (heavy, about 1m35s, 812 MB, 2.2 cores, 120 MB disk; estimate: 1 run)
 rust-build     1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
-js-build       1 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 400 MB disk; estimate: guess)
+js-build       2 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 400 MB disk; estimate: guess)
 jvm-build      1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
 image-build    1 more  (heavy, about 8m00s, 2.5 GB, 6 cores, 3.0 GB disk; estimate: guess)
-browser-sweep  1 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
+browser-sweep  2 more  (heavy, about 10m00s, 1.5 GB, 4 cores, 200 MB disk; estimate: guess)
 bench          1 more  (heavy, about 15m00s, 2.5 GB, 4 cores, 5.0 GB disk; estimate: guess)
 xcode          1 more  (heavy, about 10m00s, 3.0 GB, 6 cores, 3.0 GB disk; estimate: guess)
-install        4 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
-other          4 more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
+install        5 more  (about 2m00s, 600 MB, 2 cores, 500 MB disk; estimate: guess)
+other          20+ more  (about 2s, 20 MB, 1 cores, 0 MB disk; estimate: 1 run)
+memory    room 3.5 GB: 4.9 GB available − floor 1.4 GB (17% of memory, no swap onset yet) − Headroom jobs 0 MB
 project   proj (estimates from its own runs, else the guess)
 now       0 running, 0 waiting
 verdict   go
@@ -343,7 +348,8 @@ verdict   go
     #expect(b["running"][0]["overdue"] == true)
     #expect(b["leftBehind"][0]["procs"][0]["pid"] == .number(pid))
     let text = try Self.headroom(["board"], env: env, cwd: work).stdout
-    #expect(re("overdue: 2h00m, usual 10m \\(usual is a guess\\), it may be stuck in a loop {2}quiet for 3m").test(text), "\(text)")
+    #expect(b["running"][0]["standing"] == "stalled" && b["running"][0]["counted"] == false && b["running"][0]["remainingS"].isNull)
+    #expect(text.contains("test-suite  proj  -  2h00m elapsed, stalled 3m, slot freed\n"), "\(text)")
     #expect(re("left +behind by #\\d+ xcode .*still running: node \\(pid \(Int(pid))\\)").test(text), "\(text)")
   }
 
@@ -358,7 +364,7 @@ verdict   go
 
 extension HeadroomTests {
   static let HEALTHY = #"""
-{"readings":{"memory":{"totalBytes":8589934592,"freePercent":60,"pressureLevel":1,"swapUsedMB":100,"swapTotalMB":1024},"cpu":{"cores":8,"performanceCores":4,"efficiencyCores":4,"load":[2,2,2],"perCore":0.25},"disk":{"freeBytes":50000000000,"totalBytes":245000000000,"freeGB":50,"usedPercent":80},"battery":{"present":false,"source":"AC Power"},"thermal":{"speedLimit":null},"network":{"defaultRoute":true,"interface":"en0"},"processes":{"topMemory":[],"topCpu":[],"heavy":{}}}}
+{"readings":{"memory":{"totalBytes":8589934592,"freePercent":60,"availableMB":4915,"pressureLevel":1,"swapUsedMB":100,"swapTotalMB":1024},"cpu":{"cores":8,"performanceCores":4,"efficiencyCores":4,"load":[2,2,2],"perCore":0.25},"disk":{"freeBytes":50000000000,"totalBytes":245000000000,"freeGB":50,"usedPercent":80},"battery":{"present":false,"source":"AC Power"},"thermal":{"speedLimit":null},"network":{"defaultRoute":true,"interface":"en0"},"processes":{"topMemory":[],"topCpu":[],"heavy":{}}}}
 """#
 
   struct RunEnv {
@@ -550,6 +556,63 @@ extension HeadroomTests {
       let gap = parseISO(y["started_at"].jsText)! - (parseISO(x["started_at"].jsText)! + x["duration_s"].jsNum * 1000)
       #expect(gap >= 0 && gap < 1000, "\(gap) ms")
     }
+  }
+
+  @Test("a2: a ghost row whose pid now belongs to another process is lost; a live job that stops beating frees its slot") func ghostRow() throws {
+    let r0 = try Self.runEnv()
+    defer { try? FileManager.default.removeItem(atPath: r0.dir) }
+    let other = Process()
+    other.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    other.arguments = ["30"]
+    try other.run()
+    defer { other.terminate(); other.waitUntilExit() }
+    let pid = Double(other.processIdentifier), start = Native.startTime(other.processIdentifier)!
+    let now = nowMs()
+    let ins = "INSERT INTO jobs (state, type, heavy, label, project, session, pid, pid_start, arrived_at, started_at, heartbeat, beat_every) VALUES ('running', 'test-suite', 1, 'ghost', 'Headroom', 's-ghost', ?, ?, ?, ?, ?, 2000)"
+    let db = try Store.open(r0.state)
+    try db.prepare(ins).run(.number(pid), .number(start - 60000), .number(now - 1_200_000), .number(now - 1_200_000), .number(now - 600_000))
+    db.close()
+    let t0 = nowMs()
+    let r = try r0.run(["run", "--type", "bench", "--max-wait", "20", "--", "true"])
+    #expect(r.code == 0, "\(r.stderr)")
+    #expect(nowMs() - t0 < 5000)
+    #expect(try r0.ledger().map { [$0["type"], $0["status"]] } == [["test-suite", "lost"], ["bench", "done"]])
+    let db2 = try Store.open(r0.state)
+    try db2.prepare(ins).run(.number(pid), .number(start), .number(now - 1_200_000), .number(now - 1_200_000), .number(now - 60_000))
+    db2.close()
+    let r2 = try r0.run(["run", "--type", "bench", "--max-wait", "20", "--", "true"])
+    #expect(r2.code == 0, "\(r2.stderr)")
+    let board = try JSON.parse(try r0.run(["board", "--json"]).stdout)
+    #expect(board["running"].array.map { [$0["label"], $0["standing"], $0["counted"]] } == [["ghost", "stopped", false]])
+    #expect(re("ghost.* no heartbeat for 1m\\d\\ds, slot freed").test(try r0.run(["board"]).stdout))
+  }
+
+  @Test("a stopped headroom run (SIGSTOP) frees its slot once its heartbeat is stale, and counts again when it resumes") func stoppedRun() throws {
+    var r0 = try Self.runEnv()
+    defer { try? FileManager.default.removeItem(atPath: r0.dir) }
+    try Data(#"{"queue":{"sampleSeconds":0.2}}"#.utf8).write(to: URL(fileURLWithPath: r0.dir + "/fast.json"))
+    r0.env["HEADROOM_CONFIG"] = r0.dir + "/fast.json"
+    let a = try r0.start(["run", "--type", "test-suite", "--label", "held", "--", "sleep", "16"])
+    let db = try Store.open(r0.state)
+    defer { db.close() }
+    let until = nowMs() + 10_000
+    while try db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'running' AND foot_mb IS NOT NULL").get()!["n"] == 0 && nowMs() < until { usleep(20_000) }
+    kill(a.p.processIdentifier, SIGSTOP)
+    let t0 = nowMs()
+    let r = try r0.run(["run", "--type", "bench", "--max-wait", "30", "--", "true"])
+    let waited = nowMs() - t0
+    kill(a.p.processIdentifier, SIGCONT)
+    #expect(r.code == 0, "\(r.stderr)")
+    #expect(waited > 9000 && waited < 16000, "\(waited) ms")
+    #expect(r.stderr.contains("a bench runs alone"), "\(r.stderr)")
+    usleep(1_000_000)
+    let b = try r0.run(["run", "--type", "bench", "--max-wait", "1", "--", "true"])
+    #expect(b.code == 75, "\(b.stderr)")
+    let err = a.finish()
+    #expect(a.p.terminationStatus == 0, "\(err)")
+    let rows = try r0.ledger()
+    #expect(rows.map { [$0["label"], $0["status"]] } == [[.null, "done"], ["held", "done"]])
+    #expect(rows.last!["mem_basis"] == "footprint")
   }
 
   @Test("max wait gives up with 75 and runs nothing") func maxWait() throws {
@@ -806,6 +869,7 @@ extension HeadroomTests {
     try Data("4242\t/nowhere/abc12345-0000.jsonl\t/tmp/ios\n".utf8).write(to: URL(fileURLWithPath: sub + "/state/sessions/abc12345-0000"))
     var fake = try JSON.parse(Self.HEALTHY)["readings"]
     fake["memory"]["freePercent"] = 30
+    fake["memory"]["availableMB"] = 2622
     fake["memory"]["pressureLevel"] = 2
     fake["processes"]["groups"] = ["memory": [["name": "Simulator", "count": 1, "mb": 1400, "cpu": 5], ["name": "node", "count": 3, "mb": 700, "cpu": 9], ["name": "claude", "count": 1, "mb": 600, "cpu": 5]], "cpu": []]
     fake["agentProcs"] = [

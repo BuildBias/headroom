@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, expectedWait, remaining } from '../lib/admit.mjs'
+import { decide, expectedWait, remaining, standingText } from '../lib/admit.mjs'
 import { adjust, estimateFor, estimateOf, estimates, forecast, percentile, median, slowdown } from '../lib/estimate.mjs'
 import { buildTypes } from '../lib/types.mjs'
 import { judge, diskFall } from '../lib/verdict.mjs'
@@ -16,10 +16,10 @@ const EST = {
   disky: { memMB: 400, cpu: 1, minutes: 1, diskMB: 60000 },
   bench: { memMB: 800, cpu: 4, minutes: 5, diskMB: 100 },
 }
-const reading = (freePercent = 60, freeGB = 50, cores = 8) => ({ memory: { totalBytes: 8 * 2 ** 30, freePercent }, cpu: { cores }, disk: { freeGB } })
+const reading = (freePercent = 60, freeGB = 50, cores = 8) => ({ memory: { totalBytes: 8 * 2 ** 30, freePercent, availableMB: 8192 * freePercent / 100, floorMB: 8192 * 0.15 }, cpu: { cores }, disk: { freeGB } })
 let n = 0
 const job = (type, extra = {}) => ({ id: ++n, type, heavy: ['heavy', 'big', 'huge', 'bench'].includes(type), priority: 0, arrivedAt: NOW - 1000 + n, ...extra })
-const run = (type, extra = {}) => job(type, { startedAt: NOW - 600_000, ...extra })
+const run = (type, extra = {}) => job(type, { startedAt: NOW - 30_000, footMB: EST[type].memMB, ...extra })
 const OPEN = mergeLimits(defaults, { queue: { maxHeavy: null, maxLight: null } })
 const go = (input) => decide({ reading: reading(), verdict: 'go', estimates: EST, limits: defaults, now: NOW, waiting: [], running: [], ...input })
 
@@ -48,23 +48,24 @@ test('rule 2: light jobs may pass a waiting heavy job', () => {
   assert.equal(d.blocked[h.id], 'queue')
 })
 
-test('rule 3: 1 heavy and 4 light jobs by default; a config can raise or lift the caps', () => {
+test('rule 3: no job-count caps by default; a config can set them, shown as your setting', () => {
   const h = job('heavy')
-  const d = go({ waiting: [h], running: [run('heavy')], reading: reading(80) })
+  assert.deepEqual(go({ waiting: [h], running: [run('heavy')], reading: reading(80) }).admit, [h.id])
+  const one = mergeLimits(defaults, { queue: { maxHeavy: 1, maxLight: 4 } })
+  const h1 = job('heavy')
+  const d = go({ waiting: [h1], running: [run('heavy')], reading: reading(80), limits: one })
   assert.deepEqual(d.admit, [])
-  assert.equal(d.because[h.id], '1 heavy job running, at most 1')
-  assert.equal(d.blocked[h.id], 'queue')
+  assert.equal(d.because[h1.id], '1 heavy job running, at most 1 (your setting)')
+  assert.equal(d.blocked[h1.id], 'queue')
   const ls = [job('light'), job('light'), job('light'), job('light'), job('light')]
-  const d2 = go({ waiting: ls })
+  const d2 = go({ waiting: ls, limits: one })
   assert.deepEqual(d2.admit, ls.slice(0, 4).map(j => j.id))
-  assert.equal(d2.because[ls[4].id], '4 light jobs running, at most 4')
+  assert.equal(d2.because[ls[4].id], '4 light jobs running, at most 4 (your setting)')
   const raised = mergeLimits(defaults, { queue: { maxHeavy: 3 } })
-  assert.equal(go({ waiting: [job('heavy')], running: [run('heavy'), run('heavy')], reading: reading(80), limits: raised }).admit.length, 1)
   const h3 = job('heavy')
-  assert.equal(go({ waiting: [h3], running: [run('heavy'), run('heavy'), run('heavy')], reading: reading(80), limits: raised }).because[h3.id], '3 heavy jobs running, at most 3')
+  assert.equal(go({ waiting: [h3], running: [run('heavy'), run('heavy'), run('heavy')], reading: reading(80), limits: raised }).because[h3.id], '3 heavy jobs running, at most 3 (your setting)')
   const ls2 = [job('light'), job('light'), job('light'), job('light'), job('light')]
-  assert.deepEqual(go({ waiting: ls2, limits: OPEN }).admit, ls2.map(j => j.id))
-  assert.equal(go({ waiting: [job('heavy')], running: [run('heavy'), run('heavy')], reading: reading(80), limits: OPEN }).admit.length, 1)
+  assert.deepEqual(go({ waiting: ls2 }).admit, ls2.map(j => j.id))
 })
 
 test('rule 3: heavy jobs that fit start together; the next waits for memory', () => {
@@ -75,7 +76,7 @@ test('rule 3: heavy jobs that fit start together; the next waits for memory', ()
   assert.equal(d.blocked[hs[3].id], 'queue')
   assert.deepEqual(d.need[hs[3].id], { resource: 'memory', needMB: 1500, roomMB: 825, afterMB: 5325 })
   const fourth = job('heavy')
-  const ramping = [0, 1, 2].map(() => run('heavy', { startedAt: NOW - 10_000 }))
+  const ramping = [0, 1, 2].map(() => run('heavy', { startedAt: NOW - 10_000, footMB: null }))
   const d2 = go({ waiting: [fourth], running: ramping, reading: reading(80), limits: OPEN })
   assert.deepEqual(d2.admit, [])
   assert.equal(d2.because[fourth.id], 'needs 1500 MB, room for 825 MB')
@@ -103,18 +104,71 @@ test('rule 3: a bench waits for heavy jobs to end, then runs alone', () => {
   assert.equal(go({ waiting: [job('bench')], running: [run('light')] }).admit.length, 1)
 })
 
-test('rule 4: memory room minus jobs still ramping up', () => {
+test('rule 4: memory room is available minus the floor minus what running jobs may still grow by', () => {
   const h = job('heavy')
   assert.deepEqual(go({ waiting: [h], reading: reading(35) }).admit, [h.id])
-  const ramping = run('light', { startedAt: NOW - 10_000 })
   const l = job('heavy')
-  const d = go({ waiting: [l], reading: reading(35), running: [ramping] })
+  const d = go({ waiting: [l], reading: reading(35), running: [run('light', { footMB: null })] })
   assert.deepEqual(d.admit, [])
   assert.equal(d.because[l.id], 'needs 1500 MB, room for 1238 MB')
-  const old = run('light', { startedAt: NOW - 100_000 })
-  assert.equal(go({ waiting: [job('heavy')], reading: reading(35), running: [old] }).admit.length, 1)
+  assert.equal(d.free.chargesMB, 400)
+  assert.equal(go({ waiting: [job('heavy')], reading: reading(35), running: [run('light', { footMB: 400 })] }).admit.length, 1)
+  assert.equal(go({ waiting: [job('heavy')], reading: reading(35), running: [run('light', { footMB: 900 })] }).admit.length, 1)
+  const half = job('heavy')
+  assert.equal(go({ waiting: [half], reading: reading(35), running: [run('light', { footMB: 150 })] }).because[half.id], 'needs 1500 MB, room for 1388 MB')
   const ls = [job('light'), job('light'), job('light')]
   assert.deepEqual(go({ waiting: ls, reading: reading(25) }).admit, ls.slice(0, 2).map(j => j.id))
+  const fallback = { memory: { totalBytes: 8 * 2 ** 30, availableMB: 2910 }, cpu: { cores: 8 }, disk: { freeGB: 50 } }
+  const f = job('heavy')
+  assert.deepEqual(go({ waiting: [f], reading: fallback, running: [run('light', { footMB: 400 })] }).admit, [f.id])
+  const f2 = job('heavy')
+  assert.equal(go({ waiting: [f2], reading: fallback, running: [run('light', { footMB: 380 })] }).because[f2.id], 'needs 1500 MB, room for 1497 MB')
+  assert.equal(go({ waiting: [job('light')], reading: fallback }).free.floorMB, 1393)
+})
+
+test('while the Mac swaps, heavy work gets no memory room; light work still fits, and a heavy job may run alone', () => {
+  const r = reading(80)
+  r.memory.swapping = true
+  const h = job('heavy'), l = job('light')
+  const d = go({ waiting: [h, l], running: [run('light', { footMB: null })], reading: r })
+  assert.equal(d.because[h.id], 'needs 1500 MB, room for 0 MB, the Mac is swapping')
+  assert.equal(d.blocked[h.id], 'queue')
+  assert.deepEqual(d.admit, [l.id])
+  const alone = job('heavy')
+  assert.match(go({ waiting: [alone], reading: r }).because[alone.id], /^alone: needs 1500 MB, room for 0 MB, the Mac is swapping/)
+})
+
+test('a running job that stops beating, stalls or passes the overdue line frees its slot; its standing says so', () => {
+  const stalled = run('heavy', { quietS: 150 })
+  const b = job('bench')
+  const d = go({ waiting: [b], running: [stalled] })
+  assert.deepEqual(d.admit, [b.id])
+  assert.deepEqual(d.running[stalled.id], { state: 'stalled', counted: false, forS: 150 })
+  assert.equal(standingText(d.running[stalled.id]), 'stalled 3m, slot freed')
+  const over = run('heavy', { startedAt: NOW - 1_900_000 })
+  const d2 = go({ waiting: [job('bench')], running: [over] })
+  assert.equal(d2.admit.length, 1)
+  assert.deepEqual(d2.running[over.id], { state: 'overdue', counted: false, overS: 1300 })
+  assert.equal(standingText(d2.running[over.id]), 'overdue by 21m40s, slot freed')
+  const stopped = run('heavy', { heartbeat: NOW - 30_000, beatEvery: 2000 })
+  const d3 = go({ waiting: [job('bench')], running: [stopped] })
+  assert.equal(d3.admit.length, 1)
+  assert.equal(standingText(d3.running[stopped.id]), 'no heartbeat for 30s, slot freed')
+  const beating = run('heavy', { heartbeat: NOW - 13_000, beatEvery: 2000 })
+  const b4 = job('bench')
+  assert.equal(go({ waiting: [b4], running: [beating] }).because[b4.id], '1 heavy job running, a bench runs alone')
+  const late = run('heavy', { startedAt: NOW - 700_000 })
+  const one = mergeLimits(defaults, { queue: { maxHeavy: 1 } })
+  const w = job('heavy')
+  const d5 = decide({ waiting: [w], running: [late], reading: reading(80), verdict: 'go', estimates: EST, limits: one, now: NOW })
+  assert.deepEqual(d5.running[late.id], { state: 'late', counted: true, overS: 100, leftS: 1100 })
+  assert.equal(standingText(d5.running[late.id]), 'over its estimate by 1m40s')
+  assert.equal(expectedWait(w, { waiting: [w], running: [late], estimates: EST, decision: d5, now: NOW }), 1100)
+  const gone = job('heavy', { heartbeat: NOW - 60_000, beatEvery: 5000 }), next = job('heavy')
+  const d6 = go({ waiting: [gone, next], running: [run('heavy')], reading: reading(30) })
+  assert.equal(d6.blocked[gone.id], 'stopped')
+  assert.equal(d6.because[gone.id], 'its headroom run has not checked in for 1m00s')
+  assert.notEqual(d6.because[next.id], 'behind an earlier heavy job')
 })
 
 test('rule 4: a job bigger than the room runs alone when nothing runs and the verdict is go', () => {
@@ -147,7 +201,7 @@ test('rule 6: disk above the stop floor', () => {
   assert.deepEqual(d.admit, [])
   assert.equal(d.because[j.id], 'stuck: needs 60000 MB disk, 2000 MB above the stop floor even after Headroom jobs end')
   assert.equal(d.blocked[b.id], 'stuck')
-  const queued = job('disky'), r = run('disky', { startedAt: NOW - 600_000 })
+  const queued = job('disky'), r = run('disky')
   const d2 = go({ waiting: [queued], reading: reading(60, 64), running: [r] })
   assert.equal(d2.blocked[queued.id], 'mac')
   assert.deepEqual(d2.need[queued.id], { resource: 'disk', needMB: 60000, roomMB: 59000, afterMB: 119000 })
@@ -302,7 +356,7 @@ test('starvation: a heavy job kept waiting by the queue holds later light jobs',
 })
 
 const healthy = (freeGB = 50) => ({
-  memory: { totalBytes: 8589934592, freePercent: 60, pressureLevel: 1, swapUsedMB: 100, swapTotalMB: 1024 },
+  memory: { totalBytes: 8589934592, freePercent: 60, availableMB: 4915, pressureLevel: 1, swapUsedMB: 100, swapTotalMB: 1024 },
   cpu: { cores: 8, load: [2, 2, 2], perCore: 0.25 },
   disk: { freeGB },
   battery: { present: false },
@@ -392,7 +446,7 @@ test('incident 944: a stuck job sets no starvation; a merely queued one still do
   assert.deepEqual(d.admit, [])
   assert.match(d.because[l2.id], /^a heavy big job has waited 15m for its turn/)
   assert.equal(d.because[h2.id], 'behind an earlier heavy job')
-  const ramp = run('light', { startedAt: NOW - 10_000 })
+  const ramp = run('light', { startedAt: NOW - 10_000, footMB: null })
   const q2 = job('big', { queueWaitedS: 900 })
   assert.equal(go({ waiting: [q2], reading: reading(46), running: [ramp] }).blocked[q2.id], 'queue')
 })

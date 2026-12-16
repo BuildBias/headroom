@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { decide } from '../lib/admit.mjs'
-import { defaults } from '../lib/limits.mjs'
+import { defaults, mergeLimits } from '../lib/limits.mjs'
+
+const LIM = mergeLimits(defaults, { queue: { reserveFreePercent: 15 } })
 import { open, record, saveMemory } from '../lib/store.mjs'
 import { buildLookup, saveShadow, shadowFor, shadowReport, shadowStep, shadowText, swapOnsets, windowState } from '../lib/shadow.mjs'
 import { roundSizes, shownKey, waitLines } from '../lib/run.mjs'
@@ -22,7 +24,7 @@ const EST = {
   'suite/code': { memMB: 1500, cpu: 2, minutes: 5, diskMB: 100, source: 'measured', basis: '9 runs' },
   light: { memMB: 400, cpu: 1, minutes: 1, diskMB: 100, source: 'guess', basis: 'guess' },
 }
-const reading = freePercent => ({ memory: { totalBytes: 8000 * MB, freePercent }, cpu: { cores: 8 }, disk: { freeGB: 50 } })
+const reading = freePercent => ({ memory: { totalBytes: 8000 * MB, freePercent, availableMB: 80 * freePercent, floorMB: 0 }, cpu: { cores: 8 }, disk: { freeGB: 50 } })
 const job = (id, type, extra = {}) => ({ id, type, heavy: type !== 'light', priority: 0, arrivedAt: NOW - 60000 + id, project: 'code', ...extra })
 const LOOK = { medians: new Map([['suite/code', 900]]), failed: new Map([['xcode/ios', 2126]]), outside: new Map([['Build iOS', 1800]]) }
 
@@ -30,7 +32,7 @@ const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o))
 
 test('shadow variants never change the real admit, because, blocked or need', () => {
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' }), job(2, 'suite'), job(3, 'light')]
-  const ctx = { waiting, running: [], reading: reading(40), verdict: 'light', estimates: EST, limits: defaults, now: NOW }
+  const ctx = { waiting, running: [], reading: reading(40), verdict: 'light', estimates: EST, limits: LIM, now: NOW }
   const real = decide(ctx)
   const frozen = deepFreeze(structuredClone({ ...ctx, decision: real }))
   const list = shadowFor({ ...frozen, look: LOOK })
@@ -41,7 +43,7 @@ test('shadow variants never change the real admit, because, blocked or need', ()
 
 test('shadow records what each variant would admit while memory holds the job', () => {
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' })]
-  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: defaults, now: NOW, look: LOOK }
+  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, now: NOW, look: LOOK }
   const real = decide(ctx)
   assert.equal(real.blocked[1], 'stuck')
   const list = shadowFor({ ...ctx, decision: real })
@@ -50,7 +52,7 @@ test('shadow records what each variant would admit while memory holds the job', 
     ['reserve0', 3000, 3360, 3000, 'stuck'],
   ])
   const suite = [job(2, 'suite')]
-  const ctx2 = { ...ctx, waiting: suite, running: [job(9, 'light', { startedAt: NOW - 600000 })], reading: reading(31) }
+  const ctx2 = { ...ctx, waiting: suite, running: [job(9, 'light', { startedAt: NOW - 30000, footMB: 400 })], reading: reading(31) }
   const d2 = decide(ctx2)
   assert.equal(d2.blocked[2], 'queue')
   assert.deepEqual(shadowFor({ ...ctx2, decision: d2 }).map(s => [s.variant, s.estMB, s.roomMB]), [['median', 900, 1280], ['reserve0', 1500, 2480]])
@@ -59,7 +61,7 @@ test('shadow records what each variant would admit while memory holds the job', 
 test('one shadow record per job per variant, however often it polls', () => {
   const d = db('once')
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' })]
-  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: defaults, look: LOOK }
+  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, look: LOOK }
   for (let i = 0; i < 5; i++) {
     const c = { ...ctx, now: NOW + i * 5000 }
     saveShadow(d, shadowFor({ ...c, decision: decide(c) }), NOW + i * 5000)
@@ -74,7 +76,7 @@ test('one shadow record per job per variant, however often it polls', () => {
 
 test('shadowStep does nothing when no job waits on memory', () => {
   const d = db('idle')
-  const ctx = { waiting: [job(1, 'light')], running: [], reading: reading(60), verdict: 'go', estimates: EST, limits: defaults, now: NOW }
+  const ctx = { waiting: [job(1, 'light')], running: [], reading: reading(60), verdict: 'go', estimates: EST, limits: LIM, now: NOW }
   assert.equal(shadowStep(d, { ...ctx, decision: decide(ctx) }), 0)
   d.close()
 })

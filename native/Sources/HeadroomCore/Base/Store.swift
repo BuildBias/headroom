@@ -32,14 +32,16 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
 """
 
   static let ADDED: [(String, [(String, String)])] = [
-    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL")]),
+    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL")]),
     ("readings", [("load_per_core", "REAL")]),
     ("ledger", [
       ("disk_peak_mb", "REAL"), ("disk_peak_swap_mb", "REAL"), ("swap_grew_mb", "REAL"), ("tmp_left_mb", "REAL"), ("tmp_files", "INTEGER"), ("tmp_at_least", "INTEGER"),
       ("tmp_state", "TEXT"), ("tmp_path", "TEXT"), ("cwd_grew_mb", "REAL"), ("watch_grew", "TEXT"), ("load_start", "REAL"), ("load_avg", "REAL"), ("cores_used", "REAL"),
       ("quiet_max_s", "REAL"), ("signal", "TEXT"), ("pgid", "INTEGER"), ("est_minutes", "REAL"), ("est_mem_mb", "REAL"), ("est_basis", "TEXT"), ("measure_ms", "TEXT"),
       ("left_alive", "INTEGER"), ("left_procs", "TEXT"), ("overdue", "INTEGER"), ("stopped_by", "TEXT"), ("instant_fail", "INTEGER"), ("job_id", "INTEGER"), ("job_arrived_at", "INTEGER"),
+      ("mem_basis", "TEXT"),
     ]),
+    ("memhist", [("avail_mb", "REAL"), ("onset_mb", "REAL")]),
     ("cmdpeaks", [("headroom", "INTEGER")]),
   ]
 
@@ -48,7 +50,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     ("tmpAtLeast", "tmp_at_least"), ("tmpState", "tmp_state"), ("tmpPath", "tmp_path"), ("cwdGrewMB", "cwd_grew_mb"), ("watchGrew", "watch_grew"), ("loadStart", "load_start"),
     ("loadAvg", "load_avg"), ("coresUsed", "cores_used"), ("quietMaxS", "quiet_max_s"), ("signal", "signal"), ("pgid", "pgid"), ("estMinutes", "est_minutes"),
     ("estMemMB", "est_mem_mb"), ("estBasis", "est_basis"), ("measureMs", "measure_ms"), ("leftAlive", "left_alive"), ("leftProcs", "left_procs"), ("overdue", "overdue"), ("stoppedBy", "stopped_by"),
-    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"),
+    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"), ("memBasis", "mem_basis"),
   ]
 
   static func addColumns(_ db: Database) throws {
@@ -85,7 +87,10 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     return p
   }
 
-  public static func open(_ dir: String = Paths.stateDir(), busyMs: Int = 5000) throws -> Database {
+  public static let BUSY_MS: Double = 5000
+  public static let BEAT_K: Double = 2
+
+  public static func open(_ dir: String = Paths.stateDir(), busyMs: Int = Int(BUSY_MS)) throws -> Database {
     try mkdirp(dir)
     let db = try Database(path: joinPath(dir, "headroom.db"))
     try db.exec("PRAGMA busy_timeout = \(busyMs)")
@@ -129,10 +134,20 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
   public static func saveMemory(_ db: Database, _ t: Double, _ m: JSON, keepMs: Double = Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000) throws {
     if !m.truthy { return }
     try db.tx {
-      try db.prepare("INSERT OR REPLACE INTO memhist (at, free_pct, swap_mb, swapouts, pageouts, pressure) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(.number(t), m["freePercent"], m["swapUsedMB"], m["swapouts"], m["pageouts"], m["pressureLevel"])
+      let prev = try db.prepare("SELECT at, swapouts, avail_mb FROM memhist WHERE at < ? ORDER BY at DESC LIMIT 2").all(.number(t))
+      let onset = Shadow.onsetMB(prev.reversed() + [["at": .number(t), "swapouts": m["swapouts"], "avail_mb": m["availableMB"]]])
+      try db.prepare("INSERT OR REPLACE INTO memhist (at, free_pct, swap_mb, swapouts, pageouts, pressure, avail_mb, onset_mb) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(.number(t), m["freePercent"], m["swapUsedMB"], m["swapouts"], m["pageouts"], m["pressureLevel"], m["availableMB"], onset)
       try db.prepare("DELETE FROM memhist WHERE at < ?").run(.number(t - keepMs))
     }
+  }
+
+  public static func memoryFacts(_ db: Database, _ m: JSON, _ limits: JSON, _ t: Double) throws -> JSON {
+    let q = limits["queue"], windowMs = (q["readingMaxAgeSeconds"].jsNum + q["pollSeconds"].jsNum) * 1000
+    let onsets = try db.prepare("SELECT onset_mb FROM memhist WHERE onset_mb IS NOT NULL AND at >= ?")
+      .all(.number(t - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000)).map { $0["onset_mb"] }
+    let since = try db.prepare("SELECT swapouts FROM memhist WHERE at >= ? AND at < ? AND swapouts IS NOT NULL ORDER BY at LIMIT 1").get(.number(t - windowMs), .number(t))
+    return Shadow.withFloor(m, onsets, since?["swapouts"] ?? .null, windowMs / 1000)
   }
 
   static func parsedData(_ row: JSON?) throws -> JSON {
@@ -161,6 +176,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     }
     var (readings, errors) = try takeReading(db.dir, net, env)
     let t = nowMs()
+    if readings["memory"].truthy, let m = try? memoryFacts(db, readings["memory"], limits, t) { readings["memory"] = m }
     if let procs = readings["agentProcs"].asArray, let marked = try? Idle.idleRows(db, procs, t, limits) { readings["agentProcs"] = .array(marked) }
     let history = try db.prepare("SELECT at, free_gb AS freeGB FROM readings WHERE at >= ?").all(.number(t - 600000))
     var result: JSON = ["at": .string(isoString(t)), "readings": readings]
@@ -210,6 +226,34 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     return errno == EPERM
   }
 
+  public static func owns(_ pid: JSON, _ start: JSON) -> Bool {
+    guard let s = start.asDouble else { return alive(pid) }
+    guard alive(pid), let p = pid.asDouble, let now = Native.startTime(pid_t(p)) else { return false }
+    return abs(now - s) < 1
+  }
+
+  public static func supervised(_ j: JSON) -> Bool {
+    if !j["pidStart"].isNull { return owns(j["pid"], j["pidStart"]) }
+    return alive(j["pid"]) || (j["state"].asString == "running" && owns(j["childPid"], j["childStart"]))
+  }
+
+  public static func beatLimit(_ j: JSON) -> Double? {
+    guard let every = j["beatEvery"].asDouble else { return nil }
+    return BEAT_K * max(j["beatGap"].asDouble ?? 0, every + BUSY_MS)
+  }
+
+  public static func beatAge(_ j: JSON, _ now: Double) -> Double? {
+    guard let limit = beatLimit(j), let hb = j["heartbeat"].asDouble, now - hb > limit else { return nil }
+    return (now - hb) / 1000
+  }
+
+  public static func beat(_ db: Database, _ id: Double, _ now: Double, every: Double, _ set: String = "", _ args: [JSON] = []) throws {
+    try db.prepare("""
+      UPDATE jobs SET beat_gap = CASE WHEN ? - heartbeat <= ? * MAX(COALESCE(beat_gap, 0), COALESCE(beat_every, ?) + ?) THEN MAX(COALESCE(beat_gap, 0), ? - heartbeat) ELSE beat_gap END,
+          heartbeat = ?, beat_every = ?\(set) WHERE id = ?
+      """).run([.number(now), .number(BEAT_K), .number(every), .number(BUSY_MS), .number(now), .number(now), .number(every)] + args + [.number(id)])
+  }
+
 
   @discardableResult
   public static func record(_ db: Database, _ job: JSON, _ o: JSON) throws -> Int {
@@ -241,9 +285,8 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
   public static func sweep(_ db: Database, _ now: Double = nowMs()) throws -> [Int] {
     var gone: [Int] = []
     for j in try db.prepare("SELECT * FROM jobs").all() {
-      if alive(j["pid"]) { continue }
-      if j["state"].asString == "running" && alive(j["child_pid"]) { continue }
-      if j["state"].asString == "running" {
+      if supervised(asJob(j)) { continue }
+      if ["running", "finishing"].contains(j["state"].asString) {
         try record(db, j, [
           "status": "lost", "endedAt": .number(now), "durationS": j["started_at"].truthy ? .number((now - j["started_at"].jsNum) / 1000) : .null,
           "peakMB": j["peak_mb"], "cpuS": j["cpu_s"], "pgid": j["child_pid"], "tmpPath": j["tmp_dir"], "tmpState": j["tmp_dir"].truthy ? "kept (run lost)" : .null,
@@ -260,8 +303,9 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     var x: JSON = [
       "id": j["id"], "state": j["state"], "type": j["type"], "heavy": .bool(j["heavy"].truthy), "label": j["label"], "project": j["project"], "session": j["session"],
       "priority": j["priority"], "force": .bool(j["forced"].truthy), "pid": j["pid"], "arrivedAt": j["arrived_at"], "startedAt": j["started_at"], "heartbeat": j["heartbeat"],
-      "orphan": .bool(!alive(j["pid"])), "quietS": j["quiet_s"], "queueWaitedS": j["queue_wait_s"].or(0), "tmpDir": j["tmp_dir"], "childPid": j["child_pid"],
-      "peakMB": j["peak_mb"],
+      "orphan": .bool(j["pid_start"].isNull ? !alive(j["pid"]) : !owns(j["pid"], j["pid_start"])), "quietS": j["quiet_s"], "queueWaitedS": j["queue_wait_s"].or(0),
+      "tmpDir": j["tmp_dir"], "childPid": j["child_pid"], "peakMB": j["peak_mb"], "footMB": j["foot_mb"], "pidStart": j["pid_start"], "childStart": j["child_start"],
+      "beatEvery": j["beat_every"], "beatGap": j["beat_gap"],
     ]
     if let shape = Types.shape(j["cmd"].asString) { x["shape"] = .string(shape) }
     return x
@@ -287,7 +331,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       if !by[type]["projects"].has(project) { by[type]["projects"][project] = ["ok": [], "n": 0, "failed": 0] }
     }
     let rows = try db.prepare("""
-      SELECT type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
+      SELECT type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
           load_avg AS loadAvg FROM ledger WHERE status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC
       """).all()
     let keep = limits["queue"]["measuredLastRuns"].jsNum

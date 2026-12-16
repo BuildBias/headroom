@@ -6,27 +6,29 @@ enum PlanCommand {
     "\(Estimate.forecast(e)), \(Format.size(e["memMB"])), \(e["cpu"]) cores, \(Format.size(e["diskMB"])) disk; estimate: \(e["basis"])"
   }
 
-  static func planEffect(_ st: JSON, _ e: JSON, _ limits: JSON) -> JSON {
+  static func planEffect(_ st: JSON, _ e: JSON, _ limits: JSON, _ free: JSON = .null) -> JSON {
     let r = st["reading"]["readings"]
     let m = r["memory"]
-    let memNow = m["freePercent"]
-    let memAfter: JSON = !memNow.isNull && m["totalBytes"].truthy ? .number(jsRound(memNow.jsNum - (e["memMB"].jsNum * 1048576 / m["totalBytes"].jsNum) * 100)) : .null
+    let roomNow: JSON = Admit.baseRoom(m, limits["queue"]).map { .number(jsRound($0 - free["chargesMB"].or(0).jsNum)) } ?? .null
+    let roomAfter: JSON = roomNow.isNull ? .null : .number(roomNow.jsNum - e["memMB"].jsNum)
     let disk = Report.diskEffect(r["disk"]["freeGB"].asDouble, e["diskMB"].asDouble, limits)
     var risks: [String] = []
-    let stop = limits["stop"]["memoryFreePercent"], light = limits["light"]["memoryFreePercent"]
     if st["reading"]["verdict"].asString == "stop" { risks.append("the Mac says stop: nothing starts until that clears") }
     if disk["crosses"].truthy { risks.append("would leave under \(disk["limitGB"]) GB free disk") }
     if disk["nowGB"].isNull { risks.append("free disk unknown") }
-    if !memAfter.isNull && memAfter.jsNum < stop.jsNum { risks.append("would leave under \(stop)% memory free") }
-    else if !memAfter.isNull && memAfter.jsNum < light.jsNum { risks.append("would leave under \(light)% memory free") }
-    if memNow.isNull { risks.append("memory free unknown") }
+    if m["swapping"].truthy { risks.append("the Mac is swapping") }
+    if !roomAfter.isNull && roomAfter.jsNum < 0 { risks.append("needs \(Format.size(e["memMB"])), room \(Format.size(Swift.max(0, roomNow.jsNum)))") }
+    if roomNow.isNull { risks.append("memory free unknown") }
     if e["source"].asString == "guess" { risks.append(e["failed"].truthy ? "estimate is a guess (\(e["failed"]) failed runs, none successful)" : "estimate is a guess") }
     else if e["runs"] == 1 { risks.append("estimate is from 1 run") }
     if e["load"].truthy { risks.append("duration \(e["load"])") }
     if e["diskGuessed"].truthy { risks.append("disk estimate is a guess") }
     if let perCore = r["cpu"]["perCore"].asDouble, perCore > limits["light"]["loadPerCore"].jsNum { risks.append("Mac overbooked (\(toFixed(perCore, 1))x): timings unreliable") }
     return [
-      "memory": ["freePercentNow": memNow, "freePercentAfterStart": memAfter, "estimateMB": e["memMB"]],
+      "memory": [
+        "freePercentNow": m["freePercent"], "availableMB": m["availableMB"], "floorMB": m["floorMB"], "floorBasis": m["floorBasis"], "swapping": .bool(m["swapping"].truthy),
+        "roomMBNow": roomNow, "roomMBAfterStart": roomAfter, "estimateMB": e["memMB"],
+      ],
       "disk": ["freeGBNow": disk["nowGB"], "freeGBAtPeak": disk["atPeakGB"], "crosses": disk["crosses"], "limitGB": disk["limitGB"].or(.null), "estimateMB": e["diskMB"]],
       "duration": ["usualS": .number(jsRound(e["usualMinutes"].or(e["minutes"]).jsNum * 60)), "expectedS": .number(jsRound(e["minutes"].jsNum * 60)), "slowdown": e["factor"].or(1), "text": .string(Estimate.forecast(e))],
       "risks": JSON(risks),
@@ -59,7 +61,7 @@ enum PlanCommand {
     let admitted = decision["admit"].array.contains(-1)
     let w = Admit.expectedWait(me, waiting: all, running: running, estimates: st["estimates"], decision: decision, now: now)
     let e = Estimate.estimateOf(st["estimates"], type.name, .string(here), shape: shape)
-    let effect = planEffect(st, e, limits)
+    let effect = planEffect(st, e, limits, decision["free"])
     let sees = Hook.hookSees(command)
     var data: JSON = ["command": .string(command.jsSlice(0, 60))]
     for (k, v) in Types.describe(type).entries { data[k] = v }
@@ -76,14 +78,14 @@ enum PlanCommand {
     data["instantFailures"] = ["count": JSON(instant), "minutes": minutes]
     data["notes"] = .array(notes.map { Notes.noteJson($0, now) })
     let why = data.has("why") ? data["why"].jsText : "undefined"
-    func pct(_ v: JSON) -> String { v.isNull ? "unknown" : "\(v)%" }
+    func mem(_ v: JSON) -> String { v.isNull ? "unknown" : Format.size(v) }
     func gbv(_ v: JSON) -> String { v.isNull ? "unknown" : "\(v) GB" }
     let risks = effect["risks"].array.map(\.jsText)
     var lines = [
       row("type", "\(type.name)\(type.heavy ? " (heavy)" : "")\(hit != nil ? "" : " (no match: the hook ignores it; headroom run treats it as other)")"),
       row("estimate", est(e)),
       row("now", admitted ? "would start now (\(why))" : "would wait: \(why); estimated wait \(w == nil ? "unknown" : "\(Format.span(w))\(w != 0 ? Run.slowNote(st["estimates"]) : "")")"),
-      row("effect", "memory \(pct(effect["memory"]["freePercentNow"])) free now, about \(pct(effect["memory"]["freePercentAfterStart"])) after it starts; disk \(gbv(effect["disk"]["freeGBNow"])) free now, about \(gbv(effect["disk"]["freeGBAtPeak"])) at its peak\(effect["disk"]["crosses"].truthy ? " (under the \(effect["disk"]["limitGB"]) GB \(effect["disk"]["crosses"]) limit)" : "")"),
+      row("effect", "memory room \(mem(effect["memory"]["roomMBNow"])) now (\(mem(effect["memory"]["availableMB"])) available, floor \(mem(effect["memory"]["floorMB"]))), \(mem(effect["memory"]["roomMBAfterStart"])) after it starts; disk \(gbv(effect["disk"]["freeGBNow"])) free now, about \(gbv(effect["disk"]["freeGBAtPeak"])) at its peak\(effect["disk"]["crosses"].truthy ? " (under the \(effect["disk"]["limitGB"]) GB \(effect["disk"]["crosses"]) limit)" : "")"),
       row("risks", risks.isEmpty ? "none known" : risks.joined(separator: "; ")),
     ]
     if hit != nil && !sees { lines.append(row("hook", "does not see this command (no built-in keyword in it): run it through headroom run yourself")) }
