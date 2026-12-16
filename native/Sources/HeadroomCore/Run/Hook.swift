@@ -4,6 +4,7 @@ public enum Hook {
   public static var HEADROOM: String { joinPath(Paths.ROOT, "headroom.mjs") }
   public static var HOOKS: String { joinPath(Paths.ROOT, "hooks") }
   public static let PLUGIN_HOOKS = "${CLAUDE_PLUGIN_ROOT}/hooks"
+  public static let WAKE_TIMEOUT: Double = 600
 
   public static func stuckText(_ n: JSON) -> String {
     let disk = n["resource"].asString == "disk"
@@ -202,7 +203,7 @@ public enum Hook {
     ]
     for e in EVENTS[agent] ?? [] { hooks[e] = [event] }
     hooks["UserPromptSubmit"] = [["hooks": [["type": "command", "command": cmd("bash", "tell.sh"), "timeout": 5]]]]
-    if agent == "claude" { hooks["Stop"] = [["hooks": [["type": "command", "command": cmd("bash", "tell.sh"), "asyncRewake": true]]]] }
+    if agent == "claude" { hooks["Stop"] = [["hooks": [["type": "command", "command": .string("\(cmd("bash", "tell.sh").jsText) \(jsNumber(WAKE_TIMEOUT))"), "timeout": .number(WAKE_TIMEOUT), "asyncRewake": true]]]] }
     return ["hooks": hooks]
   }
 

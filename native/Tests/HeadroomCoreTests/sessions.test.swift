@@ -57,6 +57,7 @@ fileprivate func spawn(_ args: [String], _ input: String, _ extra: [String: Stri
   p.standardOutput = o
   p.standardError = e
   try p.run()
+  bound(p)
   p.waitUntilExit()
   let out = FileManager.default.contents(atPath: io + "/out") ?? Data()
   let err = FileManager.default.contents(atPath: io + "/err") ?? Data()
@@ -212,7 +213,7 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
     ])
   }
 
-  @Test("event.sh copes with a 5 MB input whose ids sit at either end, and with broken input")
+  @Test("event.sh copes with a 5 MB input whose ids sit at either end in under 1 s of CPU, and with broken input")
   func eventBig() throws {
     let dir = try tmp()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -223,9 +224,14 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
     #expect(tail.jsLength > 5_000_000)
     var times: [Double] = []
     for input in [tail, head] {
-      let t0 = Date()
-      let r = try run(EVENT, input, state)
-      times.append(Date().timeIntervalSince(t0) * 1000)
+      let tf = dir + "/time-\(times.count)"
+      let r = try spawn(["-c", "/usr/bin/time -p -o \"\(tf)\" bash \"\(EVENT)\""], input, ["HEADROOM_STATE": state, "HEADROOM_NODE": "/nonexistent/node"])
+      let cpu = (readText(tf) ?? "").components(separatedBy: "\n").compactMap { l -> Double? in
+        let p = l.split(separator: " ")
+        return p.count == 2 && (p[0] == "user" || p[0] == "sys") ? Double(p[1]) : nil
+      }
+      #expect(cpu.count == 2)
+      times.append(cpu.reduce(0, +) * 1000)
       #expect(ok(r))
     }
     #expect(times.max()! < 1000, "\(times)")

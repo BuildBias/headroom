@@ -39,6 +39,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], env: [String: String], i
   p.standardOutput = o
   p.standardError = e
   try p.run()
+  bound(p)
   i.fileHandleForWriting.write(Data(input.utf8))
   try i.fileHandleForWriting.close()
   var out = Data(), err = Data()
@@ -106,7 +107,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], env: [String: String], i
     let commands = file["hooks"].entries.flatMap { $0.value.array }.flatMap { $0["hooks"].array.map { $0["command"].jsText } }
     #expect(commands.count >= 8)
     for c in commands {
-      let m = re("^(?:sh|bash) \"\\$\\{CLAUDE_PLUGIN_ROOT\\}\\/(hooks\\/[\\w-]+\\.sh)\"$").exec(c)
+      let m = re("^(?:sh|bash) \"\\$\\{CLAUDE_PLUGIN_ROOT\\}\\/(hooks\\/[\\w-]+\\.sh)\"(?: \\d+)?$").exec(c)
       #expect(m != nil, "\(c)")
       if let m { #expect(FileManager.default.fileExists(atPath: ROOT + "/" + m[1]!), "\(m[1]!)") }
     }

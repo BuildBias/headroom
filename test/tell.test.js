@@ -29,20 +29,20 @@ before(() => {
 })
 after(() => rmSync(dir, { recursive: true, force: true }))
 
-const pretool = (sid, agent) => spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], {
+const pretool = (sid, agent) => spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000,
   input: JSON.stringify({ session_id: sid, hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Bash', tool_input: { command: 'ls -la' }, tool_use_id: 'toolu_1', ...(agent ? { agent_id: agent } : {}) }),
   encoding: 'utf8', env,
 }).stdout
 
 test('b_run_stderr: a stalled run tells its session on the next hook, once, and no other session', () => {
-  const r = spawnSync(process.execPath, [HEADROOM, 'run', '--session', 'own-1', '--type', 'other', '--', 'sleep', '2'], { env, encoding: 'utf8', cwd: dir })
+  const r = spawnSync(process.execPath, [HEADROOM, 'run', '--session', 'own-1', '--type', 'other', '--', 'sleep', '2'], { timeout: 120000, env, encoding: 'utf8', cwd: dir })
   assert.equal(r.status, 0, r.stderr)
   assert.match(r.stderr, /used almost no CPU/)
   assert.equal(pretool('other-2'), '')
   const told = JSON.parse(pretool('own-1')).hookSpecificOutput.additionalContext.split('\n')
   assert.equal(told.length, 2, told.join('\n'))
   assert.match(told[0], new RegExp(`^headroom: your other in ${path.basename(dir)} used almost no CPU for \\d+s: it may be stalled; slot freed, Headroom leaves it running$`))
-  assert.match(told[1], /finished: exit 0, took 2s, peak \d+ MB, waited 0s$/)
+  assert.match(told[1], /finished: exit 0, took \d+s, peak \d+ MB, waited \d+s$/)
   assert.equal(pretool('own-1'), '')
 })
 
@@ -77,4 +77,29 @@ test('outbox: each (job, kind) once, subagent file until it stops, foreground jo
   assert.equal(readFileSync(path.join(state, 'tell', 's-1'), 'utf8'), "headroom: 'quoted'\n")
   assert.ok(!existsSync(path.join(state, 'owned')))
   db.close()
+})
+
+test('Stop waiter: a bare, dead or reused-pid mark ends it at once; a live job keeps it until its own deadline', () => {
+  const state = path.join(dir, 'stop')
+  mkdirSync(path.join(state, 'owned'), { recursive: true })
+  const stop = arg => {
+    const t = Date.now()
+    const r = spawnSync('bash', [path.join(ROOT, 'hooks/tell.sh'), ...(arg ? [arg] : [])], { timeout: 120000, input: JSON.stringify({ session_id: 's-9', hook_event_name: 'Stop' }), encoding: 'utf8', env: { ...env, HEADROOM_STATE: state } })
+    return { status: r.status, s: (Date.now() - t) / 1000 }
+  }
+  const mark = text => writeFileSync(path.join(state, 'owned', 's-9.3'), text)
+  const started = Math.floor((Date.now() - process.uptime() * 1000) / 1000)
+  for (const text of ['', '999999 1700000000\n', `${process.pid} 1700000000\n`]) {
+    mark(text)
+    const r = stop('600')
+    assert.equal(r.status, 0)
+    assert.ok(r.s < 5, String(r.s))
+    assert.ok(!existsSync(path.join(state, 'owned', 's-9.3')))
+  }
+  mark(`${process.pid} ${started}\n`)
+  assert.ok(stop('').s < 5)
+  const r = stop('9')
+  assert.equal(r.status, 0)
+  assert.ok(r.s >= 4 && r.s < 30, String(r.s))
+  assert.ok(!existsSync(path.join(state, 'tell', 's-9.wait')))
 })

@@ -613,6 +613,8 @@ enum BarDraw {
   }
 
   static func stripe(_ t: Double) -> CGFloat { (CGFloat(t * 7) * 2).rounded(.down) / 2 }
+  static let scrollStep = Double(BarLayout.pitch) / BarLayout.speed
+  static let stripeStep = 1.0 / 14
 }
 
 func renderPreview(_ args: [String]) -> Int32 {
@@ -680,6 +682,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var animating = false
   var hoverTimer: Timer?
   var outsideSince: Date?
+  var monitors: [Any] = []
+  var pollTimer: Timer?
+  var pollSeconds: Double = 5
+  var wakeSource: DispatchSourceFileSystemObject?
   var onTop: Bool {
     get { UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true }
     set { UserDefaults.standard.set(newValue, forKey: "onTop"); applyLevel() }
@@ -693,9 +699,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       b.sendAction(on: [.leftMouseUp, .rightMouseUp])
       b.imagePosition = .imageOnly
     }
-    let watch = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in self?.moved() }
-    watch.tolerance = 0.01
-    RunLoop.main.add(watch, forMode: .common)
+    monitors = [
+      NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.moved() } as Any,
+      NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.moved(); return e } as Any,
+    ]
     appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
     for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
@@ -707,7 +714,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     openAtLoginOnce()
     makePanel()
     startServer()
-    Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.poll() }
+    watchWake()
+    every(pollSeconds)
   }
 
   func applicationWillTerminate(_ note: Notification) {
@@ -756,6 +764,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func windowWillClose(_ note: Notification) { pinned = false }
+
+  func windowDidChangeOcclusionState(_ note: Notification) { redraw() }
 
   @objc func mouseEntered(with event: NSEvent) {}
   @objc func mouseExited(with event: NSEvent) { hideTip() }
@@ -836,7 +846,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   var overSince: Date?
   func moved() {
-    guard !pinned, !panel.isVisible else { return }
+    guard !pinned, let w = item.button?.window, NSEvent.mouseLocation.y >= w.frame.minY - 4, !panel.isVisible else { overSince = nil; return }
     if !mouseOverItem() { overSince = nil; return }
     if overSince != nil { return }
     overSince = Date()
@@ -1239,6 +1249,36 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
   }
 
+  func every(_ s: Double) {
+    pollSeconds = s
+    pollTimer?.invalidate()
+    let t = Timer(timeInterval: s, repeats: true) { [weak self] _ in self?.poll() }
+    t.tolerance = s / 10
+    RunLoop.main.add(t, forMode: .common)
+    pollTimer = t
+  }
+
+  func watchWake() {
+    wakeSource?.cancel()
+    wakeSource = nil
+    let env = ProcessInfo.processInfo.environment
+    let dir = env["HEADROOM_STATE"].flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Headroom").path
+    let file = "\(dir)/wake"
+    let made = Darwin.open(file, O_WRONLY | O_CREAT, 0o644)
+    if made >= 0 { Darwin.close(made) }
+    let fd = Darwin.open(file, O_EVTONLY)
+    guard fd >= 0 else { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.watchWake() }; return }
+    let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .attrib, .extend, .delete, .rename], queue: .main)
+    s.setEventHandler { [weak self, unowned s] in
+      guard let self else { return }
+      if !s.data.isDisjoint(with: [.delete, .rename]) { self.watchWake() }
+      self.poll()
+    }
+    s.setCancelHandler { Darwin.close(fd) }
+    s.resume()
+    wakeSource = s
+  }
+
   func poll() {
     guard let b = base, let u = URL(string: "api/state", relativeTo: b) else { return }
     var req = URLRequest(url: u)
@@ -1247,8 +1287,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
       guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       let parsed = BarState.parse(s)
+      let seconds = BarState.num(((s["limits"] as? [String: Any])?["queue"] as? [String: Any])?["pollSeconds"])
       DispatchQueue.main.async {
         guard let self else { return }
+        if let seconds, seconds > 0, seconds != self.pollSeconds { self.every(seconds) }
         self.show(parsed)
         if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
       }
@@ -1273,6 +1315,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var shown = BarState()
   var drawn: (BarState, Bool, BarFrame, CGFloat, CGFloat)?
   var layout: BarLayout?
+  var laidOut: (BarState, CGFloat)?
   var animStart = CACurrentMediaTime()
   var anim: Timer?
   var appearanceWatch: NSKeyValueObservation?
@@ -1288,17 +1331,30 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     redraw()
   }
 
+  var stripes: Bool { shown.job?.overdue == true && panel?.isVisible == true }
+
   func frameNow() -> BarFrame {
-    guard let L = layout, let job = shown.job, !shown.lowPower else { return BarFrame() }
+    guard let L = layout, shown.job != nil, !shown.lowPower else { return BarFrame() }
     let t = CACurrentMediaTime() - animStart
-    return BarFrame(scroll: BarDraw.scroll(L.loop, t), stripe: job.overdue ? BarDraw.stripe(t) : 0)
+    return BarFrame(scroll: BarDraw.scroll(L.loop, t), stripe: stripes ? BarDraw.stripe(t) : 0)
   }
 
   func redraw() {
     guard let b = item.button else { return }
     let h = NSStatusBar.system.thickness
-    let L = BarLayout(shown, height: h)
-    layout = L
+    if laidOut?.0 != shown || laidOut?.1 != h { layout = BarLayout(shown, height: h); laidOut = (shown, h) }
+    guard let L = layout else { return }
+    let step = shown.lowPower || shown.job == nil ? nil : stripes ? BarDraw.stripeStep : L.overflow > 0 ? BarDraw.scrollStep : nil
+    if step != anim?.timeInterval {
+      anim?.invalidate()
+      anim = nil
+      if let step {
+        let t = Timer(timeInterval: step, repeats: true) { [weak self] _ in self?.redraw() }
+        t.tolerance = step / 10
+        RunLoop.main.add(t, forMode: .common)
+        anim = t
+      }
+    }
     let f = frameNow(), dark = isDark
     if let d = drawn, d.0 == shown, d.1 == dark, d.2 == f, d.3 == h, d.4 == L.width { return }
     drawn = (shown, dark, f, h, L.width)
@@ -1309,16 +1365,6 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     item.length = L.width
     b.setAccessibilityLabel(shown.words)
     b.toolTip = nil
-    let moving = !shown.lowPower && shown.job != nil && (L.overflow > 0 || shown.job!.overdue)
-    if moving && anim == nil {
-      let t = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in self?.redraw() }
-      t.tolerance = 0.02
-      RunLoop.main.add(t, forMode: .common)
-      anim = t
-    } else if !moving, let t = anim {
-      t.invalidate()
-      anim = nil
-    }
   }
 }
 

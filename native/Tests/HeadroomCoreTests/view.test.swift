@@ -128,7 +128,7 @@ fileprivate struct Fixture {
     #expect(like("^application\\/json", r.headers["content-type"] ?? ""))
     #expect(r.headers["cache-control"] == "no-store")
     let s = try JSON.parse(r.body)
-    #expect(s.keys.sorted() == ["agents", "at", "errors", "headroom", "history", "kept", "last", "limits", "notes", "processes", "readings", "reasons", "today", "verdict"])
+    #expect(s.keys.sorted() == ["agents", "at", "errors", "headroom", "history", "kept", "last", "limits", "notes", "now", "processes", "readings", "reasons", "today", "verdict"])
     var today = s["today"]
     today["since"] = nil
     #expect(today == ["since": nil, "runs": 0, "waitedS": 0, "queued": 0, "failed": 0, "failedFast": 0, "lost": 0, "tmpKeptMB": 0])
@@ -153,8 +153,15 @@ fileprivate struct Fixture {
     #expect(s["headroom"] == ["running": [], "waiting": [], "holders": [], "leftBehind": [], "timesScaled": 1])
     #expect(s["last"] == [])
     #expect(s["kept"] == ["count": 0, "mb": 0, "atLeast": false])
+    #expect(s["limits"]["queue"]["pollSeconds"] == 5)
+    #expect(abs(s["now"].jsNum - nowMs()) < 60000)
     let again = try JSON.parse(try get(v.port, "/api/state").body)
     #expect(again["at"] == s["at"])
+    #expect(again["now"] == s["now"])
+    usleep(20000)
+    Store.wake(f.dir + "/state")
+    let woken = try JSON.parse(try get(v.port, "/api/state").body)
+    #expect(woken["now"].jsNum > s["now"].jsNum)
   }
 
   @Test("view: refuses a wrong Host, other methods and unknown paths") func refuses() throws {

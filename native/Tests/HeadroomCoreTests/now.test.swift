@@ -55,6 +55,7 @@ fileprivate func hook(_ input: String, _ state: String, _ extra: [String: String
   p.standardOutput = o
   p.standardError = e
   try p.run()
+  bound(p)
   p.waitUntilExit()
   let out = FileManager.default.contents(atPath: io + "/out") ?? Data()
   let err = FileManager.default.contents(atPath: io + "/err") ?? Data()

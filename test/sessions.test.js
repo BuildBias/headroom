@@ -26,8 +26,8 @@ const fresh = name => {
   mkdirSync(p, { recursive: true })
   return p
 }
-const run = (script, input, state, extra = {}) => spawnSync('/bin/sh', ['-c', `bash "${script}"`], { input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
-const pre = (input, state) => spawnSync('/bin/sh', [PRETOOL], { input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node' } })
+const run = (script, input, state, extra = {}) => spawnSync('/bin/sh', ['-c', `bash "${script}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
+const pre = (input, state) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node' } })
 const common = (more = {}) => ({ session_id: SID, transcript_path: `/x/p/${SID}.jsonl`, cwd: '/Users/me/Code/shop', permission_mode: 'default', ...more })
 
 test('pretool.sh records tool_use_id, agent and background on the same line, and the session file once', () => {
@@ -78,7 +78,7 @@ test('event.sh writes one line per event with ids and counts only, never content
   ])
 })
 
-test('event.sh copes with a 5 MB input whose ids sit at either end, and with broken input', () => {
+test('event.sh copes with a 5 MB input whose ids sit at either end in under 1 s of CPU, and with broken input', () => {
   const state = fresh('big')
   const out = 'line "quoted" \\ "tool_use_id":"toolu_FAKE" é\n'.repeat(110000)
   const tail = JSON.stringify({ ...common({ agent_id: 'abc', hook_event_name: 'PostToolUse' }), tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: { stdout: out }, tool_use_id: 'toolu_TAIL', duration_ms: 77 })
@@ -86,9 +86,11 @@ test('event.sh copes with a 5 MB input whose ids sit at either end, and with bro
   assert.ok(tail.length > 5e6)
   const times = []
   for (const input of [tail, head]) {
-    const t0 = process.hrtime.bigint()
-    const r = run(EVENT, input, state)
-    times.push(Number(process.hrtime.bigint() - t0) / 1e6)
+    const tf = path.join(state, `time-${times.length}`)
+    const r = spawnSync('/bin/sh', ['-c', `/usr/bin/time -p -o "${tf}" bash "${EVENT}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node' } })
+    const cpu = readFileSync(tf, 'utf8').split('\n').map(l => l.split(' ')).filter(p => p[0] === 'user' || p[0] === 'sys').map(p => +p[1])
+    assert.equal(cpu.length, 2)
+    times.push((cpu[0] + cpu[1]) * 1000)
     assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''])
   }
   assert.ok(Math.max(...times) < 1000, times.join(' '))

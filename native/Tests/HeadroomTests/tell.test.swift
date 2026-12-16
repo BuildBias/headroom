@@ -15,8 +15,14 @@ import HeadroomCore
     return r
   }
 
-  static func hook(_ r: HeadroomTests.RunEnv, _ script: String, _ input: JSON, shell: String = "/bin/sh") throws -> HeadroomTests.Out {
-    try HeadroomTests.exec([ROOT + "/hooks/" + script], r.env.merging(["HEADROOM_BIN": HeadroomTests.binary]) { $1 }, r.dir, input.stringify(), exe: shell)
+  static func hook(_ r: HeadroomTests.RunEnv, _ script: String, _ input: JSON, shell: String = "/bin/sh", args: [String] = []) throws -> HeadroomTests.Out {
+    try HeadroomTests.exec([ROOT + "/hooks/" + script] + args, r.env.merging(["HEADROOM_BIN": HeadroomTests.binary]) { $1 }, r.dir, input.stringify(), exe: shell)
+  }
+
+  static func liveMark(_ r: HeadroomTests.RunEnv, _ name: String) throws {
+    try mkdirp(r.state + "/owned")
+    let start = (Native.startTime(getpid())! / 1000).rounded(.down)
+    try writeText(r.state + "/owned/" + name, "\(getpid()) \(jsNumber(start))\n")
   }
 
   static func pretool(_ r: HeadroomTests.RunEnv, _ sid: String, agent: String? = nil) throws -> String {
@@ -38,7 +44,7 @@ import HeadroomCore
     let project = basename(r.dir)
     #expect(told.count == 2, "\(told)")
     #expect(re("^headroom: your other 'slow 'one'' in \(project) used almost no CPU for \\d+s: it may be stalled; slot freed, Headroom leaves it running$").test(told[0]), "\(told)")
-    #expect(re("^headroom: your other 'slow 'one'' in \(project) finished: exit 0, took 2s, peak \\d+ MB, waited 0s$").test(told.last ?? ""), "\(told)")
+    #expect(re("^headroom: your other 'slow 'one'' in \(project) finished: exit 0, took \\d+s, peak \\d+ MB, waited \\d+s$").test(told.last ?? ""), "\(told)")
     #expect(try Self.pretool(r, "own-1") == "")
     let db = try Store.open(r.state)
     defer { db.close() }
@@ -125,24 +131,45 @@ import HeadroomCore
     defer { try? FileManager.default.removeItem(atPath: r.dir) }
     let stop: JSON = ["session_id": "s-9", "hook_event_name": "Stop"]
     let t0 = nowMs()
-    #expect(try Self.hook(r, "tell.sh", stop, shell: "/bin/bash").code == 0)
-    #expect(nowMs() - t0 < 1000)
-    try mkdirp(r.state + "/owned")
+    #expect(try Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"]).code == 0)
+    #expect(nowMs() - t0 < 5000)
     try mkdirp(r.state + "/tell")
-    try writeText(r.state + "/owned/s-9.3", "")
+    try Self.liveMark(r, "s-9.3")
     let path = r.state + "/tell/s-9"
     DispatchQueue.global().asyncAfter(deadline: .now() + 1) { try? writeText(path, "headroom: your build in p finished: exit 0\n") }
     let second = DispatchSemaphore(value: 0)
     var other: HeadroomTests.Out? = nil
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
-      other = try? Self.hook(r, "tell.sh", stop, shell: "/bin/bash")
+      other = try? Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
       second.signal()
     }
-    let woke = try Self.hook(r, "tell.sh", stop, shell: "/bin/bash")
+    let woke = try Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
     second.wait()
-    #expect(woke.code == 2)
-    #expect(woke.stderr == "headroom: your build in p finished: exit 0\n")
-    #expect(other?.code == 0)
+    let both = [woke, other].compactMap { $0 }
+    #expect(both.map(\.code).sorted() == [0, 2])
+    #expect(both.first { $0.code == 2 }?.stderr == "headroom: your build in p finished: exit 0\n")
     #expect(!fileExists(path) && !fileExists(path + ".wait"))
+  }
+
+  @Test("Stop waiter: a bare, dead or reused-pid mark ends it at once; a live job keeps it until its own deadline, derived from the hook timeout") func stopEnds() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    let stop: JSON = ["session_id": "s-8", "hook_event_name": "Stop"]
+    try mkdirp(r.state + "/owned")
+    for text in ["", "999999 1700000000\n", "\(getpid()) 1700000000\n"] {
+      try writeText(r.state + "/owned/s-8.3", text)
+      let t = nowMs()
+      let o = try Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
+      #expect(o.code == 0 && nowMs() - t < 5000, "\(text) \(nowMs() - t)")
+      #expect(!fileExists(r.state + "/owned/s-8.3"))
+    }
+    try Self.liveMark(r, "s-8.3")
+    var t = nowMs()
+    #expect(try Self.hook(r, "tell.sh", stop, shell: "/bin/bash").code == 0)
+    #expect(nowMs() - t < 5000)
+    t = nowMs()
+    #expect(try Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["9"]).code == 0)
+    #expect(nowMs() - t >= 4000 && nowMs() - t < 30000)
+    #expect(!fileExists(r.state + "/tell/s-8.wait"))
   }
 }

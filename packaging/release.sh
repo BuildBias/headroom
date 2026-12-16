@@ -16,7 +16,31 @@ plugin=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' .clau
 echo "version $version, $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD)"
 
 step "swift test"
-(cd native && swift test)
+plan=$(cd native && headroom plan --json -- swift test 2>/dev/null) || plan='{}'
+bound=$(PLAN=$plan node --input-type=module -e "
+import { loadLimits } from '$root/lib/limits.mjs'
+const q = loadLimits().queue, e = JSON.parse(process.env.PLAN).estimate ?? {}
+const longest = e.maxS ?? (e.minutes ?? 10) * 60
+console.log(Math.ceil(Math.max(q.overdueMinSeconds, q.overdueFactor * longest)))
+") || die "could not work out the swift test time limit"
+basis=$(printf '%s' "$plan" | sed -n 's/.*"basis":"\([^"]*\)".*/\1/p')
+echo "time limit ${bound}s: Headroom's overdue rule on the longest recorded swift test (${basis:-no runs recorded, type guess})"
+set -m
+(cd native && exec swift test) &
+tp=$!
+set +m
+waited=0
+while kill -0 "$tp" 2>/dev/null; do
+  if [ "$waited" -ge "$bound" ]; then
+    kill -TERM -"$tp" 2>/dev/null || true
+    sleep 5
+    kill -KILL -"$tp" 2>/dev/null || true
+    die "swift test still running after ${bound}s; stopped it"
+  fi
+  sleep 5
+  waited=$((waited + 5))
+done
+wait "$tp" || die "swift test failed"
 
 step "build"
 sh native/build.sh

@@ -76,8 +76,8 @@ public enum Tell {
   public static func own(_ dir: String, _ job: JSON) {
     guard told(job), let f = ownedFile(dir, job) else { return }
     try? mkdirp(joinPath(dir, OWNED_DIR))
-    let fd = open(f, O_WRONLY | O_CREAT, 0o644)
-    if fd >= 0 { close(fd) }
+    let start = Native.startTime(getpid()).map { jsNumber(($0 / 1000).rounded(.down)) } ?? "0"
+    try? writeText(f, "\(getpid()) \(start)\n")
   }
 
   public static func disown(_ dir: String, _ job: JSON) {

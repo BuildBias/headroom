@@ -7,6 +7,12 @@ public enum View {
   static let HOUR: Double = 3600000
   static let TOP = 8
 
+  static func woke(_ dir: String) -> Double {
+    var st = stat()
+    guard stat(Store.wakeFile(dir), &st) == 0 else { return 0 }
+    return Double(st.st_mtimespec.tv_sec) * 1000 + Double(st.st_mtimespec.tv_nsec) / 1e6
+  }
+
   static func sid(_ s: JSON) -> JSON { s.truthy ? .string(s.jsText.jsSlice(0, 8)) : .null }
   static func base(_ n: JSON) -> JSON { .string(Procs.cut(n)) }
   static func procRow(_ p: JSON) -> JSON { ["name": base(p["name"]), "count": p["count"], "mb": p["mb"], "cpu": p["cpu"]] }
@@ -80,9 +86,10 @@ public enum View {
     let all = waiting + running + finishing
     return [
       "at": r["at"],
+      "now": .number(now),
       "verdict": r["verdict"],
       "reasons": r["reasons"],
-      "limits": ["stop": limits["stop"], "light": limits["light"], "queue": ["overdueFactor": q2["overdueFactor"], "overdueMinSeconds": q2["overdueMinSeconds"], "tmpKeepHours": q2["tmpKeepHours"]]],
+      "limits": ["stop": limits["stop"], "light": limits["light"], "queue": ["pollSeconds": q2["pollSeconds"], "overdueFactor": q2["overdueFactor"], "overdueMinSeconds": q2["overdueMinSeconds"], "tmpKeepHours": q2["tmpKeepHours"]]],
       "readings": readings,
       "errors": r["errors"].or(.emptyObject),
       "notes": .array(notes),
@@ -322,11 +329,12 @@ public enum View {
     func body() throws -> [UInt8] {
       lock.lock()
       defer { lock.unlock() }
-      if let c = cached, nowMs() - c.t < FRESH_MS { return c.body }
-      if kept == nil || nowMs() - kept!.t >= KEPT_MS { kept = (nowMs(), try keptSummary(db, limits)) }
+      let t = nowMs()
+      if let c = cached, t - c.t < FRESH_MS, View.woke(db.dir) < c.t { return c.body }
+      if kept == nil || t - kept!.t >= KEPT_MS { kept = (t, try keptSummary(db, limits)) }
       let s = try state(db, limits, types, kept: kept!.v)
       let b = Array(s.stringify().utf8)
-      cached = (nowMs(), b)
+      cached = (t, b)
       return b
     }
 

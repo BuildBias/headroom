@@ -201,7 +201,7 @@ const NAMED = (command, description, session) => JSON.stringify({ tool_name: 'Ba
 test('task names: a deny remembers the description and the next headroom run uses it as its label', () => {
   const config = path.join(dir, 'nap.json')
   writeFileSync(config, JSON.stringify({ types: { nap: { heavy: true, match: ['^sleep(?=\\s|$)'] } } }))
-  const hook = input => spawnSync(process.execPath, [HEADROOM, 'hook'], { env: { ...env, HEADROOM_CONFIG: config }, input, encoding: 'utf8', cwd: dir })
+  const hook = input => spawnSync(process.execPath, [HEADROOM, 'hook'], { timeout: 120000, env: { ...env, HEADROOM_CONFIG: config }, input, encoding: 'utf8', cwd: dir })
   const name = 'Run the paced upload ladder (1, 5, 20 people)'
   const out = JSON.parse(hook(NAMED('sleep 0.2 2>&1 | tail -1', name, 'sess-1')).stdout).hookSpecificOutput
   assert.equal(out.permissionDecision, 'deny')
@@ -240,7 +240,7 @@ test('task names: one line, control characters stripped, cut to 80 characters', 
 
 test('task names: a failed hint write leaves the hook answer unchanged', () => {
   const config = path.join(dir, 'nap.json')
-  const hook = input => spawnSync(process.execPath, [HEADROOM, 'hook'], { env: { ...env, HEADROOM_CONFIG: config }, input, encoding: 'utf8', cwd: dir })
+  const hook = input => spawnSync(process.execPath, [HEADROOM, 'hook'], { timeout: 120000, env: { ...env, HEADROOM_CONFIG: config }, input, encoding: 'utf8', cwd: dir })
   const plain = s => s.replace(/\d+/g, 'N')
   const before = hook(NAMED('sleep 0.5', 'A name', 'sess-3'))
   const db = open(env.HEADROOM_STATE)
@@ -266,7 +266,7 @@ test('pretool.sh wakes Node for a headroom.mjs run line only when it carries a d
   chmodSync(fake, 0o755)
   const reached = input => {
     rmSync(marker, { force: true })
-    spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { input, env: { ...env, HEADROOM_NODE: fake } })
+    spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input, env: { ...env, HEADROOM_NODE: fake } })
     return existsSync(marker)
   }
   assert.equal(reached(NAMED('node headroom.mjs run -- npm test', 'Run the tests', 's')), true)
@@ -277,7 +277,7 @@ test('pretool.sh wakes Node for a headroom.mjs run line only when it carries a d
 })
 
 test('pretool.sh is silent for ordinary commands and passes heavy ones on', () => {
-  const sh = input => spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { input, encoding: 'utf8', env: { ...env, HEADROOM_NODE: process.execPath } })
+  const sh = input => spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input, encoding: 'utf8', env: { ...env, HEADROOM_NODE: process.execPath } })
   for (const c of ['ls -la', 'git status', 'node headroom.mjs run -- npm test']) {
     const r = sh(HOOK(c))
     assert.deepEqual([r.status, r.stdout], [0, ''], c)
@@ -285,19 +285,19 @@ test('pretool.sh is silent for ordinary commands and passes heavy ones on', () =
   const r = sh(HOOK('cargo build'))
   assert.equal(r.status, 0)
   assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, 'deny')
-  const broken = spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { input: HOOK('cargo build'), encoding: 'utf8', env: { ...env, HEADROOM_NODE: '/nonexistent/node' } })
+  const broken = spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input: HOOK('cargo build'), encoding: 'utf8', env: { ...env, HEADROOM_NODE: '/nonexistent/node' } })
   assert.deepEqual([broken.status, broken.stdout], [0, ''])
 })
 
 test('session-start.sh prints a few lines and the last verdict', () => {
-  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { encoding: 'utf8', env })
+  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env })
   assert.equal(r.status, 0)
   const lines = r.stdout.trim().split('\n')
   assert.ok(lines.length <= 7)
   assert.ok(lines.includes('Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last).'))
   assert.match(lines.at(-2), /^Last reading: \S+ go$/)
   assert.match(lines.at(-1), /^Warn other agents about a broken folder or a long job: /)
-  const none = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { encoding: 'utf8', env: { ...env, HEADROOM_STATE: path.join(dir, 'missing') } })
+  const none = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, HEADROOM_STATE: path.join(dir, 'missing') } })
   assert.equal(none.status, 0)
   assert.doesNotMatch(none.stdout, /Last reading/)
 })
@@ -320,7 +320,7 @@ test('pretool.sh starts Node for every command a type can match, and not for ord
   chmodSync(fake, 0o755)
   const reached = c => {
     rmSync(marker, { force: true })
-    spawnSync('sh', [PRETOOL], { input: HOOK(c), env: { ...env, HEADROOM_NODE: fake } })
+    spawnSync('sh', [PRETOOL], { timeout: 120000, input: HOOK(c), env: { ...env, HEADROOM_NODE: fake } })
     return existsSync(marker)
   }
   for (const cmds of Object.values(SEED_CASES)) for (const c of cmds) assert.ok(reached(c), c)

@@ -310,6 +310,7 @@ public enum Run {
       out["state"] = mine?["state"] ?? .null
       return out
     }
+    if admit && !st["decision"]["admit"].array.isEmpty { Store.wake(db.dir) }
     if admit, let seen { _ = try? Shadow.shadowStep(db, seen) }
     return st
   }
@@ -910,6 +911,7 @@ public enum Run {
         return n
       }
     }
+    Store.wake(db.dir)
     var freeGB: JSON = .null
     if let f = Env.get("HEADROOM_FAKE_READING") { freeGB = (try? fakeFreeGB(f)) ?? .null } else { freeGB = Read.readDisk()?["freeGB"] ?? .null }
     var instantOthers: JSON = .null

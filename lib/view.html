@@ -374,7 +374,7 @@ function cmdRow(c, tree) {
   if (ic) ic.dataset.tip = wj ? rows('Waiting in Headroom', [['in line', wj.position + ' of ' + last.headroom.waiting.length], ['waited', dur(wj.waitedS)], ['starts', wj.startsInS == null ? 'when it fits' : wj.startsInS === 0 ? 'now' : 'in ~' + dur(wj.startsInS)], ['held by', wj.why || null, 'w']]) : state
   put(r, treeEl(tree), ic, el('span', 'cut cmd' + (c.loop ? ' wi' : ''), name, name),
     el('span', 'num sm res', cpu >= 1 ? cpu + '%' : '', 'CPU now'), el('span', 'num sm res', c.mb >= 10 ? mb(c.mb) : '', 'memory now'),
-    el('span', 'num sm age ' + (c.loop ? 'wi' : 'm'), short(age), age != null ? rows(null, [['started', hm(Date.now() - age * 1000)], ['running', dur(age)]]) : null))
+    live(el('span', 'num sm age ' + (c.loop ? 'wi' : 'm'), short(age), age != null ? rows(null, [['started', hm(Date.now() - age * 1000)], ['running', dur(age)]]) : null), age, text(short)))
   if (c.loop || queued) return r
   const key = curWho + '|' + name + '|' + Math.round(((last ? Date.parse(last.at) : Date.now()) / 1000 - (age || 0)) / 20)
   const h = cpuHist.get(key) || []
@@ -388,7 +388,9 @@ function cmdRow(c, tree) {
     const f = job.elapsedS / job.usualS, pb = el('span', 'pbar', null, rows('Progress', [['running', dur(job.elapsedS)], [job.usualIsGuess ? 'guess' : 'usually', dur(job.usualS)], ['peak memory', job.peakMB != null ? mb(job.peakMB) : null]])), pi = el('i', f > 1 ? 'over' : '')
     pi.style.width = Math.min(100, f * 100) + '%'
     pb.append(pi)
-    prog.append(pb, el('span', 'num sm ' + (f > 1 ? 'wi' : 'm'), short(job.elapsedS) + '/' + short(job.usualS)))
+    const pn = el('span', 'num sm ' + (f > 1 ? 'wi' : 'm'), short(job.elapsedS) + '/' + short(job.usualS))
+    prog.append(pb, pn)
+    live(pi, job.elapsedS, (n, e) => { const x = e / job.usualS; n.style.width = Math.min(100, x * 100) + '%'; n.classList.toggle('over', x > 1); pn.classList.toggle('wi', x > 1); pn.classList.toggle('m', x <= 1); pn.textContent = short(e) + '/' + short(job.usualS) }, last.now)
   }
   const procs = (c.procs || []).map(p => p.name + (p.count > 1 ? ' ×' + p.count : '')).join(' · ')
   const cont = tree.replace(/├ $/, '│ ').replace(/└ $/, '  ')
@@ -482,10 +484,10 @@ function qRow(o) {
   const wrap = document.createElement('div')
   wrap.style.setProperty('--k', 'var(--' + o.kind + ')')
   const r = el('div', 'qj' + (o.dim ? ' qd' : ''), null, null, o.copy)
-  if (o.fill != null) { const f = el('span', 'qf' + (o.fill > 1 ? ' over' : '')); f.style.width = Math.min(100, o.fill * 100) + '%'; r.append(f) }
+  if (o.fill != null) { const f = el('span', 'qf' + (o.fill > 1 ? ' over' : '')); f.style.width = Math.min(100, o.fill * 100) + '%'; r.append(f); if (o.grow) live(f, o.grow[0], (n, e) => { const x = e / o.grow[1]; n.style.width = Math.min(100, x * 100) + '%'; n.classList.toggle('over', x > 1) }, last.now) }
   const v = el('span', 'qv', null, o.vtip)
   if (o.dots) { const d = el('span', 'qdots'); d.append(el('i'), el('i'), el('i')); v.append(d) }
-  v.append(document.createTextNode(o.value || ''))
+  v.append(live(document.createTextNode(o.value || ''), o.tick, o.fmt && text(o.fmt), o.t))
   put(r, svg(o.icon), el('span', 'qn', o.name, o.tip), v)
   wrap.append(r)
   if (o.note) {
@@ -515,7 +517,7 @@ function renderQueue(s) {
     for (const sub of a.subagents || []) for (const c of sub.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting')) items.push({ c, w, p: a.project, sub: sub.description })
   }
   for (const it of items) if (it.c.headroom && it.c.headroom.jobId != null) seen.add(it.c.headroom.jobId)
-  for (const j of H.running || []) if (!seen.has(j.id)) items.push({ c: { name: null, ageS: j.elapsedS, headroom: { jobId: j.id, type: j.type, label: j.label, state: 'running' } }, w: null, p: j.project })
+  for (const j of H.running || []) if (!seen.has(j.id)) items.push({ c: { name: null, ageS: j.elapsedS, t: s.now, headroom: { jobId: j.id, type: j.type, label: j.label, state: 'running' } }, w: null, p: j.project })
   items.sort((x, y) => (y.c.ageS ?? 0) - (x.c.ageS ?? 0))
   const waiting = (H.waiting || []).slice().sort((x, y) => x.position - y.position)
   const queued = waiting.filter(j => j.blocked !== 'stuck' && j.blocked !== 'mac'), held = waiting.filter(j => j.blocked === 'stuck' || j.blocked === 'mac')
@@ -556,7 +558,7 @@ function qRun({ c, w, p, sub }, heavyWaits) {
   else if (job && job.heavy) { note = ['Heavy', memNow >= 10 ? gb(memNow) : null, heavyWaits ? 'other heavy jobs wait' : null, p]; nicon = 'heavy' }
   else { note = [null, w ? w + (sub ? ' › ' + sub : '') : null, usual, memNow >= 10 ? mb(memNow) : null, p]; nicon = 'running' }
   return qRow({
-    kind, icon: kind, name, fill: f, value: clock(age), nicon, note,
+    kind, icon: kind, name, fill: f, grow: f != null ? [job.elapsedS, job.usualS] : null, value: clock(age), tick: age, t: c.t, fmt: clock, nicon, note,
     copy: 'Headroom · task "' + name + '" · running ' + dur(age) + (age != null ? ' (since ' + hm(Date.now() - age * 1000) + ')' : '') + (w ? ' · ' + w : '') + (sub ? ' · subagent "' + sub + '"' : '') + (g && g.jobId != null ? ' · Headroom job ' + g.jobId : ''),
     tip: rows(name, [['agent', w ? w + (sub ? ' › ' + sub : '') : null], ['kind', job ? job.type : null], ['CPU now', cpu + '%'], ['memory', memNow >= 10 ? mb(memNow) : null], ['processes', procs]]),
     vtip: rows('Running', [['started', age != null ? hm(Date.now() - age * 1000) : null], ['running', dur(age)], [job && job.usualIsGuess ? 'guess' : 'usually', job && job.usualS ? dur(job.usualS) : null]]),
@@ -614,7 +616,7 @@ function qHeld(j, s) {
 function qYou(a) {
   const app = a.kind === 'codex' ? 'Codex' : 'Claude', ask = a.waiting.kind === 'input' ? 'question' : 'prompt'
   return qRow({
-    kind: 'other', icon: 'hand', name: who(a), dim: true, value: short(a.waiting.ageS), nicon: 'hand', note: [null, 'Answer the ' + ask + ' in ' + app],
+    kind: 'other', icon: 'hand', name: who(a), dim: true, value: short(a.waiting.ageS), tick: a.waiting.ageS, fmt: short, nicon: 'hand', note: [null, 'Answer the ' + ask + ' in ' + app],
     copy: 'Headroom · session "' + who(a) + '" waits for ' + (ask === 'prompt' ? 'a permission prompt' : 'an answer') + ' for ' + dur(a.waiting.ageS) + ' · pid ' + a.pid + (a.project ? ' · folder ' + a.project : ''),
     tip: rows(who(a), [['waits for', ask === 'prompt' ? 'permission' : 'an answer', 'b'], ['for', dur(a.waiting.ageS)], ['folder', a.project]]),
   })
@@ -670,8 +672,9 @@ function renderWork(s) {
     any = true
     curWho = who(a)
     const d = el('div', 'agent')
-    d.append(put(el('div', 'row', null, null, 'Headroom · session "' + who(a) + '"' + (a.session ? ' · id ' + a.session : '') + ' · pid ' + a.pid + (a.project ? ' · folder ' + a.project : '')), el('span', 'cut name', who(a)),
-      ...cols(a.totals && a.totals.cpu >= 1 ? Math.round(a.totals.cpu) + '%' : '', a.totals ? mb(a.totals.mb) : '', a.waiting ? short(a.waitingS) : '', a.waiting ? 'bi' : 'm', a.waiting ? icon('hand.raised.fill', 'bi') : null)))
+    const ac = cols(a.totals && a.totals.cpu >= 1 ? Math.round(a.totals.cpu) + '%' : '', a.totals ? mb(a.totals.mb) : '', a.waiting ? short(a.waitingS) : '', a.waiting ? 'bi' : 'm', a.waiting ? icon('hand.raised.fill', 'bi') : null)
+    if (a.waiting) live(ac[2].lastChild, a.waitingS, text(short))
+    d.append(put(el('div', 'row', null, null, 'Headroom · session "' + who(a) + '"' + (a.session ? ' · id ' + a.session : '') + ' · pid ' + a.pid + (a.project ? ' · folder ' + a.project : '')), el('span', 'cut name', who(a)), ...ac))
     const kids = [...cmds.map(c => ({ c })), ...heavy.map(g => ({ c: { ...g, name: g.headroom ? null : g.name + (g.count > 1 ? ' ×' + g.count : ''), ageS: g.oldestS, procs: [{ name: g.name, count: g.count }] } })), ...subs.map(sub => ({ sub })), ...recent.map(x => ({ done: x })), ...(loops ? [{ loops }] : [])]
     kids.forEach((k, i) => {
       const lastKid = i === kids.length - 1
@@ -731,11 +734,16 @@ function renderToday(s) {
   box.append(list)
 }
 
-let last = null, lastOk = 0
+let last = null, lastOk = 0, lives = []
+function live(n, s, f, t) { if (f && s != null && isFinite(s)) lives.push([n, s, f, t ?? readAt()]); return n }
+function text(fmt) { return (n, s) => { const t = fmt(s); if (n.textContent !== t) n.textContent = t } }
+function readAt() { return last ? Date.parse(last.at) : NaN }
+function advance(now = Date.now()) { for (const [n, s, f, t] of lives) f(n, s + (t > 0 ? Math.max(0, (now - t) / 1000) : 0)) }
 function render(s) {
   freshTick = s.at !== prevAt
   prevAt = s.at
   last = s
+  lives = []
   const bat = (s.readings || {}).battery
   document.documentElement.classList.toggle('still', !!(bat && bat.present && bat.state === 'discharging' && bat.percent < 10))
   renderMac(s)
@@ -744,6 +752,7 @@ function render(s) {
   renderWork(s)
   renderTop(s)
   renderToday(s)
+  advance()
 }
 async function tick() {
   try {
@@ -758,10 +767,11 @@ async function tick() {
     document.body.classList.add('off')
   }
 }
-let timer = null
+let timer = null, ticker = null
 function schedule() {
   clearInterval(timer)
-  if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, 4000) }
+  clearInterval(ticker)
+  if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, 4000); ticker = setInterval(advance, 1000) }
 }
 const tipEl = el('div', 'tip')
 document.body.append(tipEl)

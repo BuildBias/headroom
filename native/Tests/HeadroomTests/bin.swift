@@ -12,3 +12,10 @@ let builtBinary: String = {
   guard url.pathExtension == "xctest", FileManager.default.isExecutableFile(atPath: exe) else { fatalError("headroom binary not built next to \(url.path)") }
   return exe
 }()
+
+let HOOK_LIMIT_S: Double = 120
+
+func bound(_ p: Process, _ seconds: Double = HOOK_LIMIT_S) {
+  let pid = p.processIdentifier
+  DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { if p.isRunning { kill(pid, SIGKILL) } }
+}

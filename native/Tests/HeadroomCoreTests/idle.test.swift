@@ -81,6 +81,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
   p.standardOutput = o
   p.standardError = FileHandle.nullDevice
   try p.run()
+  bound(p)
   i.fileHandleForWriting.write(Data(input.utf8))
   try i.fileHandleForWriting.close()
   let out = o.fileHandleForReading.readDataToEndOfFile()
@@ -137,10 +138,15 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     try writeText(dir + "/fake.json", fake.stringify())
     let db = try Store.open(state)
     defer { db.close() }
+    let t1 = nowMs()
     let r = try Store.reading(db, defaults, fresh: true, env: ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
     #expect(byPid(r["readings"]["agentProcs"].array)[7601]?["idleS"] == 1000)
     #expect(try Store.latest(db)["readings"]["agentProcs"].array.contains { $0["pid"] == 7601 && $0["idleS"] == 1000 })
     #expect(readText(state + "/tell/" + SID) == "headroom: your leftover git (pid 7601) idle 16m40s; stop it if it's yours\n")
+    var later = fake
+    let aged = jsRound((nowMs() - t1) / 1000)
+    later["readings"]["agentProcs"] = .array(procs.array.map { p in var x = p; x["ageS"] = .number(p["ageS"].jsNum + aged); return x })
+    try writeText(dir + "/fake.json", later.stringify())
     _ = try Store.reading(db, defaults, fresh: true, env: ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
     #expect(readText(state + "/tell/" + SID) == "headroom: your leftover git (pid 7601) idle 16m40s; stop it if it's yours\n")
   }

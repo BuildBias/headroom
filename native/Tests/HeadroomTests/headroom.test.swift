@@ -409,6 +409,7 @@ extension HeadroomTests {
     p.standardOutput = FileHandle(forWritingAtPath: io + "/out")
     p.standardError = FileHandle(forWritingAtPath: io + "/err")
     try p.run()
+    bound(p)
     p.waitUntilExit()
     return Out(code: p.terminationStatus, stdout: readText(io + "/out") ?? "", stderr: readText(io + "/err") ?? "")
   }

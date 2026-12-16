@@ -57,15 +57,15 @@ test('hook scripts default to the Application Support state folder', () => {
   const state = appSupport(home)
   mkdirSync(state, { recursive: true })
   writeFileSync(path.join(state, 'notes.txt'), 'note from another agent\n')
-  const start = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { encoding: 'utf8', env: clean({ HOME: home }) })
+  const start = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: clean({ HOME: home }) })
   assert.equal(start.status, 0)
   assert.match(start.stdout, /note from another agent/)
   assert.ok(start.stdout.includes(`node "${HEADROOM}" run -- <command>`))
   const input = JSON.stringify({ session_id: SID, hook_event_name: 'PreToolUse', tool_input: { command: 'ls', description: 'list' }, tool_use_id: 'toolu_1' })
-  assert.equal(spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { input, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
+  assert.equal(spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
   assert.deepEqual(readdirSync(path.join(state, 'now')), [SID])
   const ev = JSON.stringify({ session_id: SID, hook_event_name: 'PostToolUse', tool_use_id: 'toolu_1' })
-  assert.equal(spawnSync('bash', [path.join(ROOT, 'hooks/event.sh')], { input: ev, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
+  assert.equal(spawnSync('bash', [path.join(ROOT, 'hooks/event.sh')], { timeout: 120000, input: ev, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
   assert.deepEqual(readdirSync(path.join(state, 'events')), [SID])
 })
 
@@ -75,7 +75,7 @@ test('hooks/hooks.json is the Claude Code hook config, every command points at a
   const commands = Object.values(file.hooks).flat().flatMap(g => g.hooks.map(h => h.command))
   assert.ok(commands.length >= 8)
   for (const c of commands) {
-    const m = c.match(/^(?:sh|bash) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.sh)"$/)
+    const m = c.match(/^(?:sh|bash) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.sh)"(?: \d+)?$/)
     assert.ok(m, c)
     assert.ok(existsSync(path.join(ROOT, m[1])), m[1])
   }

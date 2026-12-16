@@ -26,7 +26,7 @@ const INPUT = (command, description, sid = SID) => JSON.stringify({
   session_id: sid, transcript_path: '/x/t.jsonl', cwd: '/tmp', permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name: 'Bash',
   tool_input: description === undefined ? { command } : { command, description }, tool_use_id: 'toolu_1',
 })
-const hook = (input, state, extra = {}) => spawnSync('/bin/sh', [PRETOOL], { input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
+const hook = (input, state, extra = {}) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
 const lines = (state, sid = SID) => readFileSync(path.join(state, 'now', sid), 'utf8').split('\n').filter(Boolean)
 
 test('pretool.sh records time, agent pid and description of a plain command, and nothing of the command', () => {
