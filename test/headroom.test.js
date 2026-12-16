@@ -30,7 +30,7 @@ before(() => {
   writeFileSync(path.join(dir, 'fake.json'), JSON.stringify({ readings: healthy }))
   mkdirSync(path.join(dir, 'vm'))
   env = {
-    ...process.env, HEADROOM_CLAUDE_PROJECTS: path.join(dir, 'projects'), HEADROOM_STATE: path.join(dir, 'state'), HEADROOM_TMP_ROOT: path.join(dir, 'gtmp'), HEADROOM_QUIET: '', HEADROOM_NO_FETCH: '1', HEADROOM_FAKE_READING: path.join(dir, 'fake.json'), HEADROOM_POLL_SECONDS: '0.3', HEADROOM_VM_DIR: path.join(dir, 'vm'),
+    ...process.env, HEADROOM_CLAUDE_PROJECTS: path.join(dir, 'projects'), HEADROOM_STATE: path.join(dir, 'state'), HEADROOM_TMP_ROOT: path.join(dir, 'gtmp'), HEADROOM_QUIET: '', HEADROOM_NO_FETCH: '1', CLAUDE_CODE_SESSION_ID: '', HEADROOM_FAKE_READING: path.join(dir, 'fake.json'), HEADROOM_POLL_SECONDS: '0.3', HEADROOM_VM_DIR: path.join(dir, 'vm'),
     PATH: `${path.dirname(process.execPath)}:${process.env.PATH}`,
   }
 })
@@ -498,7 +498,7 @@ test('SIGTERM to headroom run stops the command too, records the run and exits 1
   assert.deepEqual([row.status, row.exit_code, row.signal, row.stopped_by, row.left_alive], ['done', 143, 'SIGTERM', 'SIGTERM', 0])
 })
 
-test('incident 944: a stuck job says so, names who holds memory and its options, even with --quiet', () => {
+test('incident 944: a job stuck while Headroom jobs run says so, names who holds memory and its options, even with --quiet', () => {
   const sub = path.join(dir, 'stuck')
   mkdirSync(path.join(sub, 'state', 'sessions'), { recursive: true })
   writeFileSync(path.join(sub, 'state', 'sessions', 'abc12345-0000'), '4242\t/nowhere/abc12345-0000.jsonl\t/tmp/ios\n')
@@ -509,6 +509,9 @@ test('incident 944: a stuck job says so, names who holds memory and its options,
   const memory = [{ name: 'Simulator', count: 1, mb: 1400, cpu: 5 }, { name: 'node', count: 3, mb: 700, cpu: 9 }, { name: 'claude', count: 1, mb: 600, cpu: 5 }]
   const fake = { ...healthy, memory: { ...healthy.memory, freePercent: 30, availableMB: 2622, pressureLevel: 2 }, processes: { ...healthy.processes, groups: { memory, cpu: [] } }, agentProcs: rows }
   writeFileSync(path.join(sub, 'fake.json'), JSON.stringify({ readings: fake }))
+  const hold = open(path.join(sub, 'state'))
+  hold.prepare("INSERT INTO jobs (state, type, heavy, label, project, pid, arrived_at, started_at, heartbeat, foot_mb) VALUES ('running', 'other', 0, 'holder', 'p', ?, ?, ?, ?, 0)").run(process.pid, Date.now(), Date.now(), Date.now())
+  hold.close()
   const r = spawnSync(process.execPath, [HEADROOM, 'run', '--quiet', '--type', 'xcode', '--max-wait', '1', '--', 'true'],
     { env: { ...env, HEADROOM_STATE: path.join(sub, 'state'), HEADROOM_FAKE_READING: path.join(sub, 'fake.json') }, encoding: 'utf8', cwd: dir })
   assert.equal(r.status, 75, r.stderr)

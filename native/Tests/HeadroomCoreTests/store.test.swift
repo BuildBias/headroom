@@ -6,7 +6,7 @@ import Testing
   static let NODE_SCHEMA = #"""
 cmdpeaks:id TEXT*,session TEXT,peak_mb REAL,peak_cpu REAL,seen_at INTEGER!,headroom INTEGER
 hints:id INTEGER*,session TEXT,key TEXT!,description TEXT!,at INTEGER!
-jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL
+jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL,agent TEXT,bg INTEGER
 latest:id INTEGER*,at INTEGER!,claimed INTEGER,data TEXT
 ledger:id INTEGER*,type TEXT!,label TEXT,project TEXT,session TEXT,cmd TEXT,forced INTEGER!,status TEXT!,waited_s REAL,duration_s REAL,peak_mb REAL,cpu_s REAL,disk_mb REAL,exit_code INTEGER,started_at TEXT,ended_at TEXT,disk_peak_mb REAL,disk_peak_swap_mb REAL,swap_grew_mb REAL,tmp_left_mb REAL,tmp_files INTEGER,tmp_at_least INTEGER,tmp_state TEXT,tmp_path TEXT,cwd_grew_mb REAL,watch_grew TEXT,load_start REAL,load_avg REAL,cores_used REAL,quiet_max_s REAL,signal TEXT,pgid INTEGER,est_minutes REAL,est_mem_mb REAL,est_basis TEXT,measure_ms TEXT,left_alive INTEGER,left_procs TEXT,overdue INTEGER,stopped_by TEXT,instant_fail INTEGER,job_id INTEGER,job_arrived_at INTEGER,mem_basis TEXT
 memhist:at INTEGER*,free_pct REAL,swap_mb REAL,swapouts INTEGER,pageouts INTEGER,pressure INTEGER,avail_mb REAL,onset_mb REAL
@@ -1130,6 +1130,35 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     let f = try Store.memoryFacts(db, ["totalBytes": 8589934592, "availableMB": 1000, "swapouts": 109], Limits.defaults, T)
     #expect([f["floorMB"], f["swapping"], f["swapWindowS"]] == [1200, true, 10])
     #expect(try Store.memoryFacts(db, ["totalBytes": 8589934592, "swapouts": 109], Limits.defaults, T + 30000)["swapping"] == false)
+  }
+
+  @Test("room counts what stayed available over the settle window: a spike alone does not admit, a steady level does") func steadyRoom() throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir)
+    let T = nowMs()
+    func facts(_ before: [(Double, Double)], _ now: Double) throws -> JSON {
+      try db.exec("DELETE FROM memhist")
+      for (ago, mb) in before { try Store.saveMemory(db, T - ago * 1000, ["availableMB": .number(mb)]) }
+      return try Store.memoryFacts(db, ["totalBytes": 8589934592, "availableMB": .number(now)], Limits.defaults, T)
+    }
+    let spike = try facts([(25, 800), (15, 1200), (5, 1300)], 2803)
+    #expect([spike["steadyMB"], spike["steadyWindowS"], spike["availableMB"]] == [1200, 20, 2803])
+    let steady = try facts([(15, 2700), (5, 2750)], 2803)
+    #expect(steady["steadyMB"] == 2700)
+    #expect(try facts([], 2803)["steadyMB"] == 2803)
+    let running: JSON = ["id": 1, "type": "other", "heavy": false, "priority": 0, "arrivedAt": .number(T - 60000), "startedAt": .number(T - 30000), "footMB": 500]
+    let waiting: JSON = ["id": 2, "type": "test-suite", "heavy": true, "priority": 0, "arrivedAt": .number(T - 1000)]
+    func decide(_ m: JSON) -> JSON {
+      Admit.decide(waiting: [waiting], running: [running], reading: ["memory": m, "cpu": ["cores": 8], "disk": ["freeGB": 50]], verdict: "go", limits: Limits.defaults, now: T)
+    }
+    #expect(decide(spike)["admit"] == [])
+    #expect(decide(spike)["because"]["2"] == "stuck: needs 500 MB, room for 307 MB even after Headroom jobs end")
+    #expect(decide(steady)["admit"] == [2])
+    var forced = waiting
+    forced["force"] = true
+    #expect(Admit.decide(waiting: [forced], running: [running], reading: ["memory": spike, "cpu": ["cores": 8], "disk": ["freeGB": 50]], verdict: "go", limits: Limits.defaults, now: T)["admit"] == [2])
+    db.close()
   }
 
   @Test("alive like process.kill(pid, 0)") func alive() {

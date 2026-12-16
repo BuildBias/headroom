@@ -6,7 +6,8 @@
 - `headroom.mjs`, `lib/`, `test/`: the Node version, kept as reference until the port is done, then removed.
 - `hooks/pretool.sh`: PreToolUse hook; keyword check in shell built-ins, then `headroom hook`.
 - `hooks/session-start.sh`: tells a new session about Headroom, last verdict, notes.
-- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `events/` in the state folder.
+- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `events/` in the state folder; hands over `tell/` lines.
+- `hooks/tell.sh`: `tell/` lines on UserPromptSubmit; on Stop waits while the session owns a job (`owned/`), then wakes it (`asyncRewake`).
 - `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
 - `SETUP.md`: setup steps for a user's coding agent.

@@ -201,6 +201,8 @@ public enum Hook {
       "PreToolUse": [["matcher": .string(agent == "codex" ? "^Bash$" : "Bash"), "hooks": [["type": "command", "command": cmd("sh", "pretool.sh"), "timeout": 20]]]],
     ]
     for e in EVENTS[agent] ?? [] { hooks[e] = [event] }
+    hooks["UserPromptSubmit"] = [["hooks": [["type": "command", "command": cmd("bash", "tell.sh"), "timeout": 5]]]]
+    if agent == "claude" { hooks["Stop"] = [["hooks": [["type": "command", "command": cmd("bash", "tell.sh"), "asyncRewake": true]]]] }
     return ["hooks": hooks]
   }
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 if [ -n "$BASH_VERSION" ]; then
   {
-    eh= er= et= ev= ex= es= ek= v=
+    eh= er= et= ev= ex= es= ek= ea= eo= v=
     IFS= read -r -d '' -n 2048 eh
     if [ $? -eq 0 ]; then
       er=$(</dev/stdin)
@@ -36,7 +36,7 @@ if [ -n "$BASH_VERSION" ]; then
             xs "${ek%:*}"
             case $v in
               ''|*[!A-Za-z0-9_.:-]*|?????????????????????????????????????????????????????????????????????????????????*) ;;
-              *) ex="$ex ${ek#*:}=$v" ;;
+              *) ex="$ex ${ek#*:}=$v"; [ "${ek#*:}" = a ] && ea=$v ;;
             esac
           done
           xf duration_ms
@@ -44,11 +44,28 @@ if [ -n "$BASH_VERSION" ]; then
           case $v in ''|?????????????*) ;; *) ex="$ex d=$v" ;; esac
           [ "$ev" = PostToolUseFailure ] && ex="$ex f=1"
           eh= et=
-          ed=${HEADROOM_STATE:-$HOME/Library/Application Support/Headroom}/events
+          ew=${HEADROOM_STATE:-$HOME/Library/Application Support/Headroom}
+          ed=$ew/events
           [ -d "$ed" ] || mkdir -p "$ed"
           ef=$ed/$es
           { PS4='\D{%s} $PPID $ev	'; set -x; : $ex; } 2>>"$ef"
           { set +x; } 2>/dev/null
+          eq=$ew/tell/$es
+          case $ev in
+            PostToolUse|PostToolUseFailure)
+              [ -n "$ea" ] && eq=$eq@$ea
+              if [ -s "$eq" ] && mv "$eq" "$eq.$$"; then
+                while IFS= read -r el || [ -n "$el" ]; do
+                  case $el in *[\"\\[:cntrl:]]*) ;; 'headroom: '*) eo="$eo${eo:+\\n}$el" ;; esac
+                done < "$eq.$$"
+                rm -f "$eq.$$"
+              fi ;;
+            SubagentStop)
+              if [ -n "$ea" ] && [ -s "$eq@$ea" ] && mv "$eq@$ea" "$eq@$ea.$$"; then
+                while IFS= read -r el || [ -n "$el" ]; do printf '%s\n' "$el"; done < "$eq@$ea.$$" >> "$eq"
+                rm -f "$eq@$ea.$$"
+              fi ;;
+          esac
           case $$ in
             *0)
               en=0 eb=0
@@ -70,5 +87,6 @@ if [ -n "$BASH_VERSION" ]; then
         fi ;;
     esac
   } >/dev/null 2>&1
+  [ -n "$eo" ] && printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$ev" "$eo"
 fi
 exit 0

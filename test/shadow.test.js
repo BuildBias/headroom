@@ -26,13 +26,14 @@ const EST = {
 }
 const reading = freePercent => ({ memory: { totalBytes: 8000 * MB, freePercent, availableMB: 80 * freePercent, floorMB: 0 }, cpu: { cores: 8 }, disk: { freeGB: 50 } })
 const job = (id, type, extra = {}) => ({ id, type, heavy: type !== 'light', priority: 0, arrivedAt: NOW - 60000 + id, project: 'code', ...extra })
+const BUSY = [job(9, 'light', { startedAt: NOW - 30000, footMB: 400 })]
 const LOOK = { medians: new Map([['suite/code', 900]]), failed: new Map([['xcode/ios', 2126]]), outside: new Map([['Build iOS', 1800]]) }
 
 const deepFreeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v) } return o }
 
 test('shadow variants never change the real admit, because, blocked or need', () => {
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' }), job(2, 'suite'), job(3, 'light')]
-  const ctx = { waiting, running: [], reading: reading(40), verdict: 'light', estimates: EST, limits: LIM, now: NOW }
+  const ctx = { waiting, running: BUSY, reading: reading(40), verdict: 'light', estimates: EST, limits: LIM, now: NOW }
   const real = decide(ctx)
   const frozen = deepFreeze(structuredClone({ ...ctx, decision: real }))
   const list = shadowFor({ ...frozen, look: LOOK })
@@ -41,9 +42,9 @@ test('shadow variants never change the real admit, because, blocked or need', ()
   assert.deepEqual(frozen.decision, real)
 })
 
-test('shadow records what each variant would admit while memory holds the job', () => {
+test('shadow records what each variant would admit while memory holds the job behind a running Headroom job', () => {
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' })]
-  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, now: NOW, look: LOOK }
+  const ctx = { waiting, running: BUSY, reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, now: NOW, look: LOOK }
   const real = decide(ctx)
   assert.equal(real.blocked[1], 'stuck')
   const list = shadowFor({ ...ctx, decision: real })
@@ -61,7 +62,7 @@ test('shadow records what each variant would admit while memory holds the job', 
 test('one shadow record per job per variant, however often it polls', () => {
   const d = db('once')
   const waiting = [job(1, 'xcode', { project: 'ios', label: 'Build iOS' })]
-  const ctx = { waiting, running: [], reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, look: LOOK }
+  const ctx = { waiting, running: BUSY, reading: reading(42), verdict: 'light', estimates: EST, limits: LIM, look: LOOK }
   for (let i = 0; i < 5; i++) {
     const c = { ...ctx, now: NOW + i * 5000 }
     saveShadow(d, shadowFor({ ...c, decision: decide(c) }), NOW + i * 5000)
@@ -151,16 +152,18 @@ test('measured lookup: outside peaks by command name, failed runs by type and pr
   d.close()
 })
 
-test('stuck lines reprint only when the shown text changes; sizes in 0.1 GB', () => {
+test('wait lines reprint when the kind of reason changes, not its numbers; sizes in 0.1 GB', () => {
   const j = { id: 4, type: 'xcode', heavy: true, project: 'ios', arrivedAt: NOW }
   const ctx = (afterMB, because = 'x') => ({ waiting: [j], running: [], estimates: EST, now: NOW,
     decision: { admit: [], because: { 4: because }, blocked: { 4: 'stuck' }, need: { 4: { resource: 'memory', needMB: 3000, roomMB: afterMB, afterMB } } } })
   assert.equal(shownKey(j, ctx(1234)), shownKey(j, ctx(1249)))
-  assert.notEqual(shownKey(j, ctx(1234)), shownKey(j, ctx(1251)))
+  assert.equal(shownKey(j, ctx(1234, 'stuck: needs 3000 MB, room for 1234 MB even after Headroom jobs end')), shownKey(j, ctx(1500, 'stuck: needs 3000 MB, room for 1500 MB even after Headroom jobs end')))
   assert.equal(waitLines(j, ctx(1234))[0], 'headroom: stuck: needs 3.0 GB (guess), room 1.2 GB even after Headroom jobs end')
   const queued = b => ({ ...ctx(0), decision: { admit: [], because: { 4: b }, blocked: { 4: 'queue' }, need: {} } })
   assert.equal(shownKey(j, queued('needs 1500 MB, room for 1238 MB')), shownKey(j, queued('needs 1500 MB, room for 1241 MB')))
-  assert.notEqual(shownKey(j, queued('needs 1500 MB, room for 1238 MB')), shownKey(j, queued('needs 1500 MB, room for 1338 MB')))
+  assert.equal(shownKey(j, queued('needs 1500 MB, room for 1238 MB')), shownKey(j, queued('needs 1500 MB, room for 1338 MB')))
+  assert.notEqual(shownKey(j, queued('needs 1500 MB, room for 1238 MB')), shownKey(j, queued('behind an earlier heavy job')))
+  assert.notEqual(shownKey(j, ctx(1234, 'needs 1500 MB, room for 1238 MB')), shownKey(j, queued('needs 1500 MB, room for 1238 MB')))
   assert.equal(roundSizes('needs 1500 MB, room for 1238 MB'), 'needs 1.5 GB, room for 1.2 GB')
 })
 

@@ -1,0 +1,131 @@
+import Foundation
+
+public enum Tell {
+  public static let OWNED_DIR = "owned"
+  static let SID = re("^[A-Za-z0-9_-]{1,64}$")
+  static let AGENT = re("^[A-Za-z0-9_-]{1,80}$")
+  static let SCHEMA = "CREATE TABLE IF NOT EXISTS jobtold (job_id INTEGER NOT NULL, arrived_at INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (job_id, arrived_at, kind));"
+  static let unsafe = re("[\"\\\\\\u0000-\\u001f\\u007f\\u2028\\u2029]", "g")
+
+  public struct Owner: Equatable {
+    public var sid: String?
+    public var agent: String?
+    public var bg: Bool?
+    public init(sid: String? = nil, agent: String? = nil, bg: Bool? = nil) {
+      self.sid = sid
+      self.agent = agent
+      self.bg = bg
+    }
+  }
+
+  public static func validSid(_ s: String?) -> String? { s.flatMap { SID.test($0) ? $0 : nil } }
+
+  public static func chain(_ rows: [Run.PsRow], _ from: Double) -> [(pid: Double, start: Double?)] {
+    var byPid: [Double: Run.PsRow] = [:]
+    for r in rows { byPid[r.pid] = r }
+    var out: [(pid: Double, start: Double?)] = []
+    var p = from
+    while p > 1, let r = byPid[p], out.count < 64 {
+      out.append((p, r.start))
+      p = r.ppid
+    }
+    return out
+  }
+
+  public static func ownerOf(_ records: [JSON], _ chain: [(pid: Double, start: Double?)], sid: String?) -> Owner {
+    var best: JSON? = nil
+    for (i, link) in chain.enumerated() where i > 0 {
+      let shell = chain[i - 1]
+      let mine = records.filter { $0["ppid"].jsNum == link.pid && (sid == nil || $0["sid"].asString == sid) }
+      if mine.isEmpty { continue }
+      let by = shell.start.map { $0 / 1000 + 1 } ?? .infinity
+      best = mine.filter { $0["t"].jsNum <= by }.max { a, b in a["t"].jsNum < b["t"].jsNum || (a["t"].jsNum == b["t"].jsNum && a["i"].jsNum < b["i"].jsNum) }
+      break
+    }
+    guard let r = best else { return Owner(sid: sid) }
+    return Owner(sid: sid ?? r["sid"].asString, agent: r["agentId"].asString, bg: r["bg"].asBool)
+  }
+
+  public static func records(_ dir: String, sid: String?) -> [JSON] {
+    let nowDir = joinPath(dir, Now.NOW_DIR)
+    let files = sid.map { [$0] } ?? (Sessions.listDir(nowDir) ?? []).filter { SID.test($0) }
+    return files.flatMap { f in
+      Now.parseNames(Sessions.readUTF8(joinPath(nowDir, f))).map { r -> JSON in
+        var x = r
+        x["sid"] = .string(f)
+        return x
+      }
+    }
+  }
+
+  public static func find(_ session: String?, dir: String, env: [String: String] = Env.current, rows: [Run.PsRow]? = Run.liveRows()) -> Owner {
+    let sid = validSid(session) ?? validSid(Env.get("CLAUDE_CODE_SESSION_ID", env))
+    guard let rows else { return Owner(sid: sid) }
+    return ownerOf(records(dir, sid: sid), chain(rows, Double(getpid())), sid: sid)
+  }
+
+  static func ensure(_ db: Database) throws { try db.exec(SCHEMA) }
+
+  public static func ownedFile(_ dir: String, _ job: JSON) -> String? {
+    guard let sid = validSid(job["session"].asString), let id = job["id"].asDouble else { return nil }
+    return joinPath(dir, OWNED_DIR, "\(sid).\(jsNumber(id))")
+  }
+
+  public static func told(_ job: JSON) -> Bool { job["bg"] != .number(0) && validSid(job["session"].asString) != nil }
+
+  public static func own(_ dir: String, _ job: JSON) {
+    guard told(job), let f = ownedFile(dir, job) else { return }
+    try? mkdirp(joinPath(dir, OWNED_DIR))
+    let fd = open(f, O_WRONLY | O_CREAT, 0o644)
+    if fd >= 0 { close(fd) }
+  }
+
+  public static func disown(_ dir: String, _ job: JSON) {
+    if let f = ownedFile(dir, job) { unlink(f) }
+  }
+
+  public static func stopped(_ dir: String, _ sid: String, _ agent: String) -> Bool {
+    Sessions.parseEvents(Sessions.readUTF8(joinPath(dir, Sessions.EVENTS_DIR, sid))).contains { $0["event"].asString == "SubagentStop" && $0["agentId"].asString == agent }
+  }
+
+  public static func target(_ dir: String, _ sid: String, _ agent: String?) -> String {
+    let name = agent.flatMap { AGENT.test($0) && !stopped(dir, sid, $0) ? "\(sid)@\($0)" : nil } ?? sid
+    return joinPath(dir, Idle.TELL_DIR, name)
+  }
+
+  public static func append(_ path: String, _ line: String) throws {
+    try mkdirp((path as NSString).deletingLastPathComponent)
+    let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard fd >= 0 else { throw Run.SysError(code: errno, message: "cannot open \(path)") }
+    defer { close(fd) }
+    let data = Array((line + "\n").utf8)
+    _ = data.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+  }
+
+  public static func clean(_ line: String) -> String { unsafe.replace(line, "'") }
+
+  public static func who(_ job: JSON) -> String {
+    let label = job["label"].asString.map { " '\(clean($0).jsSlice(0, 60))'" } ?? ""
+    return "your \(job["type"].jsText)\(label) in \(job["project"].asString ?? "?")"
+  }
+
+  @discardableResult
+  public static func job(_ db: Database, _ job: JSON, _ kind: String, _ line: String, now: Double = nowMs()) -> Bool {
+    guard told(job), let sid = validSid(job["session"].asString) else { return false }
+    do {
+      try ensure(db)
+      let n = try db.prepare("INSERT OR IGNORE INTO jobtold (job_id, arrived_at, kind, at) VALUES (?, ?, ?, ?)").run(job["id"], job["arrived_at"], .string(kind), .number(now)).changes
+      if n == 0 { return false }
+      try db.prepare("DELETE FROM jobtold WHERE at < ?").run(.number(now - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000))
+      try append(target(db.dir, sid, job["agent"].asString), clean(line))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  public static func finishedLine(_ job: JSON, _ r: JSON) -> String {
+    let exit = r["signal"].truthy ? "exit \(r["exitCode"]) (\(r["signal"]))" : "exit \(r["exitCode"])"
+    return "headroom: \(who(job)) finished: \(exit), took \(Format.span(r["durationS"])), peak \(Format.size(r["peakMB"])), waited \(Format.span(r["waitedS"]))\(r["stoppedBy"].truthy ? ", stopped by \(r["stoppedBy"])" : "")"
+  }
+}

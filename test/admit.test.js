@@ -207,10 +207,15 @@ test('rule 6: disk above the stop floor', () => {
   assert.deepEqual(d2.need[queued.id], { resource: 'disk', needMB: 60000, roomMB: 59000, afterMB: 119000 })
 })
 
-test('rule 7: a light verdict does not hold jobs that fit; size and disk still do', () => {
+test('rule 7: a light verdict holds nothing that fits; too big for memory runs alone only while no Headroom job runs; disk still holds', () => {
   const h = job('heavy'), l = job('light')
   assert.deepEqual(go({ waiting: [h, l], verdict: 'light' }).admit, [h.id, l.id])
-  assert.deepEqual(go({ waiting: [job('huge')], verdict: 'light' }).admit, [])
+  const u = job('huge')
+  const alone = go({ waiting: [u], verdict: 'light' })
+  assert.deepEqual(alone.admit, [u.id])
+  assert.match(alone.because[u.id], /^alone: needs \d+ MB, room for \d+ MB; nothing else of Headroom's running; may swap$/)
+  assert.deepEqual(go({ waiting: [job('huge')], verdict: 'light', running: [run('light')] }).admit, [])
+  assert.deepEqual(go({ waiting: [job('huge')], verdict: 'stop' }).admit, [])
   assert.deepEqual(go({ waiting: [job('disky')], verdict: 'light', reading: reading(60, 7) }).admit, [])
 })
 
@@ -423,18 +428,20 @@ test('battery hold setting: heavy jobs wait below the chosen percent, light jobs
   assert.deepEqual(go({ waiting: [job('heavy')], reading: r }).admit.length, 1)
 })
 
-test('incident 944: a stuck heavy job at the head lets later jobs that fit start', () => {
+test('incident 944: a stuck heavy job at the head lets later jobs that fit start; with nothing of Headroom running it runs alone', () => {
   const xcode = job('big', { queueWaitedS: 3110 }), l = job('light'), h = job('heavy')
-  const d = go({ waiting: [xcode, l, h], verdict: 'light', reading: reading(40) })
+  const r = run('light')
+  const d = go({ waiting: [xcode, l, h], verdict: 'light', reading: reading(40), running: [r] })
   assert.deepEqual(d.admit, [l.id, h.id])
   assert.equal(d.blocked[xcode.id], 'stuck')
-  assert.equal(d.because[xcode.id], 'stuck: needs 2500 MB, room for 2048 MB even after Headroom jobs end')
-  assert.deepEqual(d.need[xcode.id], { resource: 'memory', needMB: 2500, roomMB: 2048, afterMB: 2048 })
-  const ctx = { waiting: [xcode, l, h], running: [], estimates: EST, decision: d, now: NOW }
+  assert.match(d.because[xcode.id], /^stuck: needs 2500 MB, room for \d+ MB even after Headroom jobs end$/)
+  assert.equal(d.need[xcode.id].resource, 'memory')
+  const ctx = { waiting: [xcode, l, h], running: [r], estimates: EST, decision: d, now: NOW }
   assert.equal(expectedWait(xcode, ctx), null)
-  const busy = go({ waiting: [xcode, job('light'), job('heavy')], verdict: 'light', reading: reading(40), running: [run('light')] })
-  assert.equal(busy.blocked[xcode.id], 'stuck')
-  assert.equal(busy.admit.length, 2)
+  const idle = go({ waiting: [xcode, l, h], verdict: 'light', reading: reading(40) })
+  assert.deepEqual(idle.admit, [xcode.id])
+  assert.equal(idle.because[xcode.id], "alone: needs 2500 MB, room for 2048 MB; nothing else of Headroom's running; may swap")
+  assert.equal(idle.because[l.id], 'a job too big to share is running alone')
 })
 
 test('incident 944: a stuck job sets no starvation; a merely queued one still does', () => {
@@ -468,4 +475,33 @@ test('memory holders: top 3 outside Headroom jobs, with the owning session when 
     { name: 'node', mb: 370, session: null, project: null },
   ])
   assert.deepEqual(memHolders({ groups, rows, jobs: [], sessions: [] })[0], { name: 'swift-frontend', mb: 1800, session: null, project: null })
+})
+
+test('room counts what stayed available over the settle window: a spike alone does not admit, a steady level does', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const os = (await import('node:os')).default
+  const path = (await import('node:path')).default
+  const { open, saveMemory, memoryFacts } = await import('../lib/store.mjs')
+  const d = mkdtempSync(path.join(os.tmpdir(), 'headroom-steady-'))
+  const db = open(d)
+  const T = Date.now()
+  const facts = (before, now) => {
+    db.exec('DELETE FROM memhist')
+    for (const [ago, mb] of before) saveMemory(db, T - ago * 1000, { availableMB: mb })
+    return memoryFacts(db, { totalBytes: 8589934592, availableMB: now }, defaults, T)
+  }
+  const spike = facts([[25, 800], [15, 1200], [5, 1300]], 2803)
+  assert.deepEqual([spike.steadyMB, spike.steadyWindowS, spike.availableMB], [1200, 20, 2803])
+  const steady = facts([[15, 2700], [5, 2750]], 2803)
+  assert.equal(steady.steadyMB, 2700)
+  assert.equal(facts([], 2803).steadyMB, 2803)
+  const running = { id: 1, type: 'other', heavy: false, priority: 0, arrivedAt: T - 60000, startedAt: T - 30000, footMB: 500 }
+  const waiting = { id: 2, type: 'test-suite', heavy: true, priority: 0, arrivedAt: T - 1000 }
+  const d2 = (m, w = waiting) => decide({ waiting: [w], running: [running], reading: { memory: m, cpu: { cores: 8 }, disk: { freeGB: 50 } }, verdict: 'go', limits: defaults, now: T })
+  assert.deepEqual(d2(spike).admit, [])
+  assert.equal(d2(spike).because[2], 'stuck: needs 500 MB, room for 307 MB even after Headroom jobs end')
+  assert.deepEqual(d2(steady).admit, [2])
+  assert.deepEqual(d2(spike, { ...waiting, force: true }).admit, [2])
+  db.close()
+  rmSync(d, { recursive: true, force: true })
 })

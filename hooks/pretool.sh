@@ -82,6 +82,7 @@ if [ -n "$BASH_VERSION" ]; then
           fi
         fi
         gq=$gw/tell/$gs
+        [ "$ga" = - ] || gq=$gq@$ga
         if [ -s "$gq" ] && mv "$gq" "$gq.$$"; then
           while IFS= read -r gm || [ -n "$gm" ]; do
             case $gm in *[\"\\[:cntrl:]]*) ;; 'headroom: '*) gz="$gz${gz:+\\n}$gm" ;; esac

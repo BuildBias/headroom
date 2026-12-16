@@ -237,13 +237,14 @@ if (cmd === 'status' || cmd === 'check') {
   const st = await step(open(), limits, types, null, false)
   const f = st.decision.free ?? {}
   const m = {
-    roomMB: f.memMB == null ? null : Math.round(f.memMB), availableMB: f.availableMB ?? null, floorMB: f.floorMB ?? null, floorBasis: st.reading.readings.memory?.floorBasis ?? null,
+    roomMB: f.memMB == null ? null : Math.round(f.memMB), availableMB: f.availableMB ?? null, steadyMB: f.steadyMB ?? null, steadyWindowS: f.steadyWindowS ?? null,
+    floorMB: f.floorMB ?? null, floorBasis: st.reading.readings.memory?.floorBasis ?? null,
     reserveMB: f.reserveMB ?? null, chargesMB: f.chargesMB ?? 0, swapping: !!f.swapping,
   }
   const data = { verdict: st.reading.verdict, reasons: st.reading.reasons, project: here, running: st.running.length, waiting: st.waiting.length, types: roomData(st, types, limits, here), memory: m }
   say(data, [
     ...data.types.map(t => `${t.type.padEnd(14)} ${t.more}${t.more === 20 ? '+' : ''} more${t.why ? `: ${t.why}` : ''}  (${t.heavy ? 'heavy, ' : ''}${est(t.estimate)})`),
-    row('memory', m.roomMB == null ? 'unknown' : `room ${size(m.roomMB)}: ${size(m.availableMB)} available − floor ${size(m.floorMB)} (${m.floorBasis}) − Headroom jobs ${size(m.chargesMB)}${m.reserveMB > 0 ? ` − your margin ${size(m.reserveMB)}` : ''}${m.swapping ? '; swapping, heavy room 0' : ''}`),
+    row('memory', m.roomMB == null ? 'unknown' : `room ${size(m.roomMB)}: ${size(m.steadyMB)} available${m.steadyMB < m.availableMB ? ` (lowest in ${m.steadyWindowS}s, now ${size(m.availableMB)})` : ''} − floor ${size(m.floorMB)} (${m.floorBasis}) − Headroom jobs ${size(m.chargesMB)}${m.reserveMB > 0 ? ` − your margin ${size(m.reserveMB)}` : ''}${m.swapping ? '; swapping, heavy room 0' : ''}`),
     row('project', `${here} (estimates from its own runs, else the guess)`),
     row('now', `${data.running} running, ${data.waiting} waiting`),
     row('verdict', verdictLine(data)),

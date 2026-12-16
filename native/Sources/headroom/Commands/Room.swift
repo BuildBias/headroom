@@ -36,7 +36,7 @@ enum RoomCommand {
       "verdict": st["reading"]["verdict"], "reasons": st["reading"]["reasons"], "project": .string(c.here),
       "running": .number(Double(st["running"].array.count)), "waiting": .number(Double(st["waiting"].array.count)), "types": .array(types),
       "memory": [
-        "roomMB": f["memMB"].isNull ? .null : .number(jsRound(f["memMB"].jsNum)), "availableMB": f["availableMB"], "floorMB": f["floorMB"],
+        "roomMB": f["memMB"].isNull ? .null : .number(jsRound(f["memMB"].jsNum)), "availableMB": f["availableMB"], "steadyMB": f["steadyMB"], "steadyWindowS": f["steadyWindowS"], "floorMB": f["floorMB"],
         "floorBasis": st["reading"]["readings"]["memory"]["floorBasis"], "reserveMB": f["reserveMB"], "chargesMB": f["chargesMB"], "swapping": f["swapping"],
       ],
     ]
@@ -44,7 +44,7 @@ enum RoomCommand {
     c.say(data, (types.map { t in
       "\(t["type"].jsText.padEnd(14)) \(t["more"])\(t["more"].jsNum == 20 ? "+" : "") more\(t["why"].truthy ? ": \(t["why"])" : "")  (\(t["heavy"].truthy ? "heavy, " : "")\(est(t["estimate"])))"
     } + [
-      row("memory", m["roomMB"].isNull ? "unknown" : "room \(Format.size(m["roomMB"])): \(Format.size(m["availableMB"])) available − floor \(Format.size(m["floorMB"])) (\(m["floorBasis"])) − Headroom jobs \(Format.size(m["chargesMB"]))\(m["reserveMB"].jsNum > 0 ? " − your margin \(Format.size(m["reserveMB"]))" : "")\(m["swapping"].truthy ? "; swapping, heavy room 0" : "")"),
+      row("memory", m["roomMB"].isNull ? "unknown" : "room \(Format.size(m["roomMB"])): \(Format.size(m["steadyMB"])) available\(m["steadyMB"].jsNum < m["availableMB"].jsNum ? " (lowest in \(m["steadyWindowS"])s, now \(Format.size(m["availableMB"])))" : "") − floor \(Format.size(m["floorMB"])) (\(m["floorBasis"])) − Headroom jobs \(Format.size(m["chargesMB"]))\(m["reserveMB"].jsNum > 0 ? " − your margin \(Format.size(m["reserveMB"]))" : "")\(m["swapping"].truthy ? "; swapping, heavy room 0" : "")"),
       row("project", "\(c.here) (estimates from its own runs, else the guess)"),
       row("now", "\(data["running"]) running, \(data["waiting"]) waiting"),
       row("verdict", Store.verdictLine(data)),

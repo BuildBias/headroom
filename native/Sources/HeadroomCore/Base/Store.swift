@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
 """
 
   static let ADDED: [(String, [(String, String)])] = [
-    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL")]),
+    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL"), ("agent", "TEXT"), ("bg", "INTEGER")]),
     ("readings", [("load_per_core", "REAL")]),
     ("ledger", [
       ("disk_peak_mb", "REAL"), ("disk_peak_swap_mb", "REAL"), ("swap_grew_mb", "REAL"), ("tmp_left_mb", "REAL"), ("tmp_files", "INTEGER"), ("tmp_at_least", "INTEGER"),
@@ -142,12 +142,24 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     }
   }
 
+  public static func sampleMemory(_ db: Database, _ t: Double, every: Double, env: [String: String] = Env.current) {
+    guard let last = try? db.prepare("SELECT MAX(at) AS at FROM memhist").get()?["at"], last.isNull || t - last.jsNum >= every else { return }
+    var m = Native.memory()
+    if let fake = Env.get("HEADROOM_FAKE_READING", env) {
+      guard let text = readText(fake), let j = try? JSON.parse(text) else { return }
+      m = (j.has("readings") ? j["readings"] : j)["memory"]
+    }
+    try? saveMemory(db, t, m)
+  }
+
   public static func memoryFacts(_ db: Database, _ m: JSON, _ limits: JSON, _ t: Double) throws -> JSON {
     let q = limits["queue"], windowMs = (q["readingMaxAgeSeconds"].jsNum + q["pollSeconds"].jsNum) * 1000
     let onsets = try db.prepare("SELECT onset_mb FROM memhist WHERE onset_mb IS NOT NULL AND at >= ?")
       .all(.number(t - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000)).map { $0["onset_mb"] }
     let since = try db.prepare("SELECT swapouts FROM memhist WHERE at >= ? AND at < ? AND swapouts IS NOT NULL ORDER BY at LIMIT 1").get(.number(t - windowMs), .number(t))
-    return Shadow.withFloor(m, onsets, since?["swapouts"] ?? .null, windowMs / 1000)
+    let settleS = Limits.MEMORY_HISTORY["settleSeconds"].jsNum
+    let low = try db.prepare("SELECT MIN(avail_mb) AS mb FROM memhist WHERE at >= ? AND at < ? AND avail_mb IS NOT NULL").get(.number(t - settleS * 1000), .number(t))?["mb"] ?? .null
+    return Shadow.withFloor(m, onsets, since?["swapouts"] ?? .null, windowMs / 1000, low: low, settleS: settleS)
   }
 
   static func parsedData(_ row: JSON?) throws -> JSON {
@@ -284,14 +296,20 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
   @discardableResult
   public static func sweep(_ db: Database, _ now: Double = nowMs()) throws -> [Int] {
     var gone: [Int] = []
-    for j in try db.prepare("SELECT * FROM jobs").all() {
+    let all = try db.prepare("SELECT * FROM jobs").all()
+    let ids = Set(all.map { jsNumber($0["id"].jsNum) })
+    let owned = joinPath(db.dir, Tell.OWNED_DIR)
+    for f in Sessions.listDir(owned) ?? [] where !ids.contains(String(f.split(separator: ".").last ?? "")) { unlink(joinPath(owned, f)) }
+    for j in all {
       if supervised(asJob(j)) { continue }
       if ["running", "finishing"].contains(j["state"].asString) {
         try record(db, j, [
           "status": "lost", "endedAt": .number(now), "durationS": j["started_at"].truthy ? .number((now - j["started_at"].jsNum) / 1000) : .null,
           "peakMB": j["peak_mb"], "cpuS": j["cpu_s"], "pgid": j["child_pid"], "tmpPath": j["tmp_dir"], "tmpState": j["tmp_dir"].truthy ? "kept (run lost)" : .null,
         ])
+        Tell.job(db, j, "lost", "headroom: \(Tell.who(j)) was lost: its headroom run ended without recording it; its processes may still run (headroom board)")
       }
+      Tell.disown(db.dir, j)
       try db.prepare("DELETE FROM jobs WHERE id = ?").run(j["id"])
       gone.append(j["id"].asInt ?? 0)
     }

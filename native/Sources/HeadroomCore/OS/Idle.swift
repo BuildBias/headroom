@@ -173,7 +173,18 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
     }
   }
 
-  static let suffixRe = re("\\.\\d+$")
+  static let sidOfRe = re("^[A-Za-z0-9_-]+")
+  static let subFileRe = re("^([A-Za-z0-9_-]{1,64})@([A-Za-z0-9_-]{1,80})$")
+
+  static func handBack(_ dir: String, _ files: [String]) {
+    for f in files {
+      guard let m = subFileRe.exec(f), Tell.stopped(dir, m[1]!, m[2]!) else { continue }
+      let from = joinPath(dir, TELL_DIR, f), moving = "\(from).\(getpid())"
+      guard rename(from, moving) == 0 else { continue }
+      for l in (readText(moving) ?? "").components(separatedBy: "\n") where !l.isEmpty { try? Tell.append(joinPath(dir, TELL_DIR, m[1]!), l) }
+      unlink(moving)
+    }
+  }
 
   public static func tellIdle(_ db: Database, _ c: TellCtx) throws -> [JSON] {
     try ensure(db)
@@ -196,7 +207,8 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
     if fresh.isEmpty && files.isEmpty { return [] }
     let known = c.sessions()
     let sids = Set(known.map { $0["sid"].jsText })
-    for f in files where !sids.contains(suffixRe.replace(f, "")) { try? FileManager.default.removeItem(atPath: joinPath(tellDir, f)) }
+    for f in files where !sids.contains(sidOfRe.exec(f)?[0] ?? "") { try? FileManager.default.removeItem(atPath: joinPath(tellDir, f)) }
+    handBack(c.dir, files)
     if fresh.isEmpty { return [] }
     let list = Procs.agents(c.rows, c.jobs, at: c.at, sessions: known, idleLimit: limitFn(c.limits, c.types, c.estimates()))
     var out: [JSON] = []

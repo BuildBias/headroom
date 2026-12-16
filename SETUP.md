@@ -92,7 +92,7 @@ Headroom acts when work competes; one quick command alone passes straight throug
 
 Tell the user, one line each:
 
-- What changes: agents' heavy jobs take turns while memory and disk fit, the next starts as one ends; benches run alone.
+- What changes: agents' heavy jobs run only while memory and disk fit, the rest wait and start as room frees; benches run alone; background runs report back when they finish or stall.
 - Tool: the path in `$H`.
 - Hooks: the files `headroom install` changed, and their backups.
 - Data and settings: `~/Library/Application Support/Headroom`, on this Mac only (`headroom.config.json` goes here).

@@ -22,7 +22,7 @@ public enum Admit {
   }
 
   public static func baseRoom(_ m: JSON, _ q: JSON) -> Double? {
-    guard let avail = m["availableMB"].asDouble, let bytes = m["totalBytes"].asDouble, bytes > 0 else { return nil }
+    guard let avail = m["steadyMB"].asDouble ?? m["availableMB"].asDouble, let bytes = m["totalBytes"].asDouble, bytes > 0 else { return nil }
     let total = bytes / 1048576
     return avail - floorMB(m, total) - total * q["reserveFreePercent"].jsNum / 100
   }
@@ -129,9 +129,10 @@ public enum Admit {
         why = "needs \(e["memMB"]) MB, room for \(max(0, jsRound(fit)).js) MB\(heavy && swapping ? ", the Mac is swapping" : "")"; size = true; kind = busy() ? "queue" : "mac"
         need[j["id"].jsText] = ["resource": "memory", "needMB": e["memMB"], "roomMB": r0(fit), "afterMB": r0(roomAfter!)]
       }
-      if let w = why, size, i == 0, !busy(), verdict.asString == "go" {
+      if let w = why, size, i == 0, !busy(), verdict.asString != "stop" {
         alone = true
-        take(j, "alone: \(re("^stuck: ").replace(w, "")), nothing else running")
+        let memory = need[j["id"].jsText]?["resource"].asString == "memory"
+        take(j, "alone: \(re("^stuck: | even after Headroom jobs end$", "g").replace(w, "")); nothing else of Headroom's running; \(memory ? "may swap" : "may run slow")")
         continue
       }
       guard let w = why else { take(j, "fits"); continue }
@@ -142,7 +143,7 @@ public enum Admit {
     var out = result()
     let total = m["totalBytes"].asDouble.map { $0 / 1048576 }
     out["free"] = [
-      "memMB": room.map { .number($0) } ?? .null, "availableMB": m["availableMB"], "floorMB": total.map { .number(floorMB(m, $0)) } ?? .null,
+      "memMB": room.map { .number($0) } ?? .null, "availableMB": m["availableMB"], "steadyMB": m["steadyMB"].or(m["availableMB"]), "steadyWindowS": m["steadyWindowS"], "floorMB": total.map { .number(floorMB(m, $0)) } ?? .null,
       "reserveMB": total.map { .number($0 * q["reserveFreePercent"].jsNum / 100) } ?? .null, "chargesMB": .number(charges), "swapping": .bool(swapping),
       "cpu": .number(cpu), "cores": cores.map { .number($0) } ?? .null, "perCore": .number(perCore), "maxHeavy": q["maxHeavy"].asDouble.map { .number($0) } ?? .null,
     ]

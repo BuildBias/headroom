@@ -35,6 +35,7 @@ and holds heavy work until it fits.
 - Heavy jobs wait instead of triggering out-of-memory kills or restarts
 - Waiting jobs start by themselves when room frees up
 - Every run reports time, peak memory and disk used
+- Background runs report back to the agent that started them: stalled, finished, lost
 - A stuck job names the app holding the memory
 - Leftover processes and temp files, listed per agent
 - Works in every Claude Code and Codex session
@@ -172,7 +173,7 @@ Guesses until a project has its own runs; then measured.
 
 - `types`: new types, or overrides of built-in ones (`match` replaces the built-in list).
 - `stop`, `light`, `queue`: limits; defaults in `lib/limits.mjs`.
-- `queue.maxHeavy`, `queue.maxLight`: jobs running at once; 1 heavy and 4 light by default.
+- `queue.maxHeavy`, `queue.maxLight`: optional caps on jobs running at once; by default memory and disk decide.
 - A `bench` runs alone: it waits for other heavy jobs, and they wait for it.
 - `hold.batteryPercent`: heavy work waits on battery below this.
 - The hook sees a custom type only if its command contains a keyword from `HOOK_KEYWORDS` in `lib/hook.mjs`.

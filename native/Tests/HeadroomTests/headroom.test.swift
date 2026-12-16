@@ -389,7 +389,7 @@ extension HeadroomTests {
     return RunEnv(dir: dir, env: [
       "HEADROOM_CLAUDE_PROJECTS": dir + "/projects", "HEADROOM_STATE": dir + "/state", "HEADROOM_TMP_ROOT": dir + "/gtmp", "HEADROOM_QUIET": "",
       "HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_POLL_SECONDS": "0.3", "HEADROOM_VM_DIR": dir + "/vm", "HEADROOM_CONFIG": dir + "/none.json",
-      "HEADROOM_NODE": "", "HEADROOM_TELL": "",
+      "HEADROOM_NODE": "", "HEADROOM_TELL": "", "CLAUDE_CODE_SESSION_ID": "",
     ])
   }
 
@@ -861,7 +861,7 @@ extension HeadroomTests {
     #expect([row["status"], row["exit_code"], row["signal"], row["stopped_by"], row["left_alive"]] == ["done", 143, "SIGTERM", "SIGTERM", 0])
   }
 
-  @Test("incident 944: a stuck job says so, names who holds memory and its options, even with --quiet") func incident944() throws {
+  @Test("incident 944: a job stuck while Headroom jobs run says so, names who holds memory and its options, even with --quiet") func incident944() throws {
     let r0 = try Self.runEnv()
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let sub = r0.dir + "/stuck"
@@ -877,6 +877,11 @@ extension HeadroomTests {
       ["pid": 4250, "ppid": 4242, "ageS": 300, "cpuS": 10, "pcpu": 5, "rssMB": 500, "name": "node"],
     ]
     try Data((["readings": fake] as JSON).stringify().utf8).write(to: URL(fileURLWithPath: sub + "/fake.json"))
+    let hold = try Store.open(sub + "/state")
+    let t = nowMs()
+    try hold.prepare("INSERT INTO jobs (state, type, heavy, label, project, pid, pid_start, arrived_at, started_at, heartbeat, foot_mb) VALUES ('running', 'other', 0, 'holder', 'p', ?, ?, ?, ?, ?, 0)")
+      .run(.number(Double(getpid())), JSON(Native.startTime(getpid())), .number(t), .number(t), .number(t))
+    hold.close()
     let r = try r0.run(["run", "--quiet", "--type", "xcode", "--max-wait", "1", "--", "true"], ["HEADROOM_STATE": sub + "/state", "HEADROOM_FAKE_READING": sub + "/fake.json"])
     #expect(r.code == 75, "\(r.stderr)")
     let lines = r.stderr.components(separatedBy: "\n")

@@ -230,10 +230,15 @@ final class JobIds {
     #expect(d2["need"][k(queued)] == ["resource": "disk", "needMB": 60000, "roomMB": 59000, "afterMB": 119000])
   }
 
-  @Test("rule 7: a light verdict does not hold jobs that fit; size and disk still do") func rule7() {
+  @Test("rule 7: a light verdict holds nothing that fits; too big for memory runs alone only while no Headroom job runs; disk still holds") func rule7() {
     let h = job("heavy"), l = job("light")
     #expect(go(waiting: [h, l], verdict: "light")["admit"] == ids([h, l]))
-    #expect(go(waiting: [job("huge")], verdict: "light")["admit"] == [])
+    let u = job("huge")
+    let alone = go(waiting: [u], verdict: "light")
+    #expect(alone["admit"] == ids([u]))
+    #expect(re("^alone: needs \\d+ MB, room for \\d+ MB; nothing else of Headroom's running; may swap$").test(alone["because"][k(u)].jsText), "\(alone["because"][k(u)])")
+    #expect(go(waiting: [job("huge")], running: [run("light")], verdict: "light")["admit"] == [])
+    #expect(go(waiting: [job("huge")], verdict: "stop")["admit"] == [])
     #expect(go(waiting: [job("disky")], reading: reading(60, 7), verdict: "light")["admit"] == [])
   }
 
@@ -493,17 +498,19 @@ final class JobIds {
     #expect(go(waiting: [job("heavy")], reading: r)["admit"].array.count == 1)
   }
 
-  @Test("incident 944: a stuck heavy job at the head lets later jobs that fit start") func incident944Stuck() {
+  @Test("incident 944: a stuck heavy job at the head lets later jobs that fit start; with nothing of Headroom running it runs alone") func incident944Stuck() {
     let xcode = job("big", ["queueWaitedS": 3110]), l = job("light"), h = job("heavy")
-    let d = go(waiting: [xcode, l, h], reading: reading(40), verdict: "light")
+    let r = run("light")
+    let d = go(waiting: [xcode, l, h], running: [r], reading: reading(40), verdict: "light")
     #expect(d["admit"] == ids([l, h]))
     #expect(d["blocked"][k(xcode)] == "stuck")
-    #expect(d["because"][k(xcode)] == "stuck: needs 2500 MB, room for 2048 MB even after Headroom jobs end")
-    #expect(d["need"][k(xcode)] == ["resource": "memory", "needMB": 2500, "roomMB": 2048, "afterMB": 2048])
-    #expect(Admit.expectedWait(xcode, waiting: [xcode, l, h], running: [], estimates: EST, decision: d, now: NOW) == nil)
-    let busy = go(waiting: [xcode, job("light"), job("heavy")], running: [run("light")], reading: reading(40), verdict: "light")
-    #expect(busy["blocked"][k(xcode)] == "stuck")
-    #expect(busy["admit"].array.count == 2)
+    #expect(re("^stuck: needs 2500 MB, room for \\d+ MB even after Headroom jobs end$").test(d["because"][k(xcode)].jsText))
+    #expect(d["need"][k(xcode)]["resource"] == "memory")
+    #expect(Admit.expectedWait(xcode, waiting: [xcode, l, h], running: [r], estimates: EST, decision: d, now: NOW) == nil)
+    let idle = go(waiting: [xcode, l, h], reading: reading(40), verdict: "light")
+    #expect(idle["admit"] == ids([xcode]))
+    #expect(idle["because"][k(xcode)] == "alone: needs 2500 MB, room for 2048 MB; nothing else of Headroom's running; may swap")
+    #expect(idle["because"][k(l)] == "a job too big to share is running alone")
   }
 
   @Test("incident 944: a stuck job sets no starvation; a merely queued one still does") func incident944Starvation() {

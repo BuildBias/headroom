@@ -31,6 +31,7 @@ fileprivate func job(_ id: Double, _ type: String, _ extra: JSON = .emptyObject)
 
 fileprivate let LIM = Limits.mergeLimits(Limits.defaults, ["queue": ["reserveFreePercent": 15]])
 
+fileprivate let BUSY = [job(9, "light", ["startedAt": .number(NOW - 30000), "footMB": 400])]
 fileprivate let LOOK = Shadow.Lookup(medians: ["suite/code": 900], failed: ["xcode/ios": 2126], outside: ["Build iOS": 1800])
 
 fileprivate func decide(_ c: Shadow.Ctx) -> JSON {
@@ -47,7 +48,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
   @Test("shadow variants never change the real admit, because, blocked or need")
   func neverChanges() {
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"]), job(2, "suite"), job(3, "light")]
-    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(40), verdict: "light", estimates: EST, limits: LIM, now: NOW)
+    var ctx = Shadow.Ctx(waiting: waiting, running: BUSY, reading: reading(40), verdict: "light", estimates: EST, limits: LIM, now: NOW)
     let real = decide(ctx)
     ctx.decision = real
     ctx.look = LOOK
@@ -59,10 +60,10 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     #expect(ctx.waiting == waiting)
   }
 
-  @Test("shadow records what each variant would admit while memory holds the job")
+  @Test("shadow records what each variant would admit while memory holds the job behind a running Headroom job")
   func records() {
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"])]
-    var ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
+    var ctx = Shadow.Ctx(waiting: waiting, running: BUSY, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
     let real = decide(ctx)
     #expect(real["blocked"]["1"] == "stuck")
     ctx.decision = real
@@ -88,7 +89,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     let d = try Store.open(dir + "/once")
     defer { d.close() }
     let waiting = [job(1, "xcode", ["project": "ios", "label": "Build iOS"])]
-    let ctx = Shadow.Ctx(waiting: waiting, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
+    let ctx = Shadow.Ctx(waiting: waiting, running: BUSY, reading: reading(42), verdict: "light", estimates: EST, limits: LIM, now: NOW, look: LOOK)
     for i in 0..<5 {
       var c = ctx
       c.now = NOW + Double(i) * 5000
@@ -207,14 +208,14 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     #expect(look.medians["xcode/ios"] == 1200)
   }
 
-  @Test("stuck lines reprint only when the shown text changes; sizes in 0.1 GB") func stuckLines() {
+  @Test("wait lines reprint when the kind of reason changes, not its numbers; sizes in 0.1 GB") func stuckLines() {
     let j: JSON = ["id": 4, "type": "xcode", "heavy": true, "project": "ios", "arrivedAt": .number(NOW)]
     func ctx(_ afterMB: Double, _ because: String = "x") -> JSON {
       ["waiting": [j], "running": [], "estimates": EST, "now": .number(NOW),
        "decision": ["admit": [], "because": ["4": .string(because)], "blocked": ["4": "stuck"], "need": ["4": ["resource": "memory", "needMB": 3000, "roomMB": .number(afterMB), "afterMB": .number(afterMB)]]]]
     }
     #expect(Run.shownKey(j, ctx(1234)) == Run.shownKey(j, ctx(1249)))
-    #expect(Run.shownKey(j, ctx(1234)) != Run.shownKey(j, ctx(1251)))
+    #expect(Run.shownKey(j, ctx(1234, "stuck: needs 3000 MB, room for 1234 MB even after Headroom jobs end")) == Run.shownKey(j, ctx(1500, "stuck: needs 3000 MB, room for 1500 MB even after Headroom jobs end")))
     #expect(Run.waitLines(j, ctx(1234))[0] == "headroom: stuck: needs 3.0 GB (guess), room 1.2 GB even after Headroom jobs end")
     func queued(_ b: String) -> JSON {
       var c = ctx(0)
@@ -222,7 +223,9 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
       return c
     }
     #expect(Run.shownKey(j, queued("needs 1500 MB, room for 1238 MB")) == Run.shownKey(j, queued("needs 1500 MB, room for 1241 MB")))
-    #expect(Run.shownKey(j, queued("needs 1500 MB, room for 1238 MB")) != Run.shownKey(j, queued("needs 1500 MB, room for 1338 MB")))
+    #expect(Run.shownKey(j, queued("needs 1500 MB, room for 1238 MB")) == Run.shownKey(j, queued("needs 1500 MB, room for 1338 MB")))
+    #expect(Run.shownKey(j, queued("needs 1500 MB, room for 1238 MB")) != Run.shownKey(j, queued("behind an earlier heavy job")))
+    #expect(Run.shownKey(j, ctx(1234, "needs 1500 MB, room for 1238 MB")) != Run.shownKey(j, queued("needs 1500 MB, room for 1238 MB")))
     #expect(Run.roundSizes("needs 1500 MB, room for 1238 MB") == "needs 1.5 GB, room for 1.2 GB")
   }
 

@@ -32,5 +32,20 @@ if [ -s "$state/notes.txt" ]; then
     [ -n "$line" ] && printf '%s\n' "$line" && n=$((n + 1))
   done < "$state/notes.txt"
 fi
+input=
+[ -t 0 ] || while IFS= read -r line || [ -n "$line" ]; do input="$input$line"; done
+sid=${input#*\"session_id\":\"}
+sid=${sid%%\"*}
+case $input$sid in
+  *\"session_id\":\"*) case $sid in ''|*[!A-Za-z0-9_-]*) ;; *)
+    tf=$state/tell/$sid
+    if [ -s "$tf" ] && mv "$tf" "$tf.$$" 2>/dev/null; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case $line in 'headroom: '*) printf '%s\n' "$line" ;; esac
+      done < "$tf.$$"
+      rm -f "$tf.$$"
+    fi ;;
+  esac ;;
+esac
 printf '%s\n' "Warn other agents about a broken folder or a long job: $headroom note \"<text>\""
 exit 0

@@ -5,7 +5,7 @@ final class UninstallCommand {
   static let APP_ID = "com.buildbias.headroom"
   static let FLAGS: Set<String> = ["--all", "--purge", "--yes", "--dry-run", "--force"]
   static let LEFTOVERS = ["Preferences", "Caches", "HTTPStorages", "WebKit", "Saved Application State"]
-  static let script = re("\"([^\"]*)/hooks/(?:pretool|session-start|event)\\.sh\"")
+  static let script = re("\"([^\"]*)/hooks/(?:pretool|session-start|event|tell)\\.sh\"")
 
   let c: CLI
   let home: String

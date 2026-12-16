@@ -3,7 +3,7 @@ import Foundation
 public enum Limits {
   public static let RECENT: JSON = ["main": 8, "sub": 5, "hours": 2]
   public static let HOLDERS: JSON = ["top": 3]
-  public static let MEMORY_HISTORY: JSON = ["keepDays": 14, "gapSeconds": 120, "floorPercentile": 90, "floorFallbackPercent": 17]
+  public static let MEMORY_HISTORY: JSON = ["keepDays": 14, "gapSeconds": 120, "floorPercentile": 90, "floorFallbackPercent": 17, "settleSeconds": 20]
   public static let SHADOW: JSON = [
     "keepDays": 14,
     "lookupSeconds": 60,

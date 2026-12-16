@@ -257,10 +257,11 @@ public enum Run {
 
   public static func roundSizes(_ text: String) -> String { roundSizes(JSON.string(text)) }
 
+  static let numRe = re("\\d+(?:\\.\\d+)?", "g")
+
   public static func shownKey(_ job: JSON, _ ctx: JSON) -> String {
-    let n = ctx["decision"]["need"][idText(job)]
-    if ctx["decision"]["blocked"][idText(job)].asString == "stuck" && n.truthy { return stuckLines(job, ctx, n).joined(separator: "\n") }
-    return roundSizes(ctx["decision"]["because"][idText(job)])
+    let d = ctx["decision"], id = idText(job)
+    return "\(d["blocked"][id].asString ?? "") \(numRe.replace(d["because"][id].asString ?? "", "#"))"
   }
 
   static func stuckLines(_ job: JSON, _ ctx: JSON, _ n: JSON, _ held: [String] = []) -> [String] {
@@ -506,6 +507,8 @@ public enum Run {
     public var maxWait: Double?
     public var force: Bool
     public var session: String?
+    public var agent: String?
+    public var bg: Bool?
     public var keepTmp: Bool
     public var ownTmp: Bool
     public var quiet: Bool
@@ -543,7 +546,13 @@ public enum Run {
     let note: (String) -> Void = o.quiet ? { _ in } : warn
     var db: Database? = nil
     var jobId: Double? = nil
-    let leave = { if let db, let jobId { _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(jobId)); Store.wake(db.dir) } }
+    let leave = {
+      if let db, let jobId {
+        _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(jobId))
+        Tell.disown(db.dir, ["id": .number(jobId), "session": JSON(o.session)])
+        Store.wake(db.dir)
+      }
+    }
     let quit = { (sig: Int32) -> Never in
       leave()
       warn("headroom: stopped by \(name(sig)) sent to headroom run while it waited (for example a command timeout); the command never started")
@@ -559,6 +568,10 @@ public enum Run {
         res = .failOpen("Headroom's state database could not be opened: \(openError(error, Store.stateDir()))")
       }
       if let db {
+        let owner = Tell.find(o.session, dir: db.dir)
+        o.session = owner.sid
+        o.agent = owner.agent
+        o.bg = owner.bg
         _ = try? Residue.expire(db, limits)
         if o.label == nil, let key = Hints.keyOf(o.argv) {
           if let name = try? Hints.findHint(db, .string(key), session: JSON(o.session), mine: JSON(Env.get("CLAUDE_CODE_SESSION_ID"))), name.truthy { o.label = name.jsText }
@@ -589,12 +602,13 @@ public enum Run {
     let arrived = nowMs()
     let cwd = FileManager.default.currentDirectoryPath
     let id = Double(try db.prepare("""
-      INSERT INTO jobs (state, type, heavy, label, project, session, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat)
-          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session),
+      INSERT INTO jobs (state, type, heavy, label, project, session, agent, bg, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat)
+          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session), JSON(o.agent), o.bg.map { .number($0 ? 1 : 0) } ?? .null,
                .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
                JSON(Native.startTime(getpid())), .number(arrived), .number(arrived)).lastInsertRowid)
     setId(id)
+    Tell.own(db.dir, ["id": .number(id), "session": JSON(o.session), "bg": o.bg.map { .number($0 ? 1 : 0) } ?? .null])
     let key = jsNumber(id)
     var shown = 0.0, polled = arrived
     var lastWhy: JSON = .null
@@ -619,15 +633,19 @@ public enum Run {
       guard let me = st["waiting"].array.first(where: { $0["id"].asDouble == id }) else { throw JSONError(message: "Cannot read properties of undefined (reading 'id')") }
       let waited = (nowMs() - arrived) / 1000
       if let maxWait = o.maxWait, waited >= maxWait {
+        let row = try? db.prepare("SELECT * FROM jobs WHERE id = ?").get(.number(id))
         _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(id))
         Store.wake(db.dir)
+        if let row {
+          Tell.job(db, row, "gaveup", "headroom: \(Tell.who(row)) gave up after \(Format.span(waited)) waiting (--max-wait \(jsNumber(maxWait))) without running: \(roundSizes(st["decision"]["because"][key].or("not admitted")))")
+          Tell.disown(db.dir, row)
+        }
         warn("headroom: gave up after \(Format.span(waited)) (--max-wait \(jsNumber(maxWait))) without running the command, \(heldBy(me, st)): \(st["decision"]["because"][key].or("not admitted")); exit 75: try again later, raise --max-wait, or add --force after \"run\"")
         return .code(75)
       }
       let why = st["decision"]["because"][key]
       let shownNow = shownKey(me, st)
-      let stuck = st["decision"]["blocked"][key].asString == "stuck"
-      if shown == 0 || shownNow != lastKey || (!stuck && st["now"].jsNum - shown >= q["statusEverySeconds"].jsNum * 1000) {
+      if shown == 0 || shownNow != lastKey || st["now"].jsNum - shown >= q["statusEverySeconds"].jsNum * 1000 {
         var holders: [JSON] = []
         if st["decision"]["need"][key]["resource"].asString == "memory" {
           holders = Holders.holdersFor(st["reading"], st["waiting"].array + st["running"].array, db.dir)
@@ -724,7 +742,7 @@ public enum Run {
     var peak = 0.0, cpuS = 0.0, exited = false
     var minFree = free0
     var swapAtPeak: JSON = 0
-    var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false
+    var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false, stalls = 0
     let usualS = estimate["usualMinutes"].or(estimate["minutes"]).or(0).jsNum * 60
     let guessed = !estimate.truthy || estimate["source"].asString == "guess"
     var env = Env.current
@@ -760,16 +778,25 @@ public enum Run {
         while samples.count > 2 && cpuS - samples[1]["cpuS"].jsNum >= 1 { samples.removeFirst() }
       }
       disk()
+      Store.sampleMemory(db, now, every: sampleMs)
       let load = loadAvg() / cores
       loadSum += load
       loadN += 1
       let quiet = Measure.quietFor(samples)
       quietMax = Swift.max(quietMax, quiet)
       let stalled = quiet >= q["stallSeconds"].jsNum
-      if stalled && !warned { warn("headroom: this command used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled or waiting on something; Headroom leaves it running") }
+      if stalled && !warned {
+        stalls += 1
+        warn("headroom: this command used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled or waiting on something; Headroom leaves it running")
+        Tell.job(db, job, "stalled\(stalls)", "headroom: \(Tell.who(job)) used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled; slot freed, Headroom leaves it running")
+      }
+      if !stalled && warned { Tell.job(db, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
       warned = stalled
       let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
-      if ov["overdue"].truthy && !late { warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running") }
+      if ov["overdue"].truthy && !late {
+        warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running")
+        Tell.job(db, job, "overdue", "headroom: \(Tell.who(job)) is \(Report.overdueText(ov)); slot freed, Headroom leaves it running")
+      }
       late = late || ov["overdue"].truthy
       beat(sampleMs, ", peak_mb = ?, cpu_s = ?, quiet_s = ?, foot_mb = ?", [.number(peak), .number(cpuS), stalled ? .number(jsRound(quiet)) : .null, foot])
     }
@@ -894,6 +921,8 @@ public enum Run {
     row["waitedS"] = .number((start - job["arrived_at"].jsNum) / 1000)
     row["instantOthers"] = instantOthers
     for l in Report.endLines(row, ["freeGB": freeGB, "limits": limits]) { (l.hasPrefix("headroom: attention") ? warn : note)(l) }
+    Tell.job(db, job, "finished", Tell.finishedLine(job, row))
+    Tell.disown(db.dir, job)
     if let e = recordError {
       leave()
       warn("headroom: could not record the run: \(brief(e)) (Headroom's own problem; the command's output and exit code are unaffected)")

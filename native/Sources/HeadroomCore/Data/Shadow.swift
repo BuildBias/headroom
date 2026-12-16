@@ -230,8 +230,12 @@ public enum Shadow {
     return rows[n - 2]["avail_mb"]
   }
 
-  public static func withFloor(_ m: JSON, _ onsets: [JSON], _ since: JSON, _ windowS: Double) -> JSON {
+  public static func withFloor(_ m: JSON, _ onsets: [JSON], _ since: JSON, _ windowS: Double, low: JSON = .null, settleS: Double = Limits.MEMORY_HISTORY["settleSeconds"].jsNum) -> JSON {
     var x = m
+    if let a = m["availableMB"].asDouble {
+      x["steadyMB"] = .number(low.asDouble.map { min($0, a) } ?? a)
+      x["steadyWindowS"] = .number(settleS)
+    }
     let h = Limits.MEMORY_HISTORY, p = Estimate.percentile(onsets, h["floorPercentile"].jsNum)
     if p.isNull {
       x["floorMB"] = m["totalBytes"].asDouble.map { .number(jsRound($0 / MB * h["floorFallbackPercent"].jsNum / 100)) } ?? .null

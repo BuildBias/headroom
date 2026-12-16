@@ -73,7 +73,7 @@ fileprivate struct CLI {
     var e = ProcessInfo.processInfo.environment
     for (k, v) in [
       "HEADROOM_STATE": dir + "/state", "HEADROOM_TMP_ROOT": dir + "/gtmp", "HEADROOM_QUIET": "", "HEADROOM_FAKE_READING": dir + "/fake.json",
-      "HEADROOM_POLL_SECONDS": "0.3", "HEADROOM_VM_DIR": dir + "/vm", "HEADROOM_CONFIG": dir + "/none.json",
+      "HEADROOM_POLL_SECONDS": "0.3", "HEADROOM_VM_DIR": dir + "/vm", "HEADROOM_CONFIG": dir + "/none.json", "CLAUDE_CODE_SESSION_ID": "",
     ] { e[k] = v }
     env = e
   }
