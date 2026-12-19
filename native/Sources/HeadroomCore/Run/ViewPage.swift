@@ -861,7 +861,41 @@ function live(n, s, f, t) { if (f && s != null && isFinite(s)) lives.push([n, s,
 function text(fmt) { return (n, s) => { const t = fmt(s); if (n.textContent !== t) n.textContent = t } }
 function readAt() { return last ? Date.parse(last.at) : NaN }
 function advance(now = Date.now()) { for (const [n, s, f, t] of lives) f(n, s + (t > 0 ? Math.max(0, (now - t) / 1000) : 0)) }
+let held = null, holding = false
+function anchors() {
+  if (scrollY < 1) return null
+  const out = []
+  for (const n of document.querySelectorAll('main [data-key], main section')) {
+    if (n.closest('[data-gone]')) continue
+    const r = n.getBoundingClientRect()
+    if (r.height > 0 && r.top >= 0) { out.push({ sel: n.dataset.key ? '[data-key="' + CSS.escape(n.dataset.key) + '"]' : '#' + n.id, y: r.top }); if (out.length === 3) break }
+  }
+  return out.length ? out : null
+}
+function holdView() {
+  if (!held) return
+  for (const a of held) {
+    const n = [...document.querySelectorAll(a.sel)].find(x => !x.closest('[data-gone]'))
+    if (!n) continue
+    const d = n.getBoundingClientRect().top - a.y
+    if (Math.abs(d) >= 0.5) scrollBy(0, d)
+    return
+  }
+}
+function holdLoop() {
+  if (holding) return
+  holding = true
+  const step = () => { holdView(); if (!held || (Date.now() > settleUntil + 60 && !document.getAnimations().some(x => x.playState === 'running'))) { holding = false; return } requestAnimationFrame(step) }
+  requestAnimationFrame(step)
+}
+for (const e of ['wheel', 'touchmove', 'keydown']) addEventListener(e, () => { held = null }, { passive: true })
 function render(s) {
+  held = anchors() || (held && scrollY >= 1 ? held : null)
+  if (held) document.body.style.minHeight = document.documentElement.scrollHeight + 'px'
+  draw(s)
+  if (held) { holdView(); document.body.style.minHeight = ''; holdView(); holdLoop() }
+}
+function draw(s) {
   last = s
   lives = []
   totalMB = ((s.readings || {}).memory || {}).totalBytes / 2 ** 20 || totalMB
