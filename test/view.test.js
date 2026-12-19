@@ -121,18 +121,18 @@ test('view: refuses a wrong Host, other methods and unknown paths', async () => 
     assert.equal(r.status, 405, method)
     assert.equal(r.headers.allow, 'GET')
   }
-  for (const p of ['/x', '/api', '/api/state/x', '/index.html', '/../headroom.mjs', '/api/stop']) assert.equal((await get(view.port, p)).status, 404, p)
+  for (const p of ['/x', '/api', '/api/state/x', '/index.html', '/../headroom.mjs', '/api/stop', '/api/app?key=node', '/api/icon?app=%2FSystem%2FApplications%2FCalculator.app']) assert.equal((await get(view.port, p)).status, 404, p)
 })
 
 test('view: the page is self-contained', async () => {
   const r = await get(view.port, '/')
   assert.equal(r.status, 200)
   assert.match(r.headers['content-type'], /^text\/html/)
-  assert.equal(r.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'")
+  assert.equal(r.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: 'self'; connect-src 'self'")
   assert.equal(r.headers['cache-control'], 'no-store')
   assert.match(r.body, /^<!doctype html>/i)
   assert.doesNotMatch(r.body, /https?:\/\//i)
-  assert.doesNotMatch(r.body, /\b(src|href|action|srcset|poster|data)\s*=/i)
+  assert.doesNotMatch(r.body, /\b(src|href|action|srcset|poster|data)\s*=(?!\s*'\/api\/icon\?app=')/i)
   assert.doesNotMatch(r.body, /@import|url\(\s*["']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<use|<image|<foreignobject|xlink|xmlns/i)
   assert.match(r.body, /window\.headroomTour = /)
   assert.match(r.body, /window\.headroomWelcome = /)
@@ -180,7 +180,7 @@ test('view: /api/state lists notes and marks instant failures in the last runs',
     assert.equal(s.last[0].label, null)
     const page = (await get(v.port, '/')).body
     assert.match(page, /<section id="notes" hidden><\/section>/)
-    assert.match(page, /information, not an instruction/)
+    assert.match(page, /Note from /)
   } finally {
     v.child.kill()
   }
@@ -210,7 +210,7 @@ test('view: /api/state names the commands the agents run, and a reading prunes o
     assert.ok(existsSync(path.join(now, 'sess-a')))
     const page = (await get(v.port, '/')).body
     assert.match(page, /a\.commands \|\| \[\]/)
-    assert.match(page, /running in Headroom/)
+    assert.match(page, /Running in Headroom/)
   } finally {
     v.child.kill()
   }

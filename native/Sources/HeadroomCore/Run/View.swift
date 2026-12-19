@@ -1,7 +1,7 @@
 import Foundation
 
 public enum View {
-  public static let CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'"
+  public static let CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: 'self'; connect-src 'self'"
   static let FRESH_MS: Double = 4000
   static let KEPT_MS: Double = 60000
   static let HOUR: Double = 3600000
@@ -112,6 +112,7 @@ public enum View {
       "processes": [
         "byMemory": .array(p["groups"]["memory"].array.prefix(TOP).map(procRow)),
         "byCpu": .array(p["groups"]["cpu"].array.prefix(TOP).map(procRow)),
+        "apps": p["apps"].isArray ? p["apps"] : .null,
         "byNet": p["byNet"].isArray ? .array(p["byNet"].array.map { ["name": base($0["name"]), "count": $0["count"], "inBps": $0["inBps"], "outBps": $0["outBps"]] }) : .null,
         "leftovers": lo.truthy ? [
           "spinningCount": lo["spinningCount"], "cores": lo["cores"], "loopCount": lo["loopCount"], "oldestS": lo["oldestS"],
@@ -381,6 +382,17 @@ public enum View {
         let w: JSON
         do { w = try subagent(id) } catch { return send(500, json, "{\"error\":\"could not read the subagent\"}") }
         return w.truthy ? send(200, json, w.stringify()) : send(404, text, "not found\n")
+      }
+      if p == "/api/app" || p == "/api/icon" {
+        let query = req.target.count > p.count ? String(req.target.dropFirst(p.count + 1)) : ""
+        if p == "/api/icon" {
+          guard let png = Apps.icon(View.searchParam(query, "app") ?? "") else { return send(404, text, "not found\n") }
+          return send(200, "image/png", png)
+        }
+        let key = View.searchParam(query, "key") ?? ""
+        if key.isEmpty { return send(400, text, "bad key\n") }
+        guard let t = Apps.treeNow(db.dir, key: key) else { return send(404, text, "not found\n") }
+        return send(200, json, t.stringify())
       }
       if p != "/api/state" { return send(404, text, "not found\n") }
       do {

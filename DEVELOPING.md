@@ -90,6 +90,7 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 - Finds node: `HEADROOM_NODE`, login shell `PATH`, Homebrew, `/usr/local`, newest nvm.
 - Runs `headroom view --port 0` and shows the page in a panel.
 - Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.
+- Energy list: an app group shows while it uses something now: power of at least `SHOWN_W` (0.005 W: the smallest value the panel prints as non-zero, two decimals), %CPU (other users' processes), or memory ≥ `MEM_NOISE_MB` (`Apps.swift`, 20 MB: the largest sample-to-sample memory rise of a job at rest, measured 17–18 Dec).
 - Uninstall Headroom…: bundled `headroom uninstall --all --yes`, then `--unregister`, Trash, quit.
 
 ## Build

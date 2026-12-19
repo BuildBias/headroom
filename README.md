@@ -25,7 +25,7 @@
 > Headroom shows you what this Mac can take right now and queues heavy commands until they fit. As many runs go at
 > once as the Mac can hold, and each one runs on stable ground.
 
-<p align="center"><img src="docs/demo.gif" width="440" alt="Headroom menu bar item and panel: a build finishes, a queued test starts, a bench waits for memory"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.gif"><img src="docs/hero.gif" width="440" alt="Headroom menu bar item and panel: a benchmark finishes, a queued iPhone build starts when memory frees up"></picture></p>
 
 Coding agents start tests, builds and browsers side by side. Too many at once and the Mac runs out of memory: swap,
 out-of-memory kills, frozen apps, crashes, restarts. Headroom shows every agent the memory, CPU, disk and battery left,
@@ -36,9 +36,13 @@ and holds heavy work until it fits.
 - Waiting jobs start by themselves when room frees up
 - Every run reports time, peak memory and disk used
 - Background runs report back to the agent that started them: stalled, finished, lost
-- A stuck job names the app holding the memory
+- Apps by power and memory, each opening to its processes
 - Leftover processes and temp files, listed per agent
 - Works in every Claude Code and Codex session
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/energy-dark.gif"><img src="docs/energy.gif" width="440" alt="Energy list: apps by power and memory, sorted by Power, one app opened to its processes"></picture></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tooltip-dark.gif"><img src="docs/tooltip.gif" width="440" alt="Hovering an app shows its processes and their share of power; hovering Memory shows what is available"></picture></p>
 
 ## Where it matters
 

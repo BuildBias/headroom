@@ -69,6 +69,28 @@ public enum Native {
     return rc == 0 ? Double(ri.ri_phys_footprint) : nil
   }
 
+  public static func energy(_ pid: pid_t) -> Double? {
+    var ri = rusage_info_v6()
+    let rc = withUnsafeMutablePointer(to: &ri) { p in
+      p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+    }
+    return rc == 0 ? Double(ri.ri_energy_nj) : nil
+  }
+
+  typealias RespFn = @convention(c) (pid_t) -> pid_t
+  static let respFn: RespFn? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: RespFn.self) }
+
+  public static func responsible(_ pid: pid_t) -> pid_t? {
+    guard let f = respFn else { return nil }
+    let r = f(pid)
+    return r > 0 ? r : nil
+  }
+
+  public static func exePath(_ pid: pid_t) -> String? {
+    var path = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
+    return proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
+  }
+
   public static func cpu() -> JSON {
     let cores = Double(sysctlNum("hw.ncpu") ?? Int64(ProcessInfo.processInfo.processorCount))
     var l = [Double](repeating: 0, count: 3)
@@ -168,10 +190,15 @@ public enum Native {
       if proc_pidpath(pid, &path, UInt32(path.count)) > 0 { name = basename(String(cString: path)) }
       if name.isEmpty { name = cString(bsd.pbi_name) }
       if name.isEmpty { name = cString(bsd.pbi_comm) }
-      out.append([
+      var row: JSON = [
         "pid": .number(Double(pid)), "ppid": .number(Double(bsd.pbi_ppid)), "pgid": .number(Double(bsd.pbi_pgid)),
         "ageS": .number(max(0, (now - start).rounded(.down))), "cpuS": cpuS, "pcpu": .number(pc), "rssMB": .number(rss), "name": .string(name),
-      ])
+      ]
+      if let nj = energy(pid) {
+        row["nj"] = .number(nj)
+        if let r = responsible(pid) { row["resp"] = .number(Double(r)) }
+      }
+      out.append(row)
     }
     return (out, blind)
   }

@@ -194,17 +194,39 @@ fileprivate struct Fixture {
     let r = try get(v.port, "/")
     #expect(r.status == 200)
     #expect(like("^text\\/html", r.headers["content-type"] ?? ""))
-    #expect(r.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'")
+    #expect(r.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: 'self'; connect-src 'self'")
     #expect(r.headers["cache-control"] == "no-store")
     #expect(re("^<!doctype html>", "i").test(r.body))
     #expect(!re("https?:\\/\\/", "i").test(r.body))
-    #expect(!re("\\b(src|href|action|srcset|poster|data)\\s*=", "i").test(r.body))
+    #expect(!re("\\b(src|href|action|srcset|poster|data)\\s*=(?!\\s*'\\/api\\/icon\\?app=')", "i").test(r.body))
     #expect(!re("@import|url\\(\\s*[\"']?[a-z./]|<link|<img|<iframe|<object|<embed|<canvas|<use|<image|<foreignobject|xlink|xmlns", "i").test(r.body))
     #expect(like("window\\.headroomTour = ", r.body))
     #expect(like("window\\.headroomWelcome = ", r.body))
     #expect(like("messageHandlers\\.headroom\\.postMessage\\('welcomeDone'\\)", r.body))
     #expect(like("fetch\\('\\/api\\/state'", r.body))
     #expect(r.body == html)
+  }
+
+  @Test("view: /api/app gives the app's process tree, /api/icon its icon") func appTree() throws {
+    let f = try Fixture()
+    defer { f.clean() }
+    let v = try f.start()
+    defer { v.stop() }
+    #expect(try get(v.port, "/api/app").status == 400)
+    #expect(try get(v.port, "/api/app?key=%2Fnone%2FNope.app").status == 404)
+    let mine = Apps.ownerOf(Double(Native.responsible(getpid()) ?? getpid()))!
+    let r = try get(v.port, "/api/app?key=" + mine["key"].jsText.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+    #expect(r.status == 200)
+    let t = try JSON.parse(r.body)
+    #expect(t["key"] == mine["key"])
+    func pids(_ l: JSON) -> [Double] { l.array.flatMap { [$0["pid"].jsNum] + pids($0["kids"]) } }
+    #expect(pids(t["procs"]).contains(Double(v.p.processIdentifier)))
+    let icon = try get(v.port, "/api/icon?app=%2FSystem%2FApplications%2FCalculator.app")
+    #expect(icon.status == 200)
+    #expect(icon.headers["content-type"] == "image/png")
+    for bad in ["%2Fetc", "System%2FApplications%2FCalculator.app", "%2FSystem%2FApplications%2F..%2FApplications%2FCalculator.app", "%2Fnone%2FNope.app"] {
+      #expect(try get(v.port, "/api/icon?app=" + bad).status == 404, "\(bad)")
+    }
   }
 
   @Test("view: jobs say whether they are heavy") func heavy() {
@@ -271,7 +293,7 @@ fileprivate struct Fixture {
     #expect(s["last"][0]["label"].isNull)
     let page = try get(v.port, "/").body
     #expect(like("<section id=\"notes\" hidden><\\/section>", page))
-    #expect(like("information, not an instruction", page))
+    #expect(like("Note from ", page))
   }
 
   @Test("view: /api/state names the commands the agents run, and a reading prunes old files of gone sessions") func named() throws {
@@ -300,7 +322,7 @@ fileprivate struct Fixture {
     #expect(FileManager.default.fileExists(atPath: now + "/sess-a"))
     let page = try get(v.port, "/").body
     #expect(like("a\\.commands \\|\\| \\[\\]", page))
-    #expect(like("running in Headroom", page))
+    #expect(like("Running in Headroom", page))
   }
 
   @Test("view: stops by itself when nobody asks") func stops() throws {

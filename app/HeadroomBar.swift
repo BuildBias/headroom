@@ -701,7 +701,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     monitors = [
       NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.moved() } as Any,
-      NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.moved(); return e } as Any,
+      NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.moved(); if let self, self.panel?.isVisible == true, let c = self.contentH, c < self.panel.frame.height - 1 { self.fit() }; return e } as Any,
     ]
     appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
     for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
@@ -742,6 +742,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let config = WKWebViewConfiguration()
     config.userContentController.addUserScript(WKUserScript(source: HeadroomBar.iconScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     config.userContentController.add(self, name: "headroom")
+    config.userContentController.addUserScript(WKUserScript(source: "window.headroomShowSystem=\(UserDefaults.standard.bool(forKey: "showSystem"));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    if let v = UserDefaults.standard.string(forKey: "panelSort"), let d = v.data(using: .utf8), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] {
+      config.userContentController.addUserScript(WKUserScript(source: "window.headroomSort=\(v);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
     web = WKWebView(frame: panel.contentView!.bounds, configuration: config)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self
@@ -755,11 +759,56 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     panel.contentView!.addSubview(web)
     panel.contentView!.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     if let s = UserDefaults.standard.string(forKey: "panelSize") { let z = NSSizeFromString(s); if z.width > 0 { panel.setContentSize(z) } }
+    tallest = panel.frame.height
     applyLevel()
   }
 
+  var tallest: CGFloat = 0
+  var contentH: CGFloat?
+  var fitting = false
+  var touring = false
+
+  func setHeight(_ h: CGFloat, over ms: Double? = nil) {
+    let f = panel.frame
+    guard abs(h - f.height) >= 1 else { return }
+    let to = NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h)
+    if fitting && fitTo == to { return }
+    fitTo = to
+    fitting = true
+    if !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      panel.setFrame(to, display: true)
+      fitting = false
+      return
+    }
+    resizes += 1
+    let n = resizes
+    NSAnimationContext.runAnimationGroup({ ctx in
+      ctx.duration = ms.map { $0 / 1000 } ?? 0.25
+      ctx.timingFunction = ms == nil ? CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1) : CAMediaTimingFunction(name: .easeInEaseOut)
+      panel.animator().setFrame(to, display: true)
+    }, completionHandler: { [weak self] in
+      guard let self, n == self.resizes else { return }
+      self.fitting = false
+    })
+  }
+  var resizes = 0
+  var fitTo: NSRect?
+
+  static let hoverSlack: CGFloat = 6
+  var showSystem = UserDefaults.standard.bool(forKey: "showSystem")
+
+  func fit(over ms: Double? = nil) {
+    guard let c = contentH, panel != nil, !welcoming, !touring else { return }
+    let screenH = (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? tallest
+    var h = min(c, tallest, screenH - 4)
+    let m = NSEvent.mouseLocation
+    if h < panel.frame.height && panel.isVisible && panel.frame.contains(m) { h = max(h, panel.frame.maxY - m.y + HeadroomBar.hoverSlack) }
+    setHeight(h, over: ms)
+  }
+
   func windowDidResize(_ note: Notification) {
-    if animating { return }
+    if animating || fitting { return }
+    tallest = panel.frame.height
     UserDefaults.standard.set(NSStringFromSize(panel.contentView!.frame.size), forKey: "panelSize")
   }
 
@@ -768,7 +817,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   func windowDidChangeOcclusionState(_ note: Notification) { redraw() }
 
   @objc func mouseEntered(with event: NSEvent) {}
-  @objc func mouseExited(with event: NSEvent) { hideTip() }
+  @objc func mouseExited(with event: NSEvent) { hideTip(); fit() }
 
   func place() {
     guard let b = item.button, let w = b.window, let screen = w.screen ?? NSScreen.main else { panel.center(); return }
@@ -819,6 +868,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     CATransaction.commit()
   }
   func hide(instant: Bool = false, then: (() -> Void)? = nil) {
+    touring = false
     guard panel.isVisible, !closing else { then?(); return }
     hideTip()
     if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); then?(); return }
@@ -836,7 +886,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if closing { closing = false }
     if !loaded, let u = base { web.load(URLRequest(url: u)); loaded = true }
     let opening = !panel.isVisible
-    if opening { place(); hideTip(); web.evaluateJavaScript("window.scrollTo(0,0)", completionHandler: nil) }
+    if opening { fit(); place(); hideTip(); web.evaluateJavaScript("window.scrollTo(0,0)", completionHandler: nil) }
     panel.alphaValue = 1
     panel.orderFrontRegardless()
     if opening && !instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { reveal(true, duration: 0.34) {} }
@@ -870,7 +920,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       guard let self else { t.invalidate(); return }
       if self.pinned || !self.panel.isVisible { t.invalidate(); return }
       let p = NSEvent.mouseLocation
-      if self.mouseOverItem() || self.panel.frame.insetBy(dx: -6, dy: -6).contains(p) { self.outsideSince = nil; return }
+      if self.mouseOverItem() || self.panel.frame.insetBy(dx: -HeadroomBar.hoverSlack, dy: -HeadroomBar.hoverSlack).contains(p) { self.outsideSince = nil; return }
       if self.outsideSince == nil { self.outsideSince = Date(); self.hideTip(); return }
       if Date().timeIntervalSince(self.outsideSince!) > 0.15 { self.hide(); self.outsideSince = nil; t.invalidate() }
     }
@@ -885,6 +935,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     open()
   }
 
+  @objc func toggleSystem() {
+    showSystem.toggle()
+    UserDefaults.standard.set(showSystem, forKey: "showSystem")
+    web.evaluateJavaScript("window.headroomSystem && window.headroomSystem(\(showSystem))", completionHandler: nil)
+  }
+
   func showMenu() {
     let m = NSMenu()
     let top = NSMenuItem(title: "Keep on Top", action: #selector(toggleTop), keyEquivalent: "")
@@ -895,6 +951,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     login.target = self
     m.addItem(login)
+    let sys = NSMenuItem(title: "Show System Processes", action: #selector(toggleSystem), keyEquivalent: "")
+    sys.state = showSystem ? .on : .off
+    sys.target = self
+    m.addItem(sys)
     let hold = NSMenuItem(title: "Hold Heavy Work on Battery", action: nil, keyEquivalent: "")
     let sub = NSMenu()
     let current = HeadroomBar.holdPercent()
@@ -1030,7 +1090,16 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    if message.body as? String == "welcomeDone" { endWelcome() }
+    guard let body = message.body as? String else { return }
+    if body == "welcomeDone" { endWelcome() }
+    let hm = body.hasPrefix("height:") ? body.dropFirst(7).split(separator: ":").compactMap { Double($0) } : []
+    if let h = hm.first, h > 0 {
+      contentH = CGFloat(h)
+      if panel.isVisible { fit(over: hm.count > 1 && hm[1] > 0 ? hm[1] : nil); if !fitting { place() } }
+    }
+    if body.hasPrefix("sort:"), let d = body.dropFirst(5).data(using: .utf8), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] {
+      UserDefaults.standard.set(String(body.dropFirst(5)), forKey: "panelSort")
+    }
   }
 
   func playWelcome() {
@@ -1044,6 +1113,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     overSince = nil
     closing = false
     if panel.isVisible { hideTip(); panel.orderOut(nil) }
+    setHeight(tallest)
     place()
     let arrowX = welcomeArrow()
     let still = shown.lowPower || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1077,6 +1147,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     tourPending = false
     pinned = true
     hoverTimer?.invalidate()
+    touring = true
+    setHeight(tallest)
     open()
     web.evaluateJavaScript("window.headroomTour && window.headroomTour()", completionHandler: nil)
   }

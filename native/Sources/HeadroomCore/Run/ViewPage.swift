@@ -36,7 +36,9 @@ section[hidden] { display: none; }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .row { display: flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0; min-width: 0; }
 #work .row, #top .row, .hist .row { background: linear-gradient(var(--line), var(--line)) bottom / 100% 1px no-repeat; }
-#work .row:last-child, #top .row:last-child, .hist .row:last-child { background: none; }
+#work .row:last-child, #top > .row:last-child, #top > :last-child .row, .hist .row:last-child { background: none; }
+.slot { display: grid; grid-template-rows: 1fr; overflow: hidden; }
+.slip { min-height: 0; overflow: hidden; }
 .res, .age { align-self: stretch; display: flex; align-items: center; justify-content: flex-end; border-left: 1px solid var(--line); padding-left: 0.25rem; box-sizing: content-box; }
 .tr { display: flex; align-self: stretch; flex: none; margin: -0.125rem 0; }
 .tr span { width: 0.75rem; position: relative; }
@@ -44,11 +46,12 @@ section[hidden] { display: none; }
 .tr .l::before { bottom: 50%; }
 .tr .t::after, .tr .l::after { content: ''; position: absolute; left: 0.3rem; right: 0.05rem; top: 50%; border-top: 1px solid var(--fill); }
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: none; align-self: center; }
-.w { background: var(--warn); } .b { background: var(--bad); }
+.dot.w { background: var(--warn); } .dot.b { background: var(--bad); }
 .wi { color: var(--warn-ink); } .bi { color: var(--bad-ink); }
 .big { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr)); gap: 0.5rem; }
 .big .v { font-size: 1.125rem; font-weight: 650; }
-.big .k { font-size: 0.75rem; color: var(--muted); }
+.big .k { font-size: 0.75rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.big .u { font-size: 0.75rem; font-weight: 600; margin-left: 0.125rem; }
 .bar { position: relative; height: 0.375rem; background: var(--track); border-radius: 0.1875rem; overflow: hidden; margin-top: 0.25rem; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--fill); }
 .bar i.w { background: var(--warn); } .bar i.b { background: var(--bad); }
@@ -57,7 +60,7 @@ section[hidden] { display: none; }
 .agent .name { font-weight: 600; }
 .l1 { padding-left: 0.75rem; } .l2 { padding-left: 1.5rem; }
 .res, .age { flex: none; text-align: right; white-space: nowrap; overflow: hidden; }
-.res { width: 4.4ch; }
+.res { width: 6.4ch; }
 .age { width: 3.4ch; }
 .age.wide { width: 5.2ch; }
 .colhead { color: var(--muted); padding-bottom: 0; }
@@ -142,7 +145,16 @@ section[hidden] { display: none; }
 .mini i { display: block; height: 100%; background: var(--fill); }
 .sm { font-size: 0.75rem; }
 .off main { opacity: 0.5; }
-.sub-row { cursor: pointer; }
+.sub-row, .app-row { cursor: pointer; }
+.app-row.open .cut { text-decoration: underline; text-decoration-color: var(--fill); }
+.sorter { cursor: pointer; }
+.sorter .arrow { margin-left: 0.125rem; }
+.appic { width: 1rem; height: 1rem; flex: none; align-self: center; }
+.vb { position: relative; flex: none; width: 4rem; align-self: center; height: 1.125rem; border-radius: 0.1875rem; background: var(--track); overflow: hidden; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.3125rem; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+.vb i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--fill) 55%, var(--track)); }
+.vb span { position: relative; }
+.vh { flex: none; width: 4rem; text-align: right; padding-right: 0.3125rem; white-space: nowrap; }
+.pid { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sub-row.open .sub { text-decoration: underline; text-decoration-color: var(--fill); }
 .note-row, .detail-row { background: none !important; align-items: stretch; }
 .note-row .cut { font-size: 0.75rem; font-style: italic; }
@@ -254,7 +266,9 @@ function dur(s) {
   if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h + 'h' + (m ? m + 'm' : '') }
   return Math.round(s / 86400) + 'd'
 }
-function mb(m) { return m == null ? '—' : m >= 9.95 * 1024 ? Math.round(m / 1024) + 'G' : m >= 1000 ? (m / 1024).toFixed(1) + 'G' : Math.round(m) + 'M' }
+const NB = '\u202f'
+function mb(m) { return m == null ? '—' : m >= 9.95 * 1024 ? Math.round(m / 1024) + NB + 'GB' : m >= 1000 ? (m / 1024).toFixed(1) + NB + 'GB' : Math.round(m) + NB + 'MB' }
+function core(c) { return Math.round(c || 0) + '% of a core' }
 function who(a) { return a.title || String(a.pid) }
 const TYPE_ICON = { 'test-file': 'testtube.2', 'test-suite': 'testtube.2', 'rust-build': 'hammer', xcode: 'hammer', 'js-build': 'hammer', 'jvm-build': 'hammer', 'image-build': 'hammer', 'browser-sweep': 'safari', bench: 'gauge.with.needle', seed: 'tray.and.arrow.down', install: 'shippingbox', other: 'terminal' }
 function icon(name, cls) {
@@ -283,53 +297,54 @@ helpBtn.id = 'help'
 helpBtn.addEventListener('click', e => { e.stopPropagation(); showLegend(false) })
 function renderMac(s) {
   const box = clear($('mac')), r = s.readings || {}, L = (s.limits || {}).light || {}, S = (s.limits || {}).stop || {}
-  const g = el('div', 'big'), cells = []
+  const g = el('div', 'big'), cells = [], p = s.processes || {}
+  const apps = (Array.isArray(p.apps) ? p.apps : p.byMemory || []).slice().sort((a, b) => b.mb - a.mb).slice(0, 2).map(x => [x.name, mb(x.mb), 'top'])
   const m = r.memory
   if (m && m.freePercent != null) {
+    const tot = (m.totalBytes || 0) / 2 ** 20, avail = m.availableMB ?? tot * m.freePercent / 100, used = tot ? 1 - avail / tot : 0
     const lv = m.freePercent < (S.memoryFreePercent ?? 10) || m.pressureLevel >= 4 ? 'b' : m.freePercent < (L.memoryFreePercent ?? 25) || m.pressureLevel >= 2 ? 'w' : ''
-    cells.push(['mem', (100 - m.freePercent) + '%', 1 - m.freePercent / 100, lv, 1 - (L.memoryFreePercent ?? 25) / 100,
-      rows('Memory', [['used', (100 - m.freePercent) + '%'], ['of', Math.round((m.totalBytes || 0) / 2 ** 30) + ' GB'], ['pressure', m.pressureLevel >= 4 ? 'critical' : m.pressureLevel >= 2 ? 'warning' : 'normal', m.pressureLevel >= 4 ? 'b' : m.pressureLevel >= 2 ? 'w' : 'g'], ['swap', m.swapUsedMB != null ? mb(m.swapUsedMB) : null]])])
+    cells.push(['Memory', [Math.round(used * 100), '%'], used, lv, m.floorMB && tot ? 1 - m.floorMB / tot : null,
+      withTop(rows('Memory · ' + Math.round(tot / 1024) + NB + 'GB', [['Available', mb(avail)], ['Pressure', m.pressureLevel >= 4 ? 'Critical' : m.pressureLevel >= 2 ? 'Warning' : null, m.pressureLevel >= 4 ? 'b' : 'w'], ['Swap', m.swapUsedMB >= 1 ? mb(m.swapUsedMB) + ' of ' + mb(m.swapTotalMB) : null]]), apps)])
   }
   const c = r.cpu
   if (c && c.perCore != null) {
-    const lv = c.perCore > (L.overbookedPerCore ?? 3) ? 'b' : c.perCore > (L.loadPerCore ?? 1) ? 'w' : ''
-    cells.push(['cpu', Math.round(c.perCore * 100) + '%', c.perCore / 2, lv, 0.5, rows('CPU', [['busy', Math.round(c.perCore * 100) + '%', c.perCore > 1 ? 'w' : ''], ['cores', String(c.cores)], ['load 1 · 5 · 15m', (c.load || []).map(x => x.toFixed(1)).join(' · ')]])])
+    const lv = c.perCore > (L.overbookedPerCore ?? 3) ? 'b' : c.perCore > (L.loadPerCore ?? 1) ? 'w' : '', ld = c.load || []
+    cells.push(['Load', [Math.round(c.perCore * 100), '%'], c.perCore / 2, lv, 0.5,
+      withTop(rows('Load · ' + c.cores + ' cores', [['1 min', ld[0] != null ? ld[0].toFixed(1) : null], ['15 min', ld[2] != null ? ld[2].toFixed(1) : null]]), (p.byCpu || []).slice(0, 2).map(x => [x.name, core(x.cpu), 'top']))])
   }
   const d = r.disk
   if (d && d.freeGB != null && d.totalBytes) {
     const total = d.totalBytes / 1e9, lv = d.freeGB < (S.diskFreeGB ?? 5) ? 'b' : d.freeGB < (L.diskFreeGB ?? 15) ? 'w' : ''
     const fall = diskFall(s)
-    cells.push(['disk' + (fall ? ' −' + fall.gb.toFixed(1) + 'G/' + fall.min + 'm' : ''), d.freeGB.toFixed(0) + 'G', 1 - d.freeGB / total, lv || (fall ? 'w' : ''), 1 - (L.diskFreeGB ?? 15) / total,
-      rows('Disk', [['free', d.freeGB.toFixed(1) + ' GB', lv], ['of', Math.round(total) + ' GB'], ['last 10 min', fall ? '−' + fall.gb.toFixed(1) + ' GB' : null, 'w']])])
+    cells.push(['Disk free', [d.freeGB.toFixed(0), 'GB'], 1 - d.freeGB / total, lv || (fall ? 'w' : ''), 1 - (L.diskFreeGB ?? 15) / total,
+      rows('Disk · ' + Math.round(total) + NB + 'GB', [['Last 10 min', fall ? '−' + fall.gb.toFixed(1) + NB + 'GB' : null, 'w'], ['Heavy jobs wait below', (L.diskFreeGB ?? 15) + NB + 'GB']]), null, fall ? 'wi' : ''])
   }
-  const p = s.processes || {}
-  const topOf = (list, val) => (list || []).slice(0, 5).map(x => [x.name + (x.count > 1 ? ' ×' + x.count : ''), val(x)])
-  if (cells[0]) cells[0][5] = withTop(cells[0][5], topOf(p.byMemory, x => mb(x.mb)))
-  if (cells[1]) cells[1][5] = withTop(cells[1][5], topOf(p.byCpu, x => Math.round(x.cpu) + '%'))
   const gp = r.gpu
   if (gp && gp.utilPercent != null) {
     const u = gp.utilPercent
-    cells.push(['gpu', Math.round(u) + '%', u / 100, u >= 90 ? 'w' : '', null, rows('GPU', [['busy', Math.round(u) + '%', u >= 90 ? 'w' : ''], ['per process', 'not available']]), 'gpu'])
+    cells.push(['GPU', [Math.round(u), '%'], u / 100, u >= 90 ? 'w' : '', null, null, 'gpu'])
   }
   const n = r.network
   if (n && (n.inBps != null || n.outBps != null)) {
-    const tot = (n.inBps || 0) + (n.outBps || 0)
-    cells.push(['net', rate(n.inBps), Math.min(1, Math.log10(1 + tot / 1e4) / 4), '', null,
-      withTop(rows('Network', [['down', rate(n.inBps) + '/s'], ['up', rate(n.outBps) + '/s'], ['via', n.interface]]), (p.byNet || []).slice(0, 5).map(x => [x.name + (x.count > 1 ? ' ×' + x.count : ''), '↓' + rate(x.inBps) + ' ↑' + rate(x.outBps)])), 'net'])
+    const tot = (n.inBps || 0) + (n.outBps || 0), dn = rate(n.inBps).split(NB)
+    cells.push(['Download', [dn[0], dn[1] || ''], Math.min(1, Math.log10(1 + tot / 1e4) / 4), '', null,
+      withTop(rows('Network', [['Upload', rate(n.outBps)]]), (p.byNet || []).slice(0, 2).map(x => [x.name + (x.count > 1 ? ' ×' + x.count : ''), rate(x.inBps), 'top'])), 'net'])
   }
   const mini = clear($('mini'))
-  cells.forEach(([k, v, frac, lv, mark, title, kind], idx) => {
+  cells.forEach(([k, v, frac, lv, mark, tip, kind, kc], idx) => {
     const glyph = () => kind === 'gpu' ? icon('square.stack.3d.up') || el('span', null, '▦') : kind === 'net' ? icon('arrow.up.arrow.down') || el('span', null, '⇅') : vitalGlyph(idx)
-    const cell = el('div', null, null, title)
-    put(cell, el('div', 'v num' + (lv === 'b' ? ' bi' : lv === 'w' ? ' wi' : ''), v), put(el('div', 'k' + (k.includes('−') ? ' wi' : '')), glyph(), el('span', null, k.split(' ')[0])), bar(frac, lv, mark))
+    const cell = el('div', null, null, tip)
+    put(cell, put(el('div', 'v num' + (lv === 'b' ? ' bi' : lv === 'w' ? ' wi' : '')), document.createTextNode(String(v[0])), el('span', 'u', v[1])), el('div', 'k' + (kc ? ' ' + kc : ''), k), bar(frac, lv, mark))
     g.append(cell)
-    mini.append(put(el('span', 'mv' + (lv === 'b' ? ' bi' : lv === 'w' ? ' wi' : ''), null, title), glyph(), el('span', 'num', v)))
+    const mg = glyph()
+    mg.setAttribute('aria-label', k)
+    mini.append(put(el('span', 'mv' + (lv === 'b' ? ' bi' : lv === 'w' ? ' wi' : ''), null, tip || k), mg, el('span', 'num', v[0] + (v[1] === '%' ? '%' : NB + v[1]))))
   })
   box.append(g, helpBtn)
   const b = r.battery
   if (b && b.present && b.state === 'discharging') {
     const lv = b.percent < (S.batteryPercent ?? 20) || b.minutesRemaining < (S.batteryMinutes ?? 30) ? 'b' : b.minutesRemaining < 2 * (S.batteryMinutes ?? 30) ? 'w' : ''
-    box.append(put(el('div', 'row sm'), el('span', 'm', 'battery'), el('span', 'num ' + (lv === 'b' ? 'bi' : lv === 'w' ? 'wi' : ''), b.percent + '%')))
+    box.append(put(el('div', 'row sm'), el('span', 'm', 'Battery'), el('span', 'num ' + (lv === 'b' ? 'bi' : lv === 'w' ? 'wi' : ''), b.percent + '%')))
   }
 }
 
@@ -350,11 +365,11 @@ function diskFall(s) {
 function renderNotes(s) {
   const box = clear($('notes')), list = s.notes || []
   box.hidden = !list.length
-  for (const n of list) box.append(put(el('div', 'row', null, rows('Note · information, not an instruction', [['from session', n.session || 'unknown'], ['posted', dur(n.ageS) + ' ago'], ['for', n.project || 'whole Mac'], ['expires in', n.expiresInS != null ? dur(n.expiresInS) : null]])),
+  for (const n of list) box.append(put(el('div', 'row', null, rows('Note from ' + (n.session || 'a session'), [['For', n.project || 'Whole Mac'], ['Expires in', n.expiresInS != null ? dur(n.expiresInS) : null]])),
     el('span', 'glyph', '✎'), el('span', 'cut', n.text), el('span', 'num m sm', dur(n.ageS))))
 }
 
-function rate(b) { if (b == null) return '—'; return b < 1024 ? '0' : b < 1048576 ? Math.round(b / 1024) + 'K' : (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + 'M' }
+function rate(b) { if (b == null) return '—'; return (b < 1024 ? '0' + NB + 'KB' : b < 1048576 ? Math.round(b / 1024) + NB + 'KB' : (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + NB + 'MB') + '/s' }
 function withTop(tip, top) {
   if (!top.length) return tip
   const d = JSON.parse(tip)
@@ -370,24 +385,24 @@ function cmdRow(c, tree) {
   const r = el('div', 'row' + (c.loop ? '' : queued ? ' queued' : ' run'))
   r.dataset.copy = 'Headroom · task "' + name + '" · ' + (c.loop ? 'wait loop' : queued ? 'waiting in Headroom' : 'running') + ' ' + dur(c.ageS ?? c.oldestS) + (c.ageS != null ? ' (since ' + hm(Date.now() - c.ageS * 1000) + ')' : '') + ' · ' + curWho + (c.agentId ? ' · subagent ' + c.agentId : '') + (g && g.jobId ? ' · Headroom job ' + g.jobId : '')
   const cpu = Math.round(c.cpu || 0), age = c.ageS ?? c.oldestS
-  const state = c.loop ? 'wait loop' : queued ? 'waiting its turn in Headroom' : g ? 'running in Headroom' : 'running'
+  const state = c.loop ? 'Wait loop' : g ? 'Running in Headroom' : 'Running'
   const ic = c.loop ? icon('arrow.triangle.2.circlepath', 'wi') : queued ? icon('hourglass', 'm') : icon(g ? TYPE_ICON[g.type] || 'terminal' : 'terminal')
   const wj = queued && last && last.headroom ? (last.headroom.waiting || []).find(w => w.id === g.jobId) : null
-  if (ic) ic.dataset.tip = wj ? rows('Waiting in Headroom', [['in line', wj.position + ' of ' + last.headroom.waiting.length], ['waited', dur(wj.waitedS)], ['starts', wj.startsInS == null ? 'when it fits' : wj.startsInS === 0 ? 'now' : 'in ~' + dur(wj.startsInS)], ['held by', wj.why || null, 'w']]) : state
+  if (ic) ic.dataset.tip = wj ? rows('Queued in Headroom', [['Place', wj.position + ' of ' + last.headroom.waiting.length], ['Waited', dur(wj.waitedS)], ['Starts', wj.startsInS == null ? null : wj.startsInS === 0 ? 'Now' : 'In ~' + dur(wj.startsInS)], ...needRows(wj.need)]) : state
   put(r, treeEl(tree), ic, el('span', 'cut cmd' + (c.loop ? ' wi' : ''), name, name),
-    el('span', 'num sm res', cpu >= 1 ? cpu + '%' : '', 'CPU now'), el('span', 'num sm res', c.mb >= 10 ? mb(c.mb) : '', 'memory now'),
-    live(el('span', 'num sm age ' + (c.loop ? 'wi' : 'm'), short(age), age != null ? rows(null, [['started', hm(Date.now() - age * 1000)], ['running', dur(age)]]) : null), age, text(short)))
+    el('span', 'num sm res', cpu >= 1 ? cpu + '%' : ''), el('span', 'num sm res', c.mb >= 10 ? mb(c.mb) : ''),
+    live(el('span', 'num sm age ' + (c.loop ? 'wi' : 'm'), short(age), age != null ? 'Started ' + hm(Date.now() - age * 1000) : null), age, text(short)))
   if (c.loop || queued) return r
   const key = curWho + '|' + name + '|' + Math.round(((last ? Date.parse(last.at) : Date.now()) / 1000 - (age || 0)) / 20)
   const h = cpuHist.get(key) || []
   if (freshTick) { h.push(cpu); if (h.length > 24) h.shift(); cpuHist.set(key, h) }
-  const sp = el('span', 'spark', null, rows('CPU, last ' + h.length * 4 + 's', [['now', cpu + '%'], ['peak', Math.max(0, ...h) + '%'], ['average', Math.round(h.reduce((a, b) => a + b, 0) / Math.max(1, h.length)) + '%']]))
+  const sp = el('span', 'spark', null, h.length > 1 ? rows('CPU · last ' + dur(h.length * 4), [['Peak', core(Math.max(0, ...h))], ['Average', core(h.reduce((a, b) => a + b, 0) / h.length)]]) : null)
   const top = Math.max(100, ...h)
   for (let i = 0; i < 24; i++) { const v = h[h.length - 24 + i]; const b = el('i'); b.style.height = v == null ? '0' : Math.max(6, v / top * 100) + '%'; sp.append(b) }
   const job = g && last && last.headroom ? (last.headroom.running || []).find(j => j.id === g.jobId) : null
   const prog = el('span', 'prog')
   if (job && job.usualS) {
-    const f = job.elapsedS / job.usualS, pb = el('span', 'pbar', null, rows('Progress', [['running', dur(job.elapsedS)], [job.usualIsGuess ? 'guess' : 'usually', dur(job.usualS)], ['peak memory', job.peakMB != null ? mb(job.peakMB) : null]])), pi = el('i', f > 1 ? 'over' : '')
+    const f = job.elapsedS / job.usualS, pb = el('span', 'pbar', null, rows(job.usualIsGuess ? 'Guessed time' : 'Usual time', [[f > 1 ? 'Over by' : 'Left', dur(Math.abs(job.usualS - job.elapsedS)), f > 1 ? 'w' : ''], ['Peak memory', job.peakMB != null ? mb(job.peakMB) : null]])), pi = el('i', f > 1 ? 'over' : '')
     pi.style.width = Math.min(100, f * 100) + '%'
     pb.append(pi)
     const pn = el('span', 'num sm ' + (f > 1 ? 'wi' : 'm'), short(job.elapsedS) + '/' + short(job.usualS))
@@ -396,7 +411,7 @@ function cmdRow(c, tree) {
   }
   const procs = (c.procs || []).map(p => p.name + (p.count > 1 ? ' ×' + p.count : '')).join(' · ')
   const cont = tree.replace(/├ $/, '│ ').replace(/└ $/, '  ')
-  const d2 = put(el('div', 'row live2'), treeEl(cont), sp, el('span', 'cut m sm', procs, procs ? rows('Processes', (c.procs || []).map(p => [p.name, '×' + p.count])) : null), prog)
+  const d2 = put(el('div', 'row live2'), treeEl(cont), sp, el('span', 'cut m sm', procs, procs ? rows('Processes', (c.procs || []).slice(0, 4).map(p => [p.name, '×' + p.count])) : null), prog)
   const f = document.createDocumentFragment()
   f.append(r, d2)
   return f
@@ -419,32 +434,32 @@ function detailEl(id) {
   const d = details[id], box = el('div', 'detail')
   if (!d) { box.append(el('div', 'm', '…')); return box }
   if (d.brief) {
-    const b = el('div', 'brief' + (openBriefs.has(id) ? ' full' : ''), d.brief, openBriefs.has(id) ? null : 'brief · click to expand')
+    const b = el('div', 'brief' + (openBriefs.has(id) ? ' full' : ''), d.brief)
     b.addEventListener('click', e => { e.stopPropagation(); openBriefs.has(id) ? openBriefs.delete(id) : openBriefs.add(id); render(last) })
     box.append(b)
   }
   const notes = d.notes || []
   for (const n of notes.slice(-6)) box.append(el('div', 'note', n))
-  if (d.report) box.append(el('div', 'report', d.report, 'report'))
+  if (d.report) box.append(el('div', 'report', d.report))
   return box
 }
 function cols(cpu, mem, age, ageCls, lead, ageTip) {
   const a = el('span', 'num sm age ' + (ageCls || 'm') + (lead ? ' wide' : ''), null, ageTip)
   if (lead) a.append(lead, ' ')
   a.append(age)
-  return [el('span', 'num sm res' + (ageCls === 'wi' && mem ? ' wi' : ''), cpu, cpu ? 'CPU now' : null), el('span', 'num sm res' + (ageCls === 'wi' && mem === 'idle' ? ' wi' : ''), mem, mem === 'idle' ? 'nothing running' : mem ? 'memory now' : null), a]
+  return [el('span', 'num sm res' + (ageCls === 'wi' && mem ? ' wi' : ''), cpu), el('span', 'num sm res' + (ageCls === 'wi' && mem === 'idle' ? ' wi' : ''), mem === 'idle' ? 'Idle' : mem), a]
 }
 
 function recentRow(x, tree) {
   const name = x.name || (x.gate ? x.gate.type : 'command')
   const r = el('div', 'row done')
   r.dataset.copy = 'Headroom · task "' + name + '" · ' + (x.failed ? 'failed' : 'finished') + (x.endedAt ? ' ' + hm(x.endedAt) : '') + ' · took ' + dur(x.tookS) + (x.peakMB != null ? ' · peak ' + Math.round(x.peakCpu || 0) + '% CPU ' + mb(x.peakMB) : '') + ' · ' + curWho + ' · id ' + x.id
-  const ic = el('span', 'glyph done-mark' + (x.failed ? ' bi' : ''), x.failed ? '✕' : '✓', (x.failed ? 'failed' : 'finished') + (x.gate ? ' · Headroom' : ''))
-  const peak = rows('Peak', [['CPU', x.peakCpu != null ? Math.round(x.peakCpu) + '%' : null], ['memory', x.peakMB != null ? mb(x.peakMB) : null]])
+  const ic = el('span', 'glyph done-mark' + (x.failed ? ' bi' : ''), x.failed ? '✕' : '✓', (x.failed ? 'Failed' : 'Finished') + (x.gate ? ' in Headroom' : ''))
+  const peak = x.peakCpu != null ? rows('Peak while running', [['CPU', core(x.peakCpu)]]) : null
   return put(r, treeEl(tree), ic, el('span', 'cut' + (x.failed ? ' bi' : ' m'), name, name),
     el('span', 'num sm res'),
-    el('span', 'num sm res done-peak', x.peakMB >= 10 ? mb(x.peakMB) : '', x.peakMB != null || x.peakCpu != null ? peak : 'not measured'),
-    el('span', 'num sm age m', short(x.tookS), rows(null, [[x.failed ? 'failed' : 'finished', x.endedAt ? hm(x.endedAt) : null, x.failed ? 'b' : ''], ['took', dur(x.tookS)]])))
+    el('span', 'num sm res done-peak', x.peakMB >= 10 ? mb(x.peakMB) : '', peak),
+    el('span', 'num sm age m', short(x.tookS), x.endedAt ? (x.failed ? 'Failed ' : 'Finished ') + hm(x.endedAt) : null))
 }
 const RECENT_SESSION = 5, RECENT_SUB = 3
 
@@ -484,6 +499,7 @@ function clock(s) {
 }
 function qRow(o) {
   const wrap = document.createElement('div')
+  if (o.key) wrap.dataset.key = o.key
   wrap.style.setProperty('--k', 'var(--' + o.kind + ')')
   const r = el('div', 'qj' + (o.dim ? ' qd' : ''), null, null, o.copy)
   if (o.fill != null) { const f = el('span', 'qf' + (o.fill > 1 ? ' over' : '')); f.style.width = Math.min(100, o.fill * 100) + '%'; r.append(f); if (o.grow) live(f, o.grow[0], (n, e) => { const x = e / o.grow[1]; n.style.width = Math.min(100, x * 100) + '%'; n.classList.toggle('over', x > 1) }, last.now) }
@@ -511,7 +527,7 @@ function qGroup(cls, icon, title, list) {
   return g
 }
 function renderQueue(s) {
-  const box = clear($('queue')), H = s.headroom || {}, items = [], seen = new Set()
+  const box = $('queue'), H = s.headroom || {}, items = [], seen = new Set()
   for (const a of s.agents || []) {
     const w = who(a)
     for (const c of a.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting') && !c.agentId) items.push({ c, w, p: a.project })
@@ -529,7 +545,7 @@ function renderQueue(s) {
   for (const a of s.agents || []) for (const x of a.idleLeft || []) left.push(qLeft(a, x))
   for (const j of H.leftBehind || []) left.push(qLeftBehind(j))
   const lo = (s.processes || {}).leftovers || {}
-  if (lo.spinningCount) left.push(qRow({ kind: 'other', icon: 'leftover', name: lo.spinningCount + ' spinning', value: '', note: ['Spinning', 'a full core for over 10m'], nicon: 'leftover', tip: rows('Spinning processes', [['count', String(lo.spinningCount)], ['CPU', 'a full core'], ['for', 'over 10m', 'w']]) }))
+  if (lo.spinningCount) left.push(qRow({ kind: 'other', icon: 'leftover', name: lo.spinningCount + ' spinning', value: lo.oldestS != null ? short(lo.oldestS) : '', note: ['Spinning', lo.cores ? Math.round(lo.cores * 100) + '% CPU' : null], nicon: 'leftover', tip: rows('Spinning processes', [['CPU', lo.cores ? core(lo.cores * 100) : null]]) }))
   const groups = [
     qGroup('run', 'running', 'Running', items.map(it => qRun(it, heavyWaits))),
     qGroup('q', 'queue', 'Queued', queued.map(j => qWait(j, s))),
@@ -538,7 +554,15 @@ function renderQueue(s) {
     qGroup('left', 'leftover', 'Leftovers', left),
   ].filter(Boolean)
   box.hidden = !groups.length
-  for (const g of groups) box.append(g)
+  const had = new Map([...box.children].map(g => [g.className, g]))
+  const want = groups.map(g => {
+    const o = had.get(g.className)
+    keyed(o || g, [...g.children])
+    return o || g
+  })
+  for (const g of [...box.children]) if (!want.includes(g)) g.remove()
+  let at = box.firstChild
+  for (const g of want) { if (g === at) at = at.nextSibling; else box.insertBefore(g, at) }
 }
 function agentOf(session) {
   const ag = ((last && last.agents) || []).find(a => a.session && session && a.session.startsWith(session))
@@ -560,11 +584,15 @@ function qRun({ c, w, p, sub }, heavyWaits) {
   else if (job && job.heavy) { note = ['Heavy', memNow >= 10 ? gb(memNow) : null, heavyWaits ? 'other heavy jobs wait' : null, p]; nicon = 'heavy' }
   else { note = [null, w ? w + (sub ? ' › ' + sub : '') : null, usual, memNow >= 10 ? mb(memNow) : null, p]; nicon = 'running' }
   return qRow({
-    kind, icon: kind, name, fill: f, grow: f != null ? [job.elapsedS, job.usualS] : null, value: clock(age), tick: age, t: c.t, fmt: clock, nicon, note,
+    key: g && g.jobId != null ? 'j:' + g.jobId : null, kind, icon: kind, name, fill: f, grow: f != null ? [job.elapsedS, job.usualS] : null, value: clock(age), tick: age, t: c.t, fmt: clock, nicon, note,
     copy: 'Headroom · task "' + name + '" · running ' + dur(age) + (age != null ? ' (since ' + hm(Date.now() - age * 1000) + ')' : '') + (w ? ' · ' + w : '') + (sub ? ' · subagent "' + sub + '"' : '') + (g && g.jobId != null ? ' · Headroom job ' + g.jobId : ''),
-    tip: rows(name, [['agent', w ? w + (sub ? ' › ' + sub : '') : null], ['kind', job ? job.type : null], ['CPU now', cpu + '%'], ['memory', memNow >= 10 ? mb(memNow) : null], ['processes', procs]]),
-    vtip: rows('Running', [['started', age != null ? hm(Date.now() - age * 1000) : null], ['running', dur(age)], [job && job.usualIsGuess ? 'guess' : 'usually', job && job.usualS ? dur(job.usualS) : null]]),
+    tip: rows(name, [['Agent', nicon !== 'running' && w ? w + (sub ? ' › ' + sub : '') : null], ['CPU', core(cpu)], ['Memory', nicon !== 'running' && nicon !== 'heavy' && memNow >= 10 ? mb(memNow) : null], ...(c.procs || []).slice(0, 2).map(x => [x.name, '×' + x.count, 'top'])]),
+    vtip: age != null ? rows('Started ' + hm(Date.now() - age * 1000), [[f > 1 ? 'Over by' : 'Left', f != null && !job.usualIsGuess ? dur(Math.abs(job.usualS - job.elapsedS)) : null, f > 1 ? 'w' : '']]) : null,
   })
+}
+function needRows(n) {
+  if (!n) return []
+  return [['Needs', mb(n.needMB)], ['Free', mb(Math.max(0, n.roomMB))], ['Short by', mb(Math.max(0, n.needMB - n.roomMB)), 'w']]
 }
 function qWhy(j) {
   const n = j.need, why = j.why || ''
@@ -579,12 +607,11 @@ function jobName(r) {
 function qWait(j, s) {
   const name = j.label || j.type, w = agentOf(j.session)
   return qRow({
-    kind: kindOf(j.type), icon: kindOf(j.type), name, dim: true, dots: true, value: j.startsInS == null ? '' : j.startsInS === 0 ? 'now' : short(j.startsInS),
+    key: 'j:' + j.id, kind: kindOf(j.type), icon: kindOf(j.type), name, dim: true, dots: true, value: j.startsInS == null ? '' : j.startsInS === 0 ? 'now' : short(j.startsInS),
     nicon: 'queue', note: [null, '#' + j.position, qWhy(j), j.project],
     copy: 'Headroom · queued "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (j.why ? ' · held: ' + j.why : ''),
-    tip: rows(name, [['agent', w], ['kind', j.type], ['place', '#' + j.position + ' of ' + ((s.headroom || {}).waiting || []).length], ['waited', dur(j.waitedS)]]),
-    vtip: rows('Starts', [['starts', j.startsInS == null ? 'when it fits' : j.startsInS === 0 ? 'now' : 'in ~' + dur(j.startsInS)]]),
-    ntip: j.why ? rows('Why', [['Headroom says', j.why]]) : null,
+    tip: rows(name, [['Agent', w], ['Place', j.position + ' of ' + ((s.headroom || {}).waiting || []).length], ['Waited', dur(j.waitedS)]]),
+    ntip: j.need ? rows('Waits for ' + (j.need.resource === 'disk' ? 'disk' : 'memory'), needRows(j.need)) : j.why ? j.why : null,
   })
 }
 function qHeld(j, s) {
@@ -608,11 +635,10 @@ function qHeld(j, s) {
     else note = ['Held', why]
   }
   return qRow({
-    kind: kindOf(j.type), icon, name, dim: true, value, nicon: icon, note,
+    key: 'j:' + j.id, kind: kindOf(j.type), icon, name, dim: true, value, nicon: icon, note,
     copy: 'Headroom · ' + (stuck ? 'stuck' : 'held') + ' "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (why ? ' · held: ' + why : ''),
-    tip: rows(name, [['agent', w], ['kind', j.type], ['waited', dur(j.waitedS)], ['folder', j.project]]),
-    vtip: n ? rows(n.resource === 'disk' ? 'Disk' : 'Memory', [['needs', mb(n.needMB)], ['room now', mb(n.roomMB)], ['after Headroom jobs', mb(n.afterMB)]].concat(n.resource === 'memory' ? holders.map(h => [h.name, mb(h.mb), 'top']) : [])) : null,
-    ntip: why ? rows('Why', [['Headroom says', why]]) : null,
+    tip: rows(name, [['Agent', w], ['Waited', dur(j.waitedS)], ['Folder', j.project]]),
+    vtip: n ? rows((n.resource === 'disk' ? 'Disk' : 'Memory') + ' short', [['Needs', mb(n.needMB)], ['Free', mb(Math.max(0, stuck ? n.afterMB : n.roomMB))], ...(n.resource === 'memory' ? holders.slice(0, 2).map(h => [h.name, mb(h.mb), 'top']) : [])]) : null,
   })
 }
 function qYou(a) {
@@ -620,14 +646,14 @@ function qYou(a) {
   return qRow({
     kind: 'other', icon: 'hand', name: who(a), dim: true, value: short(a.waiting.ageS), tick: a.waiting.ageS, fmt: short, nicon: 'hand', note: [null, 'Answer the ' + ask + ' in ' + app],
     copy: 'Headroom · session "' + who(a) + '" waits for ' + (ask === 'prompt' ? 'a permission prompt' : 'an answer') + ' for ' + dur(a.waiting.ageS) + ' · pid ' + a.pid + (a.project ? ' · folder ' + a.project : ''),
-    tip: rows(who(a), [['waits for', ask === 'prompt' ? 'permission' : 'an answer', 'b'], ['for', dur(a.waiting.ageS)], ['folder', a.project]]),
+    tip: rows(who(a), [['Folder', a.project], ['Since', hm(Date.now() - a.waiting.ageS * 1000)]]),
   })
 }
 function qLeft(a, x) {
   return qRow({
-    kind: 'other', icon: 'leftover', name: x.name + ' (pid ' + x.pid + ')', dim: true, value: short(x.idleS), nicon: 'leftover', note: [null, 'No CPU for ' + short(x.idleS), who(a), 'stop it if not needed'],
+    kind: 'other', icon: 'leftover', name: x.name + ' (pid ' + x.pid + ')', dim: true, value: short(x.idleS), nicon: 'leftover', note: [null, 'No CPU for ' + short(x.idleS), who(a)],
     copy: 'Headroom · leftover "' + x.name + '" pid ' + x.pid + ' · no CPU for ' + dur(x.idleS) + ' · ' + who(a) + (a.project ? ' · folder ' + a.project : ''),
-    tip: rows(x.name, [['pid', String(x.pid)], ['no CPU for', dur(x.idleS), 'w'], ['memory', x.mb >= 1 ? mb(x.mb) : null], ['processes', x.count > 1 ? String(x.count) : null], ['session', who(a)]]),
+    tip: rows(x.name, [['Memory', x.mb >= 1 ? mb(x.mb) : null], ['Processes', x.count > 1 ? String(x.count) : null], ['Folder', a.project]]),
   })
 }
 function qLeftBehind(j) {
@@ -635,7 +661,7 @@ function qLeftBehind(j) {
   return qRow({
     kind: kindOf(j.type), icon: 'leftover', name, dim: true, value: '+' + n, nicon: 'leftover', note: ['Ended', n + ' process' + (n === 1 ? '' : 'es') + ' still running', j.project],
     copy: 'Headroom · job ' + j.id + ' "' + name + '" ended, ' + n + ' processes still running' + ((j.procs || []).length ? ' · pids ' + j.procs.map(x => x.pid).join(' ') : ''),
-    tip: rows(name, [['state', 'ended'], ['still running', n + ' processes', 'w'], ...(j.procs || []).slice(0, 5).map(x => [x.name, String(x.pid), 'top'])]),
+    tip: rows(name, (j.procs || []).slice(0, 4).map(x => [x.name, 'pid ' + x.pid, 'top'])),
   })
 }
 const LEGEND = [['heavy', 'Heavy job', 'build'], ['queue', 'Queued', 'other'], ['running', 'Running', 'build'], ['more', 'More running', 'other'], ['quiet', 'Running, quiet', 'other'], ['over', 'Past its usual time', 'build'], ['stuck', 'Stuck: no memory', 'other'], ['battery', 'Held for battery', 'other'], ['disk', 'Disk near floor', 'other'], ['hand', 'Waiting for you', 'other'], ['leftover', 'Idle leftover', 'build'], ['build', 'Build', 'build'], ['test', 'Tests', 'test'], ['browser', 'Browser', 'browser'], ['install', 'Install', 'install'], ['bench', 'Bench', 'bench'], ['other', 'Other', 'other']]
@@ -660,7 +686,9 @@ window.headroomTour = () => showLegend(true)
 function renderWork(s) {
   const box = clear($('work')), idle = []
   const head = el('div', 'row sm colhead')
-  head.append(el('span', 'cut', ''), put(el('span', 'res', null, rows('CPU', [['unit', '% of one core'], ['running', 'now'], ['finished', 'peak']])), vitalGlyph(1)), put(el('span', 'res', null, rows('Memory', [['running', 'now'], ['finished', 'peak']])), vitalGlyph(0)), put(el('span', 'age', null, rows('Time', [['running', 'so far'], ['finished', 'took']])), icon('clock') || el('span', null, 't')))
+  const tm = icon('clock') || el('span', null, '◷')
+  tm.setAttribute('aria-label', 'Time')
+  head.append(el('span', 'cut', ''), el('span', 'res', 'CPU'), el('span', 'res', 'Memory'), put(el('span', 'age', null, 'Time'), tm))
   box.append(head)
   let any = false
   for (const a of s.agents || []) {
@@ -683,13 +711,13 @@ function renderWork(s) {
       if (k.c) { d.append(cmdRow(k.c, lastKid ? '└ ' : '├ ')); return }
       if (k.done) { d.append(recentRow(k.done, lastKid ? '└ ' : '├ ')); return }
       if (k.loops) {
-        d.append(put(el('div', 'row', null, rows('Wait loops', [['what', 'shell + sleep'], ['count', String(k.loops.count)], ['oldest', dur(k.loops.oldestS), 'w']])), treeEl(lastKid ? '└ ' : '├ '), icon('arrow.triangle.2.circlepath', 'wi'),
+        d.append(put(el('div', 'row'), treeEl(lastKid ? '└ ' : '├ '), icon('arrow.triangle.2.circlepath', 'wi'),
           el('span', 'cut wi', k.loops.count + ' wait loop' + (k.loops.count === 1 ? '' : 's')), ...cols('', '', short(k.loops.oldestS), 'wi')))
         return
       }
       const sub = k.sub, quiet = sub.lastActiveS >= 300 && (sub.commands || []).every(c => c.loop)
       const srow = put(el('div', 'row sub-row' + (openSubs.has(sub.id) ? ' open' : ''), null, null, 'Headroom · subagent "' + (sub.description || '') + '" · id ' + sub.id + ' · ' + curWho),
-        treeEl(lastKid ? '└ ' : '├ '), el('span', 'cut sub', sub.description || '—', rows(sub.description || 'Subagent', [['type', sub.agentType], ['model', sub.model], ['effort', sub.effort], ['notes', sub.notesCount ? String(sub.notesCount) : null], ['open', 'click']])), ...cols('', quiet ? 'idle' : '', sub.lastActiveS < 20 ? '●' : short(sub.lastActiveS), quiet ? 'wi' : 'm', null, sub.lastActiveS < 20 ? 'active now' : 'last active ' + short(sub.lastActiveS) + ' ago'))
+        treeEl(lastKid ? '└ ' : '├ '), el('span', 'cut sub', sub.description || '—', rows(sub.description || 'Subagent', [['Type', sub.agentType], ['Model', sub.model], ['Effort', sub.effort]])), ...cols('', quiet ? 'idle' : '', sub.lastActiveS < 20 ? '●' : short(sub.lastActiveS), quiet ? 'wi' : 'm', null, sub.lastActiveS < 20 ? 'Active now' : null))
       if (sub.id) srow.addEventListener('click', () => { openSubs.has(sub.id) ? openSubs.delete(sub.id) : (openSubs.add(sub.id), loadDetail(sub.id)); render(last) })
       d.append(srow)
       const cont = lastKid ? '  ' : '│ '
@@ -707,20 +735,177 @@ function renderWork(s) {
   box.hidden = !any && !idle.length
 }
 
+const openApps = new Set(), appTrees = {}, appIcons = new Map(), appKept = new Map()
+function loadApp(key) {
+  fetch('/api/app?key=' + encodeURIComponent(key), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (openApps.has(key)) { appTrees[key] = d; if (last) render(last) } }).catch(() => {})
+}
+function watts(w) { return w == null ? '–' : w >= 9.95 ? String(Math.round(w)) : w >= 0.995 ? w.toFixed(1) : w.toFixed(2) }
+function appIcon(x) {
+  if (!x.app) return icon('terminal', 'm glyph') || el('span', 'glyph')
+  if (!appIcons.has(x.app)) {
+    const i = el('img', 'appic')
+    i.alt = ''
+    i.src = '/api/icon?app=' + encodeURIComponent(x.app)
+    appIcons.set(x.app, i)
+  }
+  return appIcons.get(x.app)
+}
+function vb(text, frac) {
+  const c = el('span', 'vb')
+  if (frac != null) { const i = el('i'); i.style.width = Math.max(0, Math.min(100, frac * 100)) + '%'; c.append(i) }
+  c.append(el('span', null, text))
+  return c
+}
+let totalMB = 8192
+function procRows(box, list, pre, key) {
+  list.forEach((x, i) => {
+    const end = i === list.length - 1, kids = flatKids(x).length
+    const r = put(el('div', 'row sm', null, rows(x.name, [['Child processes', kids ? String(kids) : null]])),
+      treeEl(pre + (end ? '└ ' : '├ ')), el('span', 'cut', x.name), el('span', 'pid', String(x.pid)), vb(x.w != null ? watts(x.w) + NB + 'W' : '–'), vb(mb(x.mb), x.mb / totalMB))
+    r.dataset.key = key + ':' + x.pid
+    box.push(r)
+    procRows(box, x.kids || [], pre + (end ? '  ' : '│ '), key)
+  })
+}
+function flatKids(x) { return (x.kids || []).flatMap(k => [k, ...flatKids(k)]) }
+function appTip(key) {
+  const x = ((last && last.processes && last.processes.apps) || []).find(a => a.key === key) || appKept.get(key), t = appTrees[key]
+  if (!x) return null
+  const all = t ? (t.procs || []).flatMap(p => [p, ...flatKids(p)]) : []
+  const by = appSort.by === 'mb' || x.w == null ? 'mb' : 'w', sum = all.reduce((a, p) => a + (p[by] || 0), 0)
+  const g = new Map()
+  for (const p of all) { const e = g.get(p.name) || { name: p.name, n: 0, v: 0 }; e.n++; e.v += p[by] || 0; g.set(p.name, e) }
+  const top = [...g.values()].sort((a, b) => b.v - a.v).slice(0, 2).filter(e => sum > 0 && e.v > 0 && g.size > 1)
+  return rows(x.name, [['Processes', String(x.count)], ...top.map(e => [e.name + (e.n > 1 ? ' ×' + e.n : ''), Math.round(e.v / sum * 100) + '% of ' + (by === 'w' ? 'power' : 'memory'), 'top'])])
+}
+let appSort = (() => { try { const v = window.headroomSort || JSON.parse(localStorage.getItem('headroom.sort')); if (v && ['name', 'w', 'mb'].includes(v.by)) return v } catch {} return null })() || { by: 'name', desc: false }
+function sortBy(by) {
+  appSort = appSort.by === by ? { by, desc: !appSort.desc } : { by, desc: by !== 'name' }
+  const v = JSON.stringify(appSort)
+  try { localStorage.setItem('headroom.sort', v) } catch {}
+  try { window.webkit.messageHandlers.headroom.postMessage('sort:' + v) } catch {}
+  render(last)
+}
+function sortHead(by, cls, label, tip) {
+  const h = put(el('span', cls + ' sorter', null, tip), label, appSort.by === by ? el('span', 'arrow', appSort.desc ? '▾' : '▴') : null)
+  h.addEventListener('click', () => sortBy(by))
+  return h
+}
+function appOrder(a, b) {
+  const by = appSort.by, d = appSort.desc ? -1 : 1
+  if (by === 'name') return d * a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  if ((a[by] == null) !== (b[by] == null)) return a[by] == null ? 1 : -1
+  return d * ((a[by] || 0) - (b[by] || 0)) || a.name.localeCompare(b.name)
+}
+let showSystem = window.headroomShowSystem === true
+window.headroomSystem = v => { showSystem = v === true; if (last) render(last) }
 function renderTop(s) {
-  const box = clear($('top')), p = s.processes || {}, total = ((s.readings || {}).memory || {}).totalBytes / 2 ** 20 || 8192
-  const top = (p.byMemory || []).slice(0, 5)
-  box.hidden = !top.length
-  box.append(put(el('div', 'row sm m', null, 'Top memory users'), put(el('span', 'k'), vitalGlyph(0), el('span', null, 'mem')), el('span', 'cut', '')))
-  for (const x of top) box.append(put(el('div', 'row sm', null, rows(x.name + (x.count > 1 ? ' ×' + x.count : ''), [['memory', mb(x.mb)], ['CPU', Math.round(x.cpu || 0) + '%']])), el('span', 'cut', x.name + (x.count > 1 ? ' ×' + x.count : '')), mini(x.mb / total), el('span', 'num m res', mb(x.mb))))
+  const box = $('top'), p = s.processes || {}, rs = []
+  totalMB = ((s.readings || {}).memory || {}).totalBytes / 2 ** 20 || 8192
+  if (Array.isArray(p.apps)) {
+    const keys = new Set(p.apps.map(x => x.key)), list = p.apps.filter(x => showSystem || x.w != null || openApps.has(x.key))
+    for (const x of p.apps) if (openApps.has(x.key)) appKept.set(x.key, x)
+    for (const k of openApps) if (!keys.has(k) && appKept.has(k)) list.push(appKept.get(k))
+    box.hidden = !list.length
+    rs.push(put(el('div', 'row sm m'), sortHead('name', 'cut', 'Energy'), sortHead('w', 'vh', 'Power'), sortHead('mb', 'vh', 'Memory')))
+    for (const x of list.sort(appOrder)) {
+      const open = openApps.has(x.key)
+      const r = put(el('div', 'row sm app-row' + (open ? ' open' : ''), null, 'app:' + x.key),
+        appIcon(x), el('span', 'cut', x.name), vb(x.w != null ? watts(x.w) + NB + 'W' : '–'), vb(mb(x.mb), x.mb / totalMB))
+      r.dataset.key = 'a:' + x.key
+      r.addEventListener('click', () => { open ? (openApps.delete(x.key), delete appTrees[x.key], appKept.delete(x.key)) : (openApps.add(x.key), appKept.set(x.key, x), loadApp(x.key)); render(last) })
+      r.addEventListener('mouseenter', () => { if (!appTrees[x.key]) loadTip(x.key) })
+      rs.push(r)
+      if (open) { const t = appTrees[x.key]; if (t && t.procs) procRows(rs, t.procs, '', 'p:' + x.key); else { const w = put(el('div', 'row sm m'), treeEl('└ '), el('span', 'cut', '…')); w.dataset.key = 'w:' + x.key; rs.push(w) } }
+    }
+  } else {
+    const top = (p.byMemory || []).slice(0, 5)
+    box.hidden = !top.length
+    rs.push(put(el('div', 'row sm m'), el('span', 'cut', 'Memory')))
+    for (const x of top) {
+      const r = put(el('div', 'row sm', null, rows(x.name + (x.count > 1 ? ' ×' + x.count : ''), [['CPU', core(x.cpu)]])), el('span', 'cut', x.name + (x.count > 1 ? ' ×' + x.count : '')), vb(mb(x.mb), x.mb / totalMB))
+      r.dataset.key = 'm:' + x.name
+      rs.push(r)
+    }
+  }
+  keyed(box, rs)
+}
+const tipTrees = new Map()
+function loadTip(key) {
+  if (tipTrees.has(key)) return
+  tipTrees.set(key, true)
+  fetch('/api/app?key=' + encodeURIComponent(key), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    tipTrees.delete(key)
+    if (!d) return
+    appTrees[key] = d
+    if (tipFor && tipFor.dataset.tip === 'app:' + key && tipEl.style.display === 'block') { fillTip(tipFor.dataset.tip); placeTip(tipFor, tipX) }
+  }).catch(() => tipTrees.delete(key))
+}
+const ROW_EASE = 'cubic-bezier(.2,.7,.2,1)', ROW_OPEN = 450, ROW_SLIDE = 300, ROW_GAP = 175
+let settleUntil = 0, painted = false, batch = null
+function still() { return matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('still') }
+function shell(r) {
+  const o = el('div', 'slot'), c = el('div', 'slip')
+  o.dataset.key = r.dataset.key
+  c.append(r)
+  o.append(c)
+  return o
+}
+function keyed(box, nodes) {
+  const old = new Map(), was = [...box.children], quiet = !painted || still()
+  for (const n of was) if (n.classList.contains('slot') && !n.dataset.gone) old.set(n.dataset.key, n)
+  const want = [], enter = []
+  for (const r of nodes) {
+    if (!r.dataset.key) { want.push(r); continue }
+    const o = old.get(r.dataset.key)
+    if (o) { o.firstChild.replaceChildren(r); old.delete(r.dataset.key); want.push(o); continue }
+    const n = shell(r)
+    want.push(n)
+    if (!quiet) enter.push(n)
+  }
+  const leave = quiet ? [] : was.filter(n => old.get(n.dataset.key) === n), keep = new Set(want)
+  for (const n of was) {
+    if (!(n.dataset.gone || leave.includes(n))) continue
+    let next = null
+    for (let j = was.indexOf(n) + 1; j < was.length && !next; j++) if (keep.has(was[j]) && !was[j].dataset.gone && !leave.includes(was[j])) next = was[j]
+    want.splice(next ? want.indexOf(next) : want.length, 0, n)
+    keep.add(n)
+  }
+  for (const n of was) if (!keep.has(n) && n.parentNode === box) n.remove()
+  let at = box.firstChild
+  for (const n of want) { if (n === at) at = at.nextSibling; else box.insertBefore(n, at) }
+  if (!enter.length && !leave.length) return
+  const out = ROW_SLIDE * 0.6 + ROW_OPEN, t0 = leave.length ? (leave.length - 1) * ROW_GAP + out : 0
+  leave.forEach((n, k) => {
+    n.dataset.gone = '1'
+    n.style.pointerEvents = 'none'
+    n.firstChild.animate([{ transform: 'none' }, { transform: 'translateX(-110%)' }], { duration: ROW_SLIDE, delay: k * ROW_GAP, easing: ROW_EASE, fill: 'forwards' })
+    n.animate([{ gridTemplateRows: '1fr' }, { gridTemplateRows: '0fr' }], { duration: ROW_OPEN, delay: k * ROW_GAP + ROW_SLIDE * 0.6, easing: ROW_EASE, fill: 'forwards' }).finished.then(() => n.remove(), () => {})
+  })
+  enter.forEach((n, k) => {
+    n.animate([{ gridTemplateRows: '0fr' }, { gridTemplateRows: '1fr' }], { duration: ROW_OPEN, delay: t0 + k * ROW_GAP, easing: ROW_EASE, fill: 'backwards' })
+    n.firstChild.animate([{ transform: 'translateX(-110%)' }, { transform: 'none' }], { duration: ROW_SLIDE, delay: t0 + k * ROW_GAP + ROW_OPEN * 0.4, easing: ROW_EASE, fill: 'backwards' })
+  })
+  const ms = enter.length ? t0 + (enter.length - 1) * ROW_GAP + ROW_OPEN : t0
+  batch = Math.max(batch || 0, ms)
+}
+function rowsMoved() {
+  if (batch == null) return
+  const ms = Math.max(batch, settleUntil - Date.now())
+  batch = null
+  let h = document.body.getBoundingClientRect().height
+  for (const n of document.querySelectorAll('.slot')) h += (n.dataset.gone ? 0 : n.firstChild.firstChild.getBoundingClientRect().height) - n.getBoundingClientRect().height
+  settleUntil = Date.now() + ms + 20
+  postHeight(Math.ceil(h), Math.round(ms))
+  setTimeout(fit, ms + 30)
 }
 
 function renderToday(s) {
   const box = clear($('today')), t = s.today
   box.hidden = !t || !t.runs
   if (box.hidden) return
-  const r = put(el('div', 'row sm m', null, rows('Headroom today', [['runs', String(t.runs)], ['waited', dur(t.waitedS)], ['failed', String(t.failed || 0), t.failed ? 'b' : ''], ['temp kept', mb(t.tmpKeptMB)]])),
-    icon('clock.arrow.circlepath'), el('span', 'num', t.runs + ' runs'), put(el('span', 'num'), icon('hourglass'), el('span', null, ' ' + dur(t.waitedS))), t.failed ? el('span', 'num bi', '✕ ' + t.failed) : null)
+  const r = put(el('div', 'row sm m'),
+    icon('clock.arrow.circlepath'), el('span', 'num', t.runs + ' runs'), put(el('span', 'num', null, 'Waited today'), icon('hourglass'), el('span', null, ' ' + dur(t.waitedS))), t.failed ? el('span', 'num bi', '✕ ' + t.failed + ' failed') : null)
   box.append(r)
   const runs = (s.last || []).slice(0, 10), longest = Math.max(1, ...runs.map(x => x.tookS || 0))
   const list = el('div', 'hist')
@@ -730,7 +915,7 @@ function renderToday(s) {
     const b = el('span', 'bar2'), i = el('i', failed ? 'b' : '')
     i.style.width = Math.max(3, (x.tookS || 0) / longest * 100) + '%'
     b.append(i)
-    list.append(put(el('div', 'row sm', null, rows(x.label || x.type, [['result', failed ? (x.instantFail ? 'failed at once' : 'failed') : 'done', failed ? 'b' : 'g'], ['took', dur(x.tookS)], ['usually', x.usualS ? dur(x.usualS) + (x.usualIsGuess ? ' (guess)' : '') : null], ['peak memory', x.peakMB != null ? mb(x.peakMB) : null], ['kind', x.type], ['folder', x.project], ['ended', ago != null ? dur(ago) + ' ago' : null]]), 'Headroom · run #' + x.id + ' "' + (x.label || x.type) + '" · ' + x.type + ' in ' + x.project + ' · ' + (failed ? 'failed' : 'done') + ' · took ' + dur(x.tookS) + ' · see: headroom last'),
+    list.append(put(el('div', 'row sm', null, rows(x.label || x.type, [['Exit code', failed && x.exitCode != null ? String(x.exitCode) : null, 'b'], [x.usualIsGuess ? 'Guessed' : 'Usually', x.usualS && !x.usualIsGuess ? dur(x.usualS) : null], ['Peak memory', x.peakMB != null ? mb(x.peakMB) : null], ['Folder', x.project], ['Ended', x.endedAt ? hm(Date.parse(x.endedAt)) : null]].filter(y => y[1] != null).slice(0, 4)), 'Headroom · run #' + x.id + ' "' + (x.label || x.type) + '" · ' + x.type + ' in ' + x.project + ' · ' + (failed ? 'failed' : 'done') + ' · took ' + dur(x.tookS) + ' · see: headroom last'),
       icon(TYPE_ICON[x.type] || 'terminal', failed ? 'bi' : 'm'), el('span', 'cut' + (failed ? ' bi' : ''), (failed ? '✕ ' : '') + (x.label || x.type + ' · ' + x.project)), b, el('span', 'num m age', short(x.tookS))))
   }
   box.append(list)
@@ -755,6 +940,8 @@ function render(s) {
   renderTop(s)
   renderToday(s)
   advance()
+  rowsMoved()
+  painted = true
 }
 async function tick() {
   try {
@@ -765,10 +952,23 @@ async function tick() {
     document.body.classList.remove('off')
     render(s)
     for (const id of openSubs) loadDetail(id)
+    for (const k of openApps) loadApp(k)
   } catch {
     document.body.classList.add('off')
   }
 }
+let sentH = 0
+function fit() {
+  const row = document.querySelector('main .row'), step = row ? row.getBoundingClientRect().height : 0
+  const h = Math.ceil(Math.max(document.body.getBoundingClientRect().height, tipEl.style.display === 'block' ? tipEl.getBoundingClientRect().bottom + 4 + scrollY : 0))
+  if (!step || Math.abs(h - sentH) < step || Date.now() < settleUntil) return
+  postHeight(h)
+}
+function postHeight(h, ms) {
+  sentH = h
+  try { window.webkit.messageHandlers.headroom.postMessage('height:' + h + (ms ? ':' + ms : '')) } catch {}
+}
+if (window.ResizeObserver) new ResizeObserver(() => fit()).observe(document.body)
 let timer = null, ticker = null
 function schedule() {
   clearInterval(timer)
@@ -777,9 +977,10 @@ function schedule() {
 }
 const tipEl = el('div', 'tip')
 document.body.append(tipEl)
-let tipFor = null, tipTimer = null, tipWarmUntil = 0, tipIn = false
+let tipFor = null, tipTimer = null, tipWarmUntil = 0, tipIn = false, tipX = 0
 function fillTip(raw) {
   while (tipEl.firstChild) tipEl.firstChild.remove()
+  if (raw.startsWith('app:')) { raw = appTip(raw.slice(4)); if (!raw) return }
   if (raw[0] === '{') {
     const d = JSON.parse(raw)
     if (d.t) tipEl.append(el('div', 'tt', d.t))
@@ -801,6 +1002,7 @@ function hideTip() {
   if (tipEl.style.display === 'block') tipWarmUntil = Date.now() + 600
   tipEl.style.display = 'none'
   tipEl.classList.remove('on')
+  fit()
   tipFor = null
 }
 function tipOut() { tipIn = false; hideTip() }
@@ -812,8 +1014,8 @@ document.addEventListener('mouseover', e => {
   if (!t) { hideTip(); return }
   hideTip()
   tipFor = t
-  const px = e.clientX
-  const show = () => { if (tipFor !== t || !tipIn || !t.isConnected || welOn) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('still') && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
+  const px = tipX = e.clientX
+  const show = () => { if (tipFor !== t || !tipIn || !t.isConnected || welOn) return; fillTip(t.dataset.tip); tipEl.style.display = 'block'; placeTip(t, px); fit(); if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('still') && tipEl.animate) tipEl.animate([{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.2)' }) }
   if (Date.now() < tipWarmUntil) show(); else tipTimer = setTimeout(show, 250)
 })
 document.addEventListener('mouseout', e => { if (!e.relatedTarget) tipOut() })

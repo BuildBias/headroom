@@ -246,6 +246,7 @@ public enum Read {
       if !ps.ok { throw JSONError(message: ps.err ?? "ps failed") }
       var p = summarize(procRows.map { r -> JSON in var x = r; x["cpu"] = r["pcpu"]; return x })
       p["groups"] = groups(procRows)
+      p["apps"] = .array(Apps.list(procRows, Apps.sample(dir, procRows, at), owner: Apps.ownerOf))
       if net {
         p["byNet"] = .null
         if let ntop, ntop.ok { p["byNet"] = procSample(dir, parseNettop(ntop.out), at) }
