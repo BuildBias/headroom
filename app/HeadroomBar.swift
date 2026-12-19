@@ -1063,11 +1063,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       auto.target = self
       auto.state = autoUpdate ? .on : .off
       m.addItem(auto)
-      if !autoUpdate {
-        let now = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdate), keyEquivalent: "")
-        now.target = self
-        m.addItem(now)
-      }
+      let now = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdate), keyEquivalent: "")
+      now.target = self
+      m.addItem(now)
     }
     m.addItem(.separator())
     let remove = NSMenuItem(title: "Uninstall Headroom…", action: #selector(uninstall), keyEquivalent: "")
@@ -1113,11 +1111,23 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     updateLatest = v
     if let v { UserDefaults.standard.set(v, forKey: "updateLatest") } else { UserDefaults.standard.removeObject(forKey: "updateLatest") }
     show(shown)
+    pushUpdate()
   }
 
   @objc func toggleAutoUpdate() {
     autoUpdate.toggle()
-    checkIfDue()
+    if autoUpdate { checkUpdate() }
+  }
+
+  func pushUpdate() {
+    guard pageReady, web != nil else { return }
+    var d: [String: Any] = [:]
+    if updatesOn {
+      if let reason = updateFailed { d = ["state": "failed", "reason": reason]; if let v = updateLatest { d["v"] = v } }
+      else if let v = updateLatest { d = ["v": v, "state": updating ? "updating" : updatePending || jobsRunning > 0 ? "after" : "ready"] }
+    }
+    guard let j = try? JSONSerialization.data(withJSONObject: d), let t = String(data: j, encoding: .utf8) else { return }
+    web.evaluateJavaScript("window.headroomUpdate && window.headroomUpdate(\(t))", completionHandler: nil)
   }
 
   @objc func checkUpdate() {
@@ -1138,9 +1148,11 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   @objc func installUpdate() {
     guard updatesOn, updateLatest != nil, !updating else { return }
-    if jobsRunning > 0 { updatePending = true; return }
+    if jobsRunning > 0 { updatePending = true; pushUpdate(); return }
     updatePending = false
+    updateFailed = nil
     updating = true
+    pushUpdate()
     let s = Update.session("Headroom/\(appVersion)"), feed = updateFeedURL, team = updateTeam, work = updateWork
     Task.detached { [weak self] in
       var result: Result<URL, Update.Failure>
@@ -1165,6 +1177,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     updating = false
     updateFailed = reason
     try? FileManager.default.removeItem(at: updateWork)
+    pushUpdate()
   }
 
   func runInstaller(_ src: URL) {
@@ -1273,12 +1286,14 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     pageReady = true
+    pushUpdate()
     if welcomePending { if stateSeen { playWelcome() } } else if tourPending { playTour() }
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard let body = message.body as? String else { return }
     if body == "welcomeDone" { endWelcome() }
+    if body == "update" { installUpdate() }
     let hm = body.hasPrefix("height:") ? body.dropFirst(7).split(separator: ":").compactMap { Double($0) } : []
     if let h = hm.first, h > 0 {
       contentH = CGFloat(h)
@@ -1551,8 +1566,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       DispatchQueue.main.async {
         guard let self else { return }
         if let seconds, seconds > 0, seconds != self.pollSeconds { self.every(seconds) }
+        let was = self.jobsRunning
         self.jobsRunning = jobs
-        if self.updatePending && jobs == 0 { self.installUpdate() }
+        if self.updatePending && jobs == 0 { self.installUpdate() } else if (was > 0) != (jobs > 0) { self.pushUpdate() }
         self.show(parsed)
         if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
       }

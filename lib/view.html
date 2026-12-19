@@ -83,6 +83,9 @@ section[hidden] { display: none; }
 .qdots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: qwait 1.2s ease-in-out infinite; }
 .qdots i:nth-child(2) { animation-delay: 0.2s; } .qdots i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes qwait { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+#upd .upd { gap: 0.375rem; }
+#upd .upbtn { font: inherit; font-weight: 600; font-size: 0.75rem; padding: 0.125rem 0.625rem; border-radius: 0.375rem; border: 1px solid var(--line); background: var(--track); color: var(--ink); cursor: pointer; }
+#upd .upbtn:disabled { cursor: default; color: var(--muted); }
 #mac { position: relative; }
 #mac .big { margin-right: 1.125rem; }
 #help { position: absolute; top: 0.25rem; right: 0.25rem; width: 1rem; height: 1rem; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--track); color: var(--muted); font: 600 0.625rem/1 var(--font); cursor: pointer; }
@@ -212,6 +215,7 @@ html.welon { overflow: hidden; }
 <div id="leg"></div>
 <div id="wel"></div>
 <main>
+<section id="upd" hidden></section>
 <section id="mac"></section>
 <section id="notes" hidden></section>
 <section id="queue" hidden></section>
@@ -859,6 +863,19 @@ function live(n, s, f, t) { if (f && s != null && isFinite(s)) lives.push([n, s,
 function text(fmt) { return (n, s) => { const t = fmt(s); if (n.textContent !== t) n.textContent = t } }
 function readAt() { return last ? Date.parse(last.at) : NaN }
 function advance(now = Date.now()) { for (const [n, s, f, t] of lives) f(n, s + (t > 0 ? Math.max(0, (now - t) / 1000) : 0)) }
+let upd = {}
+window.headroomUpdate = d => { upd = d || {}; renderUpd() }
+function renderUpd() {
+  const box = clear($('upd'))
+  box.hidden = !upd.state
+  if (box.hidden) return
+  const busy = upd.state === 'updating', act = upd.state === 'ready' || upd.state === 'failed' && upd.v
+  const b = el('button', 'upbtn', upd.state === 'ready' ? 'Update' : upd.state === 'after' ? 'After jobs' : busy ? 'Updating…' : 'Retry')
+  b.disabled = !act
+  b.addEventListener('click', () => { try { window.webkit.messageHandlers.headroom.postMessage('update') } catch {} })
+  box.append(put(el('div', 'row sm upd' + (upd.state === 'failed' ? ' wi' : '')), icon('arrow.down.circle') || el('span', null, '↓'),
+    el('span', 'cut', upd.state === 'failed' ? 'Update failed: ' + upd.reason : 'Headroom ' + upd.v), upd.state === 'failed' && !upd.v ? null : b))
+}
 let held = null, holding = false
 function anchors() {
   if (scrollY < 1) return null
@@ -939,6 +956,7 @@ function postHeight(h, ms) {
 if (window.ResizeObserver) new ResizeObserver(() => fit()).observe(document.body)
 let timer = null, ticker = null
 function schedule() {
+  if (document.visibilityState !== 'visible') painted = false
   clearInterval(timer)
   clearInterval(ticker)
   if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, 4000); ticker = setInterval(advance, 1000) }
