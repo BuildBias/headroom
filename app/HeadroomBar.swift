@@ -1192,17 +1192,29 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     p.arguments = [script, "--from", src.path]
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:\(home)/.local/bin"
-    env["HEADROOM_NO_OPEN"] = nil
+    env["HEADROOM_NO_OPEN"] = "1"
     p.environment = env
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = out
     p.standardError = out
     p.terminationHandler = { [weak self] done in
-      guard done.terminationStatus != 0 else { return }
-      DispatchQueue.main.async { self?.failUpdate("install") }
+      let ok = done.terminationStatus == 0
+      DispatchQueue.main.async { ok ? self?.relaunch() : self?.failUpdate("install") }
     }
     do { try p.run() } catch { failUpdate("install") }
   }
+  func relaunch() {
+    let app = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Headroom.app").path
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$2\"", "relaunch", String(ProcessInfo.processInfo.processIdentifier), app]
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { failUpdate("relaunch"); return }
+    NSApp.terminate(nil)
+  }
+
   static var configURL: URL {
     let env = ProcessInfo.processInfo.environment
     if let c = env["HEADROOM_CONFIG"], !c.isEmpty { return URL(fileURLWithPath: c) }
