@@ -210,7 +210,7 @@ test('view: /api/state names the commands the agents run, and a reading prunes o
     assert.ok(existsSync(path.join(now, 'sess-a')))
     const page = (await get(v.port, '/')).body
     assert.match(page, /a\.commands \|\| \[\]/)
-    assert.match(page, /Running in Headroom/)
+    assert.match(page, /qGroup\('run', 'running', 'Running'/)
   } finally {
     v.child.kill()
   }

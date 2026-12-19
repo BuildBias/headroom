@@ -89,6 +89,7 @@ struct BarState: Equatable {
   var leftover = 0
   var diskLow = false
   var lowPower = false
+  var update = false
 
   static func kind(_ type: String) -> String {
     switch type {
@@ -251,6 +252,7 @@ struct BarState: Equatable {
     add(needsYou, "1 agent needs you", "agents need you")
     add(leftover, "1 idle leftover", "idle leftovers")
     if diskLow { out.append("Disk near its floor") }
+    if update { out.append("Update available") }
     return out.joined(separator: ". ")
   }
 }
@@ -604,6 +606,7 @@ enum BarDraw {
       let base = y0 + (BarLayout.barH - BarLayout.font.capHeight) / 2
       led(BarLayout.digit(n), at: NSPoint(x: dx, y: base + BarLayout.font.descender), clip: clip, colour: c.red ? pal.red : pal.ink, glow: false)
     }
+    if s.update { Icons.fill(Icons.circle(L.width - 1.5, h - (h - y0 - BarLayout.barH) / 2, 1.5), pal.ink) }
   }
 
   static func scroll(_ loop: CGFloat, _ t: Double) -> CGFloat {
@@ -624,7 +627,8 @@ func renderPreview(_ args: [String]) -> Int32 {
     return 2
   }
   let t = args.count > 2 ? Double(args[2]) ?? 0 : 0
-  let state = BarState.parse(s)
+  var state = BarState.parse(s)
+  state.update = s["updateAvailable"] as? Bool ?? false
   let h: CGFloat = 22
   var report: [String] = []
   for dark in [true, false] {
@@ -666,6 +670,44 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview") {
   exit(renderPreview(Array(CommandLine.arguments[(i + 1)...])))
 }
 
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+
+func updateFeed(team: String?) -> URL? {
+  guard team == nil, let v = ProcessInfo.processInfo.environment["HEADROOM_UPDATE_FEED"], let u = URL(string: v),
+        Update.allowed(u, hosts: [], local: true) else { return nil }
+  return u
+}
+
+func updateCheck() -> Int32 {
+  let team = Update.runningTeam(), feed = updateFeed(team: team)
+  let s = Update.session("Headroom/\(appVersion)")
+  let work = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-update-check")
+  let done = DispatchSemaphore(value: 0)
+  var line = "", status: Int32 = 0
+  Task.detached {
+    do {
+      let r = try await Update.latest(s, feed: feed)
+      if Update.newer(r.version, than: appVersion) {
+        _ = try await Update.prepare(r, s, team: team, work: work, local: feed != nil)
+        line = "verified \(r.version)"
+      } else {
+        line = "current \(appVersion), latest \(r.version)"
+      }
+    } catch {
+      line = "refused: \((error as? Update.Failure)?.reason ?? error.localizedDescription)"
+      status = 1
+    }
+    done.signal()
+  }
+  done.wait()
+  s.invalidateAndCancel()
+  try? FileManager.default.removeItem(at: work)
+  print(line)
+  return status
+}
+
+if CommandLine.arguments.contains("--update-check") { exit(updateCheck()) }
+
 final class HeadroomPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 }
@@ -686,6 +728,15 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var pollTimer: Timer?
   var pollSeconds: Double = 5
   var wakeSource: DispatchSourceFileSystemObject?
+  let updateTeam = Update.runningTeam()
+  lazy var updateFeedURL = updateFeed(team: updateTeam)
+  var updateLatest: String?
+  var updateFailed: String?
+  var updating = false
+  var updatePending = false
+  var jobsRunning = 0
+  var updateTimer: Timer?
+  let updateWork = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-update")
   var onTop: Bool {
     get { UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true }
     set { UserDefaults.standard.set(newValue, forKey: "onTop"); applyLevel() }
@@ -716,6 +767,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     startServer()
     watchWake()
     every(pollSeconds)
+    startUpdates()
   }
 
   func applicationWillTerminate(_ note: Notification) {
@@ -943,6 +995,21 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func showMenu() {
     let m = NSMenu()
+    if updatesOn {
+      var line: NSMenuItem?
+      if let reason = updateFailed { line = NSMenuItem(title: "Update failed: \(reason)", action: nil, keyEquivalent: "") }
+      else if let v = updateLatest {
+        line = NSMenuItem(title: updating ? "Updating to \(v)…" : jobsRunning > 0 ? "Update to \(v) after running jobs" : "Update to \(v)",
+                          action: updating ? nil : #selector(installUpdate), keyEquivalent: "")
+        line?.target = self
+        line?.state = updatePending ? .on : .off
+      }
+      if let line {
+        line.isEnabled = line.action != nil
+        m.addItem(line)
+        m.addItem(.separator())
+      }
+    }
     let top = NSMenuItem(title: "Keep on Top", action: #selector(toggleTop), keyEquivalent: "")
     top.state = onTop ? .on : .off
     top.target = self
@@ -991,6 +1058,17 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     browser.target = self
     browser.isEnabled = base != nil
     m.addItem(browser)
+    if updatesOn {
+      let auto = NSMenuItem(title: "Check for Updates Automatically", action: #selector(toggleAutoUpdate), keyEquivalent: "")
+      auto.target = self
+      auto.state = autoUpdate ? .on : .off
+      m.addItem(auto)
+      if !autoUpdate {
+        let now = NSMenuItem(title: "Check for Updates", action: #selector(checkUpdate), keyEquivalent: "")
+        now.target = self
+        m.addItem(now)
+      }
+    }
     m.addItem(.separator())
     let remove = NSMenuItem(title: "Uninstall Headroom…", action: #selector(uninstall), keyEquivalent: "")
     remove.target = self
@@ -1003,6 +1081,115 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   @objc func toggleTop() { onTop.toggle() }
+
+  var updatesOn: Bool {
+    if updateFeedURL != nil { return true }
+    let installed = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Headroom.app").resolvingSymlinksInPath().path
+    return updateTeam != nil && Bundle.main.bundleURL.resolvingSymlinksInPath().path == installed
+  }
+
+  var autoUpdate: Bool {
+    get { UserDefaults.standard.object(forKey: "updateAuto") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "updateAuto") }
+  }
+
+  func startUpdates() {
+    guard updatesOn else { return }
+    try? FileManager.default.removeItem(at: updateWork)
+    if let v = UserDefaults.standard.string(forKey: "updateLatest"), Update.newer(v, than: appVersion) { setLatest(v) }
+    checkIfDue()
+    let t = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.checkIfDue() }
+    t.tolerance = 600
+    RunLoop.main.add(t, forMode: .common)
+    updateTimer = t
+  }
+
+  func checkIfDue() {
+    guard autoUpdate, Update.due(last: UserDefaults.standard.object(forKey: "updateChecked") as? Date, now: Date()) else { return }
+    checkUpdate()
+  }
+
+  func setLatest(_ v: String?) {
+    updateLatest = v
+    if let v { UserDefaults.standard.set(v, forKey: "updateLatest") } else { UserDefaults.standard.removeObject(forKey: "updateLatest") }
+    show(shown)
+  }
+
+  @objc func toggleAutoUpdate() {
+    autoUpdate.toggle()
+    checkIfDue()
+  }
+
+  @objc func checkUpdate() {
+    guard updatesOn, !updating else { return }
+    let s = Update.session("Headroom/\(appVersion)"), feed = updateFeedURL
+    Task.detached { [weak self] in
+      let r = try? await Update.latest(s, feed: feed)
+      s.finishTasksAndInvalidate()
+      DispatchQueue.main.async {
+        guard let self else { return }
+        UserDefaults.standard.set(Date(), forKey: "updateChecked")
+        guard let r else { return }
+        self.updateFailed = nil
+        self.setLatest(Update.newer(r.version, than: appVersion) ? r.version : nil)
+      }
+    }
+  }
+
+  @objc func installUpdate() {
+    guard updatesOn, updateLatest != nil, !updating else { return }
+    if jobsRunning > 0 { updatePending = true; return }
+    updatePending = false
+    updating = true
+    let s = Update.session("Headroom/\(appVersion)"), feed = updateFeedURL, team = updateTeam, work = updateWork
+    Task.detached { [weak self] in
+      var result: Result<URL, Update.Failure>
+      do {
+        let r = try await Update.latest(s, feed: feed)
+        guard Update.newer(r.version, than: appVersion) else { throw Update.Failure("no update") }
+        result = .success(try await Update.prepare(r, s, team: team, work: work, local: feed != nil))
+      } catch {
+        result = .failure(error as? Update.Failure ?? Update.Failure("download"))
+      }
+      s.finishTasksAndInvalidate()
+      DispatchQueue.main.async {
+        switch result {
+        case .success(let src): self?.runInstaller(src)
+        case .failure(let f): self?.failUpdate(f.reason)
+        }
+      }
+    }
+  }
+
+  func failUpdate(_ reason: String) {
+    updating = false
+    updateFailed = reason
+    try? FileManager.default.removeItem(at: updateWork)
+  }
+
+  func runInstaller(_ src: URL) {
+    let script = src.appendingPathComponent("Headroom.app/Contents/Resources/install.sh").path
+    guard Update.plain(script, dir: false) else { failUpdate("no installer"); return }
+    let log = updateWork.appendingPathComponent("install.log")
+    FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    guard let out = try? FileHandle(forWritingTo: log) else { failUpdate("install"); return }
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = [script, "--from", src.path]
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:\(home)/.local/bin"
+    env["HEADROOM_NO_OPEN"] = nil
+    p.environment = env
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = out
+    p.standardError = out
+    p.terminationHandler = { [weak self] done in
+      guard done.terminationStatus != 0 else { return }
+      DispatchQueue.main.async { self?.failUpdate("install") }
+    }
+    do { try p.run() } catch { failUpdate("install") }
+  }
   static var configURL: URL {
     let env = ProcessInfo.processInfo.environment
     if let c = env["HEADROOM_CONFIG"], !c.isEmpty { return URL(fileURLWithPath: c) }
@@ -1359,10 +1546,13 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
       guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       let parsed = BarState.parse(s)
+      let jobs = ((s["headroom"] as? [String: Any])?["running"] as? [Any])?.count ?? 0
       let seconds = BarState.num(((s["limits"] as? [String: Any])?["queue"] as? [String: Any])?["pollSeconds"])
       DispatchQueue.main.async {
         guard let self else { return }
         if let seconds, seconds > 0, seconds != self.pollSeconds { self.every(seconds) }
+        self.jobsRunning = jobs
+        if self.updatePending && jobs == 0 { self.installUpdate() }
         self.show(parsed)
         if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
       }
@@ -1370,7 +1560,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   static let iconNames = ["terminal", "testtube.2", "hammer", "gauge.with.needle", "safari", "tray.and.arrow.down", "shippingbox",
-                          "hourglass", "arrow.triangle.2.circlepath", "hand.raised.fill", "memorychip", "clock.arrow.circlepath", "clock", "square.stack.3d.up", "arrow.up.arrow.down"]
+                          "hourglass", "arrow.triangle.2.circlepath", "hand.raised.fill", "memorychip", "clock.arrow.circlepath", "clock", "square.stack.3d.up", "arrow.up.arrow.down", "battery.50percent", "internaldrive", "arrow.down.circle"]
 
   static func iconScript() -> String {
     var parts: [String] = []
@@ -1398,6 +1588,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var v = s
     v.bars = s.bars?.map { ($0 * 28).rounded() / 28 }
     if let j = s.job { v.job!.elapsed = j.usual > 0 ? (min(1, j.elapsed / j.usual) * 200).rounded() / 200 * j.usual : 0 }
+    v.update = updateLatest != nil
     if v.job?.label != shown.job?.label { animStart = CACurrentMediaTime() }
     shown = v
     redraw()

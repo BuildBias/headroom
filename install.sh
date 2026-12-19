@@ -79,8 +79,10 @@ case $(uname -m) in arm64|x86_64) ;; *) die "unsupported CPU: $(uname -m)" ;; es
 command -v curl >/dev/null || die "curl missing"
 command -v shasum >/dev/null || die "shasum missing"
 
+from=
 case ${1:-} in
   --uninstall) shift; uninstall "$@" ;;
+  --from) [ $# -eq 2 ] && [ -d "$2" ] || die "usage: install.sh --from <unpacked release folder>"; from=$(cd "$2" && pwd -P) ;;
   '') ;;
   *) die "usage: install.sh [--uninstall [--purge] [--yes]]" ;;
 esac
@@ -88,25 +90,29 @@ esac
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/headroom.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-curl -fsSL -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/releases/latest" -o "$tmp/release.json" \
-  || die "no release found at $API"
-urls=$(tr ',' '\n' < "$tmp/release.json" | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-tar_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz$' | head -1 || true)
-sum_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz\.sha256$' | head -1 || true)
-[ -n "$tar_url" ] && [ -n "$sum_url" ] || die "release has no macOS tarball"
-name=${tar_url##*/}
+if [ -n "$from" ]; then
+  src=$from
+else
+  curl -fsSL -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/releases/latest" -o "$tmp/release.json" \
+    || die "no release found at $API"
+  urls=$(tr ',' '\n' < "$tmp/release.json" | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+  tar_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz$' | head -1 || true)
+  sum_url=$(printf '%s\n' "$urls" | grep -- '-macos\.tar\.gz\.sha256$' | head -1 || true)
+  [ -n "$tar_url" ] && [ -n "$sum_url" ] || die "release has no macOS tarball"
+  name=${tar_url##*/}
 
-say "downloading $name"
-curl -fsSL "$tar_url" -o "$tmp/$name" || die "download failed: $tar_url"
-curl -fsSL "$sum_url" -o "$tmp/$name.sha256" || die "download failed: $sum_url"
-want=$(awk '{print $1; exit}' "$tmp/$name.sha256")
-got=$(shasum -a 256 "$tmp/$name" | awk '{print $1}')
-[ -n "$want" ] && [ "$want" = "$got" ] || die "sha256 mismatch: $got, expected $want"
-say "sha256 $got"
+  say "downloading $name"
+  curl -fsSL "$tar_url" -o "$tmp/$name" || die "download failed: $tar_url"
+  curl -fsSL "$sum_url" -o "$tmp/$name.sha256" || die "download failed: $sum_url"
+  want=$(awk '{print $1; exit}' "$tmp/$name.sha256")
+  got=$(shasum -a 256 "$tmp/$name" | awk '{print $1}')
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "sha256 mismatch: $got, expected $want"
+  say "sha256 $got"
 
-mkdir "$tmp/x"
-tar -xzf "$tmp/$name" -C "$tmp/x"
-src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
+  mkdir "$tmp/x"
+  tar -xzf "$tmp/$name" -C "$tmp/x"
+  src=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -1)
+fi
 [ -n "$src" ] && [ -x "$src/bin/headroom" ] && [ -d "$src/hooks" ] && [ -d "$src/Headroom.app" ] \
   || die "tarball is missing bin/headroom, hooks/ or Headroom.app"
 

@@ -322,7 +322,7 @@ fileprivate struct Fixture {
     #expect(FileManager.default.fileExists(atPath: now + "/sess-a"))
     let page = try get(v.port, "/").body
     #expect(like("a\\.commands \\|\\| \\[\\]", page))
-    #expect(like("Running in Headroom", page))
+    #expect(like("qGroup\\('run', 'running', 'Running'", page))
   }
 
   @Test("view: stops by itself when nobody asks") func stops() throws {
