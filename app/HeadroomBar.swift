@@ -751,8 +751,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       b.imagePosition = .imageOnly
     }
     monitors = [
-      NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.moved() } as Any,
-      NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.moved(); if let self, self.panel?.isVisible == true, let c = self.contentH, c < self.panel.frame.height - 1 { self.fit() }; return e } as Any,
+      NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.pointer(); self?.moved() } as Any,
+      NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.pointer(); self?.moved(); if let self, self.panel?.isVisible == true, let c = self.contentH, c < self.panel.frame.height - 1 { self.fit() }; return e } as Any,
     ]
     appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
     for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
@@ -768,6 +768,43 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     watchWake()
     every(pollSeconds)
     startUpdates()
+    if updateTeam == nil, let i = CommandLine.arguments.firstIndex(of: "--panel-test"), CommandLine.arguments.count > i + 2,
+       let secs = Double(CommandLine.arguments[i + 1]) { panelTest(secs, CommandLine.arguments[i + 2]) }
+  }
+
+  var pointerInside = false, pointerTest = false
+  func pointer(_ force: Bool? = nil) {
+    if pointerTest && force == nil { return }
+    let inside = force ?? (panel?.isVisible == true && panel.frame.contains(NSEvent.mouseLocation))
+    guard inside != pointerInside || force != nil else { return }
+    pointerInside = inside
+    web?.evaluateJavaScript("window.headroomPointer && window.headroomPointer(\(inside))", completionHandler: nil)
+  }
+
+  func panelTest(_ secs: Double, _ out: String) {
+    pinned = true
+    let real = CommandLine.arguments.contains("--real-pointer")
+    pointerTest = !real
+    open(instant: true)
+    var samples: [[String: Any]] = []
+    let t0 = Date()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+      guard let self else { return }
+      self.web.evaluateJavaScript("(()=>{const t=document.getElementById('top');scrollTo(0,t.getBoundingClientRect().top+scrollY+40);return scrollY})()", completionHandler: nil)
+      Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
+        guard let self else { t.invalidate(); return }
+        let f = self.panel.frame
+        if real { self.pointer() } else { self.pointer(true) }
+        let js = "JSON.stringify({y:Math.round(scrollY),h:innerHeight,inside:typeof pointerIn==='undefined'?null:pointerIn,r:[...document.querySelectorAll('main [data-key]')].filter(n=>!n.closest('[data-gone]')).map(n=>[n.dataset.key,Math.round(n.getBoundingClientRect().top)])})"
+        let at = Date().timeIntervalSince(t0)
+        self.web.evaluateJavaScript(js) { v, _ in if let s = v as? String { samples.append(["t": at, "frameY": f.minY, "frameH": f.height, "page": s]) } }
+        if at > secs + 8 {
+          t.invalidate()
+          if let d = try? JSONSerialization.data(withJSONObject: samples) { try? d.write(to: URL(fileURLWithPath: out)) }
+          NSApp.terminate(nil)
+        }
+      }
+    }
   }
 
   func applicationWillTerminate(_ note: Notification) {
@@ -923,6 +960,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     touring = false
     guard panel.isVisible, !closing else { then?(); return }
     hideTip()
+    web?.evaluateJavaScript("window.headroomOpen && window.headroomOpen(false)", completionHandler: nil)
+    pointerInside = false
     if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); then?(); return }
     closing = true
     reveal(false, duration: 0.22) { [weak self] in
@@ -938,7 +977,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if closing { closing = false }
     if !loaded, let u = base { web.load(URLRequest(url: u)); loaded = true }
     let opening = !panel.isVisible
-    if opening { fit(); place(); hideTip(); web.evaluateJavaScript("window.scrollTo(0,0)", completionHandler: nil) }
+    if opening { fit(); place(); hideTip(); web.evaluateJavaScript("window.headroomOpen && window.headroomOpen(true); window.scrollTo(0,0)", completionHandler: nil) }
     panel.alphaValue = 1
     panel.orderFrontRegardless()
     if opening && !instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { reveal(true, duration: 0.34) {} }

@@ -69,12 +69,14 @@ public enum Native {
     return rc == 0 ? Double(ri.ri_phys_footprint) : nil
   }
 
-  public static func energy(_ pid: pid_t) -> Double? {
+  public static func energy(_ pid: pid_t) -> Double? { usage(pid)?.nj }
+
+  public static func usage(_ pid: pid_t) -> (nj: Double, foot: Double)? {
     var ri = rusage_info_v6()
     let rc = withUnsafeMutablePointer(to: &ri) { p in
       p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
     }
-    return rc == 0 ? Double(ri.ri_energy_nj) : nil
+    return rc == 0 ? (Double(ri.ri_energy_nj), Double(ri.ri_phys_footprint)) : nil
   }
 
   typealias RespFn = @convention(c) (pid_t) -> pid_t
@@ -194,8 +196,9 @@ public enum Native {
         "pid": .number(Double(pid)), "ppid": .number(Double(bsd.pbi_ppid)), "pgid": .number(Double(bsd.pbi_pgid)),
         "ageS": .number(max(0, (now - start).rounded(.down))), "cpuS": cpuS, "pcpu": .number(pc), "rssMB": .number(rss), "name": .string(name),
       ]
-      if let nj = energy(pid) {
-        row["nj"] = .number(nj)
+      if let u = usage(pid) {
+        row["nj"] = .number(u.nj)
+        row["footMB"] = .number(jsRound(u.foot / 1048576))
         if let r = responsible(pid) { row["resp"] = .number(Double(r)) }
       }
       out.append(row)

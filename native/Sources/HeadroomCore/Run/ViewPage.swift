@@ -352,6 +352,7 @@ function diskFall(s) {
 }
 
 function renderNotes(s) {
+  if (frozen()) { pending = true; return }
   const box = clear($('notes')), list = s.notes || []
   box.hidden = !list.length
   for (const n of list) box.append(put(el('div', 'row', null, rows('Note from ' + (n.session || 'a session'), [['For', n.project || 'Whole Mac'], ['Expires in', n.expiresInS != null ? dur(n.expiresInS) : null]])),
@@ -378,7 +379,7 @@ function treeEl(t) {
 }
 const openSubs = new Set(), openBriefs = new Set(), details = {}
 function loadDetail(id) {
-  fetch('/api/subagent?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (d) { details[id] = d; if (last) render(last) } }).catch(() => {})
+  fetch('/api/subagent?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (d) { details[id] = d; if (last) dataRender(last) } }).catch(() => {})
 }
 function detailEl(id) {
   const d = details[id], box = el('div', 'detail')
@@ -677,7 +678,7 @@ function renderWork(s) {
 
 const openApps = new Set(), appTrees = {}, appIcons = new Map(), appKept = new Map()
 function loadApp(key) {
-  fetch('/api/app?key=' + encodeURIComponent(key), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (openApps.has(key)) { appTrees[key] = d; if (last) render(last) } }).catch(() => {})
+  fetch('/api/app?key=' + encodeURIComponent(key), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (openApps.has(key)) { appTrees[key] = d; if (last) dataRender(last) } }).catch(() => {})
 }
 function watts(w) { return w == null ? '–' : w >= 9.95 ? String(Math.round(w)) : w >= 0.995 ? w.toFixed(1) : w.toFixed(2) }
 function appIcon(x) {
@@ -790,7 +791,25 @@ function shell(r) {
   o.append(c)
   return o
 }
+let pointerIn = false, fromData = false, pending = false
+function dataRender(s) { fromData = true; try { render(s) } finally { fromData = false } }
+const frozen = () => fromData && pointerIn && painted
+let appPointer = false
+function setPointer(v) { pointerIn = v; if (!v && pending && last) { pending = false; render(last) } }
+window.headroomPointer = v => { appPointer = true; setPointer(v === true) }
+document.addEventListener('mousemove', () => { if (!appPointer) setPointer(true) }, { passive: true })
+document.documentElement.addEventListener('mouseleave', () => { if (!appPointer) setPointer(false) })
 function keyed(box, nodes, calm) {
+  if (frozen()) {
+    pending = true
+    const by = new Map(nodes.filter(r => r.dataset.key).map(r => [r.dataset.key, r]))
+    for (const n of box.children) {
+      if (!n.classList.contains('slot') || n.dataset.gone) continue
+      const r = by.get(n.dataset.key)
+      if (r && n.firstChild.firstChild !== r) n.firstChild.replaceChildren(r)
+    }
+    return
+  }
   const old = new Map(), was = [...box.children], quiet = calm || !painted || still()
   for (const n of was) if (n.classList.contains('slot') && !n.dataset.gone) old.set(n.dataset.key, n)
   const want = [], enter = []
@@ -913,6 +932,8 @@ function render(s) {
   if (held) { holdView(); document.body.style.minHeight = ''; holdView(); holdLoop() }
 }
 function draw(s) {
+  if (Date.now() - lastDraw > 2 * POLL_MS) painted = false
+  lastDraw = Date.now()
   last = s
   lives = []
   totalMB = ((s.readings || {}).memory || {}).totalBytes / 2 ** 20 || totalMB
@@ -937,7 +958,7 @@ async function tick() {
     const s = await r.json()
     lastOk = Date.now()
     document.body.classList.remove('off')
-    render(s)
+    dataRender(s)
     for (const id of openSubs) loadDetail(id)
     for (const k of openApps) loadApp(k)
   } catch {
@@ -957,11 +978,21 @@ function postHeight(h, ms) {
 }
 if (window.ResizeObserver) new ResizeObserver(() => fit()).observe(document.body)
 let timer = null, ticker = null
+const POLL_MS = 4000
+let lastDraw = 0
+window.headroomOpen = on => {
+  pointerIn = false
+  pending = false
+  for (const a of document.getAnimations()) a.finish()
+  painted = false
+  held = null
+  if (on) tick()
+}
 function schedule() {
   if (document.visibilityState !== 'visible') painted = false
   clearInterval(timer)
   clearInterval(ticker)
-  if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, 4000); ticker = setInterval(advance, 1000) }
+  if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, POLL_MS); ticker = setInterval(advance, 1000) }
 }
 const tipEl = el('div', 'tip')
 document.body.append(tipEl)

@@ -76,6 +76,8 @@ public enum Apps {
     }
   }
 
+  static func mem(_ r: JSON) -> Double { r["footMB"].isNumber ? r["footMB"].jsNum : r["rssMB"].jsNum }
+
   public static func list(_ rows: [JSON], _ watts: [Double: Double], owner: @escaping (Double) -> JSON?, top: Int = Int.max, all: Bool = false) -> [JSON] {
     var order: [String] = [], by: [String: (o: JSON, w: Double, seen: Bool, mb: Double, count: Int, cpu: Double)] = [:]
     let of = ownerFn(owner)
@@ -85,7 +87,7 @@ public enum Apps {
       let w = watts[r["pid"].jsNum]
       by[key]!.w += w ?? 0
       by[key]!.seen = by[key]!.seen || w != nil
-      by[key]!.mb += r["rssMB"].jsNum
+      by[key]!.mb += mem(r)
       by[key]!.count += 1
       by[key]!.cpu += r["pcpu"].jsNum
     }
@@ -117,10 +119,10 @@ public enum Apps {
     for r in mine where r["ppid"] != r["pid"] && pids.contains(r["ppid"].jsNum) { kids[r["ppid"].jsNum, default: []].append(r) }
     func w(_ r: JSON) -> Double { watts[r["pid"].jsNum] ?? -1 }
     func node(_ r: JSON) -> JSON {
-      let below = (kids[r["pid"].jsNum] ?? []).sorted { w($0) != w($1) ? w($0) > w($1) : $0["rssMB"].jsNum > $1["rssMB"].jsNum }
-      return ["name": .string(Procs.cut(r["name"])), "pid": r["pid"], "w": watt(watts[r["pid"].jsNum]), "mb": r["rssMB"], "kids": .array(below.map(node))]
+      let below = (kids[r["pid"].jsNum] ?? []).sorted { w($0) != w($1) ? w($0) > w($1) : mem($0) > mem($1) }
+      return ["name": .string(Procs.cut(r["name"])), "pid": r["pid"], "w": watt(watts[r["pid"].jsNum]), "mb": .number(mem(r)), "kids": .array(below.map(node))]
     }
-    let roots = mine.filter { !pids.contains($0["ppid"].jsNum) || $0["ppid"] == $0["pid"] }.sorted { w($0) != w($1) ? w($0) > w($1) : $0["rssMB"].jsNum > $1["rssMB"].jsNum }
+    let roots = mine.filter { !pids.contains($0["ppid"].jsNum) || $0["ppid"] == $0["pid"] }.sorted { w($0) != w($1) ? w($0) > w($1) : mem($0) > mem($1) }
     return ["key": .string(key), "name": o["name"], "app": o["app"], "procs": .array(roots.map(node))]
   }
 
