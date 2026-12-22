@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import ServiceManagement
+import IOKit.pwr_mgt
 
 func findHeadroomDir() -> String {
   let fm = FileManager.default
@@ -1613,17 +1614,34 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
       let parsed = BarState.parse(s)
       let jobs = ((s["headroom"] as? [String: Any])?["running"] as? [Any])?.count ?? 0
+      let working = ((s["agents"] as? [[String: Any]]) ?? []).contains { a in
+        a["ended"] as? Bool != true && a["idle"] as? Bool == false && (a["waiting"] == nil || a["waiting"] is NSNull)
+      }
       let seconds = BarState.num(((s["limits"] as? [String: Any])?["queue"] as? [String: Any])?["pollSeconds"])
       DispatchQueue.main.async {
         guard let self else { return }
         if let seconds, seconds > 0, seconds != self.pollSeconds { self.every(seconds) }
         let was = self.jobsRunning
         self.jobsRunning = jobs
+        self.keepAwake(jobs > 0 || working)
         if self.updatePending && jobs == 0 { self.installUpdate() } else if (was > 0) != (jobs > 0) { self.pushUpdate() }
         self.show(parsed)
         if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
       }
     }.resume()
+  }
+
+  var awakeID: IOPMAssertionID = 0
+  var awake = false
+  func keepAwake(_ on: Bool) {
+    guard on != awake else { return }
+    if on {
+      awake = IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                          "Headroom: jobs or agents at work" as CFString, &awakeID) == kIOReturnSuccess
+    } else {
+      IOPMAssertionRelease(awakeID)
+      awake = false
+    }
   }
 
   static let iconNames = ["terminal", "testtube.2", "hammer", "gauge.with.needle", "safari", "tray.and.arrow.down", "shippingbox",

@@ -15,7 +15,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/
 cp HeadroomBar.swift build/src/main.swift
 for arch in arm64 x86_64; do
   swiftc -O -target "$arch-apple-macos14.0" -o "build/arch/Headroom-$arch" build/src/main.swift "$root/native/Sources/HeadroomCore/Update/Update.swift" \
-    -framework AppKit -framework WebKit -framework ServiceManagement -framework Security
+    -framework AppKit -framework WebKit -framework ServiceManagement -framework Security -framework IOKit
 done
 rm -rf build/src
 lipo -create -output "$APP/Contents/MacOS/Headroom" build/arch/Headroom-arm64 build/arch/Headroom-x86_64
