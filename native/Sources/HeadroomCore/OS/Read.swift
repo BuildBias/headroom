@@ -263,7 +263,7 @@ public enum Read {
     }))
     steps.append(("agentProcs", {
       if !ps.ok { throw JSONError(message: ps.err ?? "ps failed") }
-      return .array(Procs.agentProcs(procRows))
+      return .array(Procs.agentProcs(procRows).map { Procs.dated($0, at / 1000) })
     }))
     var readings = JSONObject()
     for (name, step) in steps {

@@ -84,6 +84,13 @@ public enum Procs {
     return kids
   }
 
+  public static func dated(_ row: JSON, _ sampledS: Double, args: (Double) -> String? = Idle.argsText) -> JSON {
+    var r = row
+    if let age = row["ageS"].asDouble { r["start"] = .number(jsRound(sampledS - age)) }
+    if (args(row["pid"].jsNum) ?? "").contains("fsmonitor--daemon") { r["watcher"] = true }
+    return r
+  }
+
   public static func agentProcs(_ rows: [JSON]) -> [JSON] {
     let kids = childrenOf(rows)
     var keep: [Double: JSON] = [:]
@@ -181,7 +188,7 @@ public enum Procs {
     var named: [Double: Int] = [:]
     var mine = Array(repeating: [Int](), count: trees.count), free = Array(repeating: [Top](), count: trees.count)
     guard let atS, !names.isEmpty else { return (named, mine, free) }
-    func startOf(_ r: JSON) -> Double? { r["ageS"].asDouble.map { atS - $0 } }
+    func startOf(_ r: JSON) -> Double? { r["start"].asDouble ?? r["ageS"].asDouble.map { atS - $0 } }
     func inWindow(_ top: Top, _ n: JSON) -> Bool { top.start - n["t"].jsNum >= NAME_WINDOW.0 && top.start - n["t"].jsNum <= NAME_WINDOW.1 }
     var owner: [Double: Int] = [:]
     for (ti, t) in trees.enumerated() { for r in t.chain { owner[r["pid"].jsNum] = ti } }
@@ -205,7 +212,7 @@ public enum Procs {
     var nextId = 0
     for (ti, t) in trees.enumerated() {
       var tops: [Top] = []
-      for d in t.desc where t.chainPids.contains(d.r["ppid"].jsNum) {
+      for d in t.desc where t.chainPids.contains(d.r["ppid"].jsNum) && !d.r["watcher"].truthy {
         guard let s = startOf(d.r) else { continue }
         tops.append(Top(pid: d.r["pid"].jsNum, start: s, id: nextId))
         nextId += 1

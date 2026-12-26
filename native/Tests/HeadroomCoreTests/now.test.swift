@@ -182,6 +182,21 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     #expect(Procs.pairUp([r(100, 0, "early")], [["pid": 31, "start": 97.9]]).count == 0)
   }
 
+  @Test("a finished background command is not handed to a git watcher or to a process started before it")
+  func finishedBackground() {
+    let rec: JSON = ["t": 1000, "ppid": 50, "name": "Build", "i": 0, "u": "toolu_1", "agentId": nil, "bg": true, "sid": "s"]
+    func row(_ pid: Double, _ ppid: Double, _ name: String, _ age: Double) -> JSON {
+      ["pid": .number(pid), "ppid": .number(ppid), "name": .string(name), "ageS": .number(age), "rssMB": 1, "pcpu": 0, "cpuS": 0]
+    }
+    func commands(_ child: JSON) -> [JSON] {
+      Procs.agents([row(50, 1, "claude", 500), child], [], names: [rec], at: 1104000)[0]["commands"].array
+    }
+    let watcher = Procs.dated(row(60, 50, "sh", 101), 1100, args: { _ in "git fsmonitor--daemon run" })
+    #expect(commands(watcher) == [])
+    #expect(commands(Procs.dated(row(61, 50, "sh", 105), 1100, args: { _ in "sh" })) == [])
+    #expect(commands(Procs.dated(row(62, 50, "sh", 99), 1100, args: { _ in "sh" })).count == 1)
+  }
+
   @Test("agents: names live commands by start time, keeps Headroom jobs once, leaves unnamed processes as groups")
   func agentsNamed() {
     let rows = Procs.parseProcs(Cases.NAMED_PS)
