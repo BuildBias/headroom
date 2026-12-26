@@ -489,13 +489,13 @@ extension HeadroomTests {
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let r = try r0.run(["run", "--label", "nap", "--", "sleep", "1.5"])
     #expect(r.code == 0, "\(r.stderr)")
-    #expect(re("^headroom: other took \\ds \\(first run, no time estimate(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
+    #expect(re("^headroom: other took \\ds \\(no earlier successful run to compare with(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
     let row = try r0.ledger().last!
     #expect(row["tmp_state"] == "removed")
     #expect(row["swap_grew_mb"] == 0)
     #expect(row["left_alive"] == 0)
     #expect(row["load_start"].jsNum >= 0 && row["load_avg"].jsNum >= 0 && row["cores_used"].jsNum >= 0)
-    #expect(row["est_basis"].jsText.hasPrefix("first run of this command"))
+    #expect(row["est_basis"].jsText.hasPrefix("this exact command has not finished"))
     #expect(row["cmd_key"].jsText.count == 24)
     #expect(row["type"] == "other")
     #expect(row["label"] == "nap")
@@ -661,7 +661,7 @@ extension HeadroomTests {
     #expect(re("heavy test-suite").test(reason))
     #expect(re("\\(about \\d+s[^;]* and \\d+ MB; estimate: 2 runs of this exact command, \\d+s to \\d+s.*\\)").test(reason), "\(reason)")
     let elsewhere = try JSON.parse(try r0.run(["hook"], input: Self.hookInput("cd code && npm test", r0.dir)).stdout)["hookSpecificOutput"]["permissionDecisionReason"].jsText
-    #expect(elsewhere.contains("time unknown (first run of this command)"), "\(elsewhere)")
+    #expect(elsewhere.contains("duration unknown (no successful run of this exact command here yet)"), "\(elsewhere)")
     #expect(reason.components(separatedBy: "\n").last == "You decide: add --force after \"run\" to start now regardless (not possible while the Mac says stop).")
     #expect(reason.contains("Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last)."))
     #expect(reason.components(separatedBy: "\n").count <= 7)

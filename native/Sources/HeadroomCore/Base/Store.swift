@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 public enum Store {
-  public static let CMD_LEN = 60
+  public static let CMD_LEN = 512
   static let SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY, state TEXT NOT NULL, type TEXT NOT NULL, heavy INTEGER NOT NULL, label TEXT, project TEXT, session TEXT,

@@ -72,7 +72,7 @@ fileprivate func structure(_ cmd: String) -> [String] { Types.parse(cmd).map { "
     ]
     for (c, want) in cases { #expect(Types.shape(c) == want, "\(String(describing: c))") }
     #expect(Types.shape("swift test --filter " + String(repeating: "x", count: 100)) == "swift test")
-    #expect(Types.shape("node " + String(repeating: "y", count: 100)) == "node " + String(repeating: "y", count: Store.CMD_LEN - 5))
+    #expect(Types.shape("node " + String(repeating: "y", count: 1000)) == "node " + String(repeating: "y", count: Store.CMD_LEN - 5))
   }
 
   @Test("locate finds where to put headroom run") func locateFindsWhere() {

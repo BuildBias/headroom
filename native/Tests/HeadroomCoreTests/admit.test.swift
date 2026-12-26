@@ -363,13 +363,13 @@ final class JobIds {
                 "keys": ["full": ["ok": .array(full), "n": 2, "failed": 0], "one": ["ok": .array(one), "n": 2, "failed": 0]]],
     ])
     let whole = Estimate.estimateOf(all, "other", "native", key: "full")
-    #expect(whole["basis"] == "2 runs of this exact command, 18m20s to 20m00s (#4, #1)")
+    #expect(whole["basis"] == "2 runs of this exact command, 18m20s to 20m00s (headroom ledger #4, #1)")
     #expect(jsRound(whole["minutes"].jsNum * 60) == 1150)
     #expect(whole["memMB"] == 900)
     #expect(jsRound(Estimate.estimateOf(all, "other", "native", key: "one")["minutes"].jsNum * 60) == 32)
     let first = Estimate.estimateOf(Estimate.adjust(all, 2), "other", "native", key: "never run")
     #expect(first["first"] == true && first["minutes"] == 0 && first["usualMinutes"] == 0)
-    #expect(Estimate.forecast(first) == "time unknown (first run of this command)")
+    #expect(Estimate.forecast(first) == "duration unknown (no successful run of this exact command here yet)")
     var shaped: JSON = ["id": 1, "type": "other", "project": "native", "startedAt": .number(NOW - 600_000), "key": "never run"]
     let q = Limits.defaults["queue"]
     #expect(Admit.standing(shaped, all, q, NOW)["state"] == "first")

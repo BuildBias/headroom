@@ -45,7 +45,7 @@ public enum Admit {
     case "stopped": return "no heartbeat for \(Format.span(s["forS"])), slot freed"
     case "stalled": return "stalled \(Format.roughSpan(s["forS"])), slot freed"
     case "overdue": return "overdue by \(Format.span(s["overS"])), slot freed"
-    case "first": return "first run, time unknown"
+    case "first": return "duration unknown, never finished here before (not late, not stuck)"
     case "late": return "over its estimate by \(Format.span(s["overS"]))"
     default: return "about \(Format.span(s["leftS"])) left"
     }

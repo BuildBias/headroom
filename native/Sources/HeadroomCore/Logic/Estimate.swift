@@ -112,7 +112,7 @@ public enum Estimate {
         var f: JSON = ["heavy": .bool(t.heavy)]
         for (k, v) in estimateFor(t, ok, failed: x["failed"].asDouble ?? 0, calm: calm ?? 1.5, of: "this exact command").entries { f[k] = v }
         f["ids"] = .array(ok.map { $0["id"] })
-        f["basis"] = .string("\(f["basis"].jsText) (\(ok.prefix(3).map { "#\($0["id"].jsNum.js)" }.joined(separator: ", ")))")
+        f["basis"] = .string("\(f["basis"].jsText) (headroom ledger \(ok.prefix(3).map { "#\($0["id"].jsNum.js)" }.joined(separator: ", ")))")
         out["\(t.name)//\(key)"] = f
       }
     }
@@ -128,7 +128,7 @@ public enum Estimate {
     out["runs"] = 0
     out["minS"] = .null
     out["maxS"] = .null
-    out["basis"] = .string("first run of this command: no time estimate yet, memory is a guess for \(type)")
+    out["basis"] = .string("this exact command has not finished successfully here before, so how long it takes is unknown; the memory figure is only a guess")
     return out
   }
 
@@ -165,7 +165,7 @@ public enum Estimate {
   }
 
   public static func forecast(_ e: JSON) -> String {
-    if e["first"].truthy { return "time unknown (first run of this command)" }
+    if e["first"].truthy { return "duration unknown (no successful run of this exact command here yet)" }
     let f = e["factor"].asDouble ?? 1
     let usual = ((e["usualMinutes"].isNull ? e["minutes"] : e["usualMinutes"]).asDouble ?? .nan) * 60
     return f > 1 ? "about \(Format.span(usual * f)) (usual \(Format.span(usual)), Mac \(toFixed(f, 1))x overbooked)" : "about \(Format.span(usual))"

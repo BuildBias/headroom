@@ -103,7 +103,7 @@ public enum Report {
 
   public static func endLines(_ r: JSON, _ ctx: JSON) -> [String] {
     let limits = ctx["limits"]
-    let usual: String? = r["estMinutes"].isNull ? nil : r["estMinutes"].jsNum == 0 ? "first run, no time estimate" : "\(r["estBasis"].isString && r["estBasis"].jsText.hasPrefix("guess") ? "guess" : "usual") \(Format.span(r["estMinutes"].jsNum * 60))"
+    let usual: String? = r["estMinutes"].isNull ? nil : r["estMinutes"].jsNum == 0 ? "no earlier successful run to compare with" : "\(r["estBasis"].isString && r["estBasis"].jsText.hasPrefix("guess") ? "guess" : "usual") \(Format.span(r["estMinutes"].jsNum * 60))"
     let mac: String? = !r["loadAvg"].isNull && r["loadAvg"].jsNum > 1 ? "Mac \(x(r["loadAvg"].jsNum)) overbooked" : nil
     let note = joinTruthy([usual, mac], "; ")
     let exit = r["exitCode"].truthy ? ", exit \(r["exitCode"])\(r["signal"].truthy ? " (\(r["signal"]))" : "")" : ""
@@ -149,7 +149,7 @@ public enum Report {
       head += r["instantFail"].truthy ? ", failed instantly" : ""
       head += r["forced"].truthy ? "  forced" : ""
       let load = r["loadStart"].isNull ? "load not recorded" : "Mac load \(x(r["loadStart"].jsNum)) per core at start, \(x(r["loadAvg"].or(r["loadStart"]).jsNum)) average"
-      let est = r["estMinutes"].isNull ? "" : r["estMinutes"].jsNum == 0 ? "; first run, no time estimate" : "; estimate was \(Format.span(r["estMinutes"].jsNum * 60)), \(Format.size(r["estMemMB"])) (\(r["estBasis"]))"
+      let est = r["estMinutes"].isNull ? "" : r["estMinutes"].jsNum == 0 ? "; there was no earlier successful run to compare with" : "; estimate was \(Format.span(r["estMinutes"].jsNum * 60)), \(Format.size(r["estMemMB"])) (\(r["estBasis"]))"
       let quiet = r["quietMaxS"].truthy ? ", longest quiet \(Format.roughSpan(r["quietMaxS"]))" : ""
       let cores: String = !r["coresUsed"].isNull ? r["coresUsed"].jsText : r["durationS"].truthy ? (jsRound(r["cpuS"].jsNum / r["durationS"].jsNum * 10) / 10).js : "?"
       let cpuS = r["cpuS"].isNull ? "?" : r["cpuS"].jsText

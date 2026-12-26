@@ -19,7 +19,7 @@ enum PlanCommand {
     if m["swapping"].truthy { risks.append("the Mac is swapping") }
     if !roomAfter.isNull && roomAfter.jsNum < 0 { risks.append("needs \(Format.size(e["memMB"])), room \(Format.size(Swift.max(0, roomNow.jsNum)))") }
     if roomNow.isNull { risks.append("memory free unknown") }
-    if e["source"].asString == "guess" { risks.append(e["first"].truthy ? "first run: memory is a guess, time unknown" : e["failed"].truthy ? "estimate is a guess (\(e["failed"]) failed runs, none successful)" : "estimate is a guess") }
+    if e["source"].asString == "guess" { risks.append(e["first"].truthy ? "never finished here: duration unknown, memory is a guess" : e["failed"].truthy ? "estimate is a guess (\(e["failed"]) failed runs, none successful)" : "estimate is a guess") }
     else if e["runs"] == 1 { risks.append("estimate is from 1 run") }
     if e["load"].truthy { risks.append("duration \(e["load"])") }
     if e["diskGuessed"].truthy { risks.append("disk estimate is a guess") }
