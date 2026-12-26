@@ -259,7 +259,7 @@ public enum Types {
     while i < toks.count {
       let t = toks[i].text
       if redirectAlone.test(t) { i += 1 }
-      else if !redirectGlued.test(t) { out.append(out.isEmpty ? dirPrefix.replace(t, "") : t) }
+      else if !redirectGlued.test(t) { out.append(out.isEmpty && !assign.test(t) ? dirPrefix.replace(t, "") : t) }
       i += 1
     }
     return out
@@ -293,11 +293,16 @@ public enum Types {
 
   public static func exact(_ cmd: String) -> String? {
     var parts: [String] = []
+    var exported: [String: String] = [:]
     for toks in segments(cmd) {
       let all = words(toks, 0)
+      if all.first == "export" { exported.merge(assigned(all.dropFirst())) { $1 }; continue }
       if let rest = inner(all) { return exact(argv: rest) }
-      if let s = script(Array(all[skip(all)...])) { parts.append(exact(s) ?? s); continue }
-      if let p = joined(all) { parts.append(p) }
+      if let s = script(Array(all[skip(all)...])) {
+        parts.append((settings(exported.merging(assigned(all[..<skip(all)])) { $1 }) + [exact(s) ?? s]).joined(separator: " "))
+        continue
+      }
+      if let p = joined(all) { parts.append((settings(exported) + [p]).joined(separator: " ")) }
     }
     return parts.isEmpty ? nil : parts.joined(separator: " && ")
   }
@@ -311,7 +316,39 @@ public enum Types {
     var w = Array(words[skip(words)...])
     guard let first = w.first.map({ dirPrefix.replace($0, "") }), !first.isEmpty, !SETUP.contains(first) else { return nil }
     w[0] = first
-    return tmpPath.replace(w.joined(separator: " "), "TMP")
+    return tmpPath.replace((settings(assigned(words[..<skip(words)])) + w).joined(separator: " "), "TMP")
+  }
+
+  static let secretName = re("[Tt][Oo][Kk][Ee][Nn]|SECRET|secret|PASSW|passw|KEY|key|AUTH|auth|CRED|cred|COOKIE|cookie")
+
+  public static func ofJob(_ name: String) -> Bool { name != "PATH" && !name.hasPrefix("HEADROOM_") }
+
+  static func assigned<S: Sequence>(_ words: S) -> [String: String] where S.Element == String {
+    var out: [String: String] = [:]
+    for t in words where assign.test(t) {
+      guard let eq = t.firstIndex(of: "=") else { continue }
+      out[String(t[..<eq])] = String(t[t.index(after: eq)...])
+    }
+    return out
+  }
+
+  static func settings(_ set: [String: String]) -> [String] {
+    set.keys.filter(ofJob).sorted().map { tmpPath.replace("\($0)=\(secretName.test($0) ? "***" : set[$0]!)", "TMP") }
+  }
+
+  public static func identity(argv: [String], settings set: [String: String]) -> String? {
+    exact(argv: argv).map { (settings(set) + [$0]).joined(separator: " ") }
+  }
+
+  public static func before(_ command: String, _ at: Int) -> [String: String] {
+    var out: [String: String] = [:]
+    for toks in segments(command) {
+      guard let first = toks.first, first.at < at else { break }
+      let lead = toks.filter { $0.at < at }.map(\.text)
+      if first.text == "export" { out.merge(assigned(lead.dropFirst())) { $1 } }
+      else if toks.last!.at >= at { out.merge(assigned(lead)) { $1 } }
+    }
+    return out.filter { ofJob($0.key) }
   }
 
   public static func shape(_ cmd: String?) -> String? {

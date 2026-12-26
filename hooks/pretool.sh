@@ -116,8 +116,12 @@ tell() {
 }
 case $c in
   *headroom.mjs*|*'headroom\" run '*|*'headroom run '*)
-    case $c in *--label*) tell ;; *" run "*) ;; *) tell ;; esac
-    case $input in *\"description\"*) ;; *) tell ;; esac ;;
+    case $c in
+      *[A-Za-z0-9_]=*headroom*" run "*) ;;
+      *)
+        case $c in *--label*) tell ;; *" run "*) ;; *) tell ;; esac
+        case $input in *\"description\"*) ;; *) tell ;; esac ;;
+    esac ;;
   *npm*|*yarn*|*"bun "*|*--test*|*test.mjs*|*cargo*|*tauri*|*bench*|*xcodebuild*|*"swift "*|*docker*|*playwright*|*cypress*|*vite*|*jest*|*mocha*|*pytest*|*"go test"*|*"deno test"*|*gradle*|*mvn*|*"next build"*) ;;
   *) tell ;;
 esac

@@ -62,8 +62,8 @@ test('the suggested command runs exactly what the agent wrote', () => {
   const run = `node "${HEADROOM}" run --session s1`
   for (const [c, want] of AGENT) {
     if (!want) continue
-    const hit = locate(c), r = redirect(c, hit, 's1'), w = wrapped(c, hit)
-    assert.equal(sh('-n', '-c', r).status, 0, r)
+    const hit = locate(c), full = redirect(c, hit, 's1'), r = full.replace(/ --env \w+/g, ''), w = wrapped(c, hit)
+    assert.equal(sh('-n', '-c', full).status, 0, full)
     if (!w) {
       assert.equal(r.replace(`${run} -- `, ''), c, r)
       assert.deepEqual(shape(r).map(([t, ...x]) => [t.replace(`node ${HEADROOM} run --session s1 -- `, ''), ...x]), shape(c), r)

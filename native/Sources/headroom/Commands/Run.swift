@@ -3,6 +3,7 @@ import HeadroomCore
 
 enum RunCommand {
   struct Args {
+    var env: [String] = []
     var priority: String? = nil
     var force = false
     var keepTmp = false
@@ -25,7 +26,7 @@ enum RunCommand {
       else if a == "--quiet" { o.quiet = true }
       else if a == "--keep-tmp" { o.keepTmp = true }
       else if a == "--no-own-tmp" { o.ownTmp = false }
-      else if ["--type", "--label", "--priority", "--max-wait", "--session"].contains(a) {
+      else if ["--type", "--label", "--priority", "--max-wait", "--session", "--env"].contains(a) {
         i += 1
         let v = i < args.count ? args[i] : nil
         switch a {
@@ -33,6 +34,7 @@ enum RunCommand {
         case "--label": o.label = v
         case "--priority": o.priority = v
         case "--max-wait": o.maxWait = v
+        case "--env": if let v { o.env.append(v) }
         default: o.session = v
         }
       } else { break }
@@ -62,9 +64,11 @@ enum RunCommand {
       var fallback = c.types.other
       fallback.heavy = false
       fallback.name = "other"
-      c.exitCode = Run.run(c.limits, c.types, Run.Options(
+      var options = Run.Options(
         type: type ?? fallback, argv: o.argv, label: o.label, priority: priority, maxWait: maxWait, force: o.force, session: o.session,
-        keepTmp: o.keepTmp, ownTmp: o.ownTmp ?? (c.limits["queue"]["ownTmp"] != .bool(false)), quiet: o.quiet, broken: broken))
+        keepTmp: o.keepTmp, ownTmp: o.ownTmp ?? (c.limits["queue"]["ownTmp"] != .bool(false)), quiet: o.quiet, broken: broken)
+      options.env = o.env
+      c.exitCode = Run.run(c.limits, c.types, options)
     }
   }
 }

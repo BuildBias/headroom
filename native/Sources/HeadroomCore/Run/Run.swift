@@ -514,6 +514,7 @@ public enum Run {
     public var ownTmp: Bool
     public var quiet: Bool
     public var broken: Error?
+    public var env: [String] = []
     public init(type: JobType, argv: [String], label: String? = nil, priority: Double = 0, maxWait: Double? = nil, force: Bool = false, session: String? = nil,
                 keepTmp: Bool = false, ownTmp: Bool = true, quiet: Bool = false, broken: Error? = nil) {
       self.type = type
@@ -594,22 +595,27 @@ public enum Run {
       if let s = SignalBox.shared.take().first { quit(s) }
       return failOpen(reason, o.argv, leave)
     case .admitted(let id, let st):
-      let key = commandKey(o.argv, cwd)
+      let key = commandKey(o, cwd)
       let estimate = Store.withCommand(Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), key: key), Store.commandId(db!, key))
       return supervise(db!, limits, id, o, estimate, note, leave, quit)
     }
   }
 
-  static func commandKey(_ argv: [String], _ cwd: String) -> String? {
-    Hook.key(Hook.dirOf(cwd, Types.script(argv) ?? ""), Types.exact(argv: argv))
+  static func identity(_ o: Options) -> String? {
+    let env = Env.current
+    return Types.identity(argv: o.argv, settings: Dictionary(o.env.map { ($0, env[$0] ?? "") }) { $1 })
+  }
+
+  static func commandKey(_ o: Options, _ cwd: String) -> String? {
+    Hook.key(Hook.dirOf(cwd, Types.script(o.argv) ?? ""), identity(o))
   }
 
   static func queueUp(_ db: Database, _ limits: JSON, _ types: TypeSet, _ o: Options, _ quit: (Int32) -> Never, _ setId: (Double) -> Void) throws -> Queued {
     let q = limits["queue"]
     let arrived = nowMs()
     let cwd = FileManager.default.currentDirectoryPath
-    let cmdKey = commandKey(o.argv, cwd)
-    if let cmdKey, let exact = Types.exact(argv: o.argv) {
+    let cmdKey = commandKey(o, cwd)
+    if let cmdKey, let exact = identity(o) {
       try db.prepare("INSERT OR IGNORE INTO commands (key, dir, command) VALUES (?, ?, ?)")
         .run(.string(cmdKey), .string(Hook.dirOf(cwd, Types.script(o.argv) ?? "")), .string(exact.jsSlice(0, Store.CMD_LEN)))
     }

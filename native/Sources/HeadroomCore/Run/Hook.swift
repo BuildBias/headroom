@@ -54,8 +54,10 @@ public enum Hook {
   public static func seenKey(_ command: String, _ cwd: String, _ hit: Located?) -> String? {
     guard let hit else { return key(dirOf(cwd, command), Types.exact(command)) }
     if let w = wrapped(command, hit) { return key(dirOf(cwd, command), Types.exact(w.body)) }
-    let first = Types.segments(hit.text).first.flatMap { Types.exact(words: Types.words($0, 0)) }
-    return key(dirOf(cwd, command.jsSlice(0, max(0, hit.at))), first)
+    let at = max(0, hit.at)
+    let words = Types.segments(hit.text).first.map { Types.words($0, 0) } ?? []
+    let first = Types.exact(words: words).map { (Types.settings(Types.before(command, at)) + [$0]).joined(separator: " ") }
+    return key(dirOf(cwd, command.jsSlice(0, at)), first)
   }
 
   static let sidRe = re("^[\\w-]+$")
@@ -77,9 +79,24 @@ public enum Hook {
   public static func redirect(_ command: String, _ hit: Located, _ session: JSON) -> String {
     let sid = session.isString && sidRe.test(session.jsText) ? " --session \(session.jsText)" : ""
     let run = "\"\(Paths.SELF)\" run\(sid)"
-    guard let w = wrapped(command, hit) else { return "\(command.jsSlice(0, hit.at))\(run) -- \(command.jsSlice(hit.at))".jsTrim }
+    guard let w = wrapped(command, hit) else { return "\(command.jsSlice(0, hit.at))\(run)\(envFlags(Types.before(command, hit.at).keys.sorted())) -- \(command.jsSlice(hit.at))".jsTrim }
     let type = typeNameRe.test(hit.type.name) ? " --type \(hit.type.name)" : ""
     return "\(w.head.isEmpty ? "" : "\(w.head) ")\(run)\(type) -- sh -c \(quote(w.body))"
+  }
+
+  static func envFlags(_ names: [String]) -> String { names.map { " --env \($0)" }.joined() }
+
+  static let envRe = re("--env\\s+([A-Za-z_]\\w*)", "g")
+  static let dashes = re("\\s--\\s")
+
+  static func missingEnv(_ command: String, _ run: Located) -> (names: [String], fixed: String)? {
+    let tail = command.jsSlice(run.at)
+    guard let end = dashes.exec(tail) else { return nil }
+    let given = Set(envRe.matchAll(tail.jsSlice(0, end.index)).compactMap { $0[1] })
+    let names = Types.before(command, run.at).keys.filter { !given.contains($0) }.sorted()
+    if names.isEmpty { return nil }
+    let cut = run.at + end.index
+    return (names, "\(command.jsSlice(0, cut))\(envFlags(names))\(command.jsSlice(cut))")
   }
 
   static let UNIT: [String: Double] = ["": 1, "s": 1, "m": 60, "h": 3600, "d": 86400]
@@ -133,6 +150,10 @@ public enum Hook {
     let isHeadroom = callsHeadroom(command)
     let run = isHeadroom ? headroomRunOf(command, types) : nil
     if isHeadroom { rememberRun(event, command, env) }
+    if let run, let m = missingEnv(command, run) {
+      let reason = "Headroom: name the variables set in front of this run, so its times are kept apart from other settings. Run exactly this instead: \(m.fixed)"
+      return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
+    }
     guard let hit = run ?? (isHeadroom ? nil : Types.locate(command, types)) else { return context(tell) }
     let db = try Store.open(Paths.stateDir(env), busyMs: 2000)
     defer { db.close() }

@@ -24,7 +24,7 @@ import { shadowReport, shadowText } from './lib/shadow.mjs'
 const USAGE = `usage: node headroom.mjs <command>
   status [--json]   what the Mac has left, one line per resource, Headroom's queue, then the verdict
   check             one line: go, light or stop with reasons; exits 0, 10 or 20
-  run [--type T] [--label TEXT] [--priority N] [--max-wait SECONDS] [--force] [--session ID] [--keep-tmp] [--no-own-tmp] [--quiet] -- <command> [args...]
+  run [--type T] [--label TEXT] [--priority N] [--max-wait SECONDS] [--force] [--session ID] [--env NAME] [--keep-tmp] [--no-own-tmp] [--quiet] -- <command> [args...]
                     wait for a turn, run the command, report what it used and left behind on stderr; exits with the command's code, 75 if --max-wait ran out
   board [--json]    who runs what, who waits and why
   room [--json]     how many more of each type fit right now
@@ -102,7 +102,7 @@ function runArgs(args) {
     else if (a === '--quiet') o.quiet = true
     else if (a === '--keep-tmp') o.keepTmp = true
     else if (a === '--no-own-tmp') o.ownTmp = false
-    else if (['--type', '--label', '--priority', '--max-wait', '--session'].includes(a)) o[a.slice(2)] = args[++i]
+    else if (['--type', '--label', '--priority', '--max-wait', '--session', '--env'].includes(a)) o[a.slice(2)] = args[++i]
     else break
   }
   o.argv = args.slice(i)

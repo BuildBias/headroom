@@ -94,8 +94,8 @@ fileprivate func structure(_ cmd: String) -> [String] { Types.parse(cmd).map { "
   @Test("the suggested command runs exactly what the agent wrote") func suggestedRunsTheSame() {
     let run = "\"\(Paths.SELF)\" run --session s1"
     for (c, want, _) in AGENT where want != nil {
-      let hit = Types.locate(c)!, r = Hook.redirect(c, hit, "s1")
-      #expect(sh(["-n", "-c", r]).status == 0, "\(r)")
+      let hit = Types.locate(c)!, full = Hook.redirect(c, hit, "s1"), r = re(" --env \\w+", "g").replace(full, "")
+      #expect(sh(["-n", "-c", full]).status == 0, "\(full)")
       guard let w = Hook.wrapped(c, hit) else {
         #expect(r.replacingOccurrences(of: "\(run) -- ", with: "") == c, "\(r)")
         #expect(structure(r).map { $0.replacingOccurrences(of: "\(Paths.SELF) run --session s1 -- ", with: "") } == structure(c), "\(r)")
@@ -123,5 +123,21 @@ fileprivate func structure(_ cmd: String) -> [String] { Types.parse(cmd).map { "
     #expect(texts("a 'b c' \"d $(e f) g\" # h\ni <<-X\n\tj\n\tX\nk") == ["a,b c,d $(e f) g", "e,f", "i", "k"])
     #expect(texts("a `b` <(c) $((1+2)) ${d:-e} 2>&1 &>/dev/null") == ["a,`b`,<(c),$((1+2)),${d:-e},2>&1,&>/dev/null", "b", "c"])
     #expect(Types.parse("a && b || c | d; e & f").map(\.sep) == ["&&", "||", "|", ";", "&", ""])
+  }
+
+  @Test func settingsArePartOfTheCommand() {
+    #expect(Types.exact("TARGET=device ./build.sh") == "TARGET=device build.sh")
+    #expect(Types.exact("TARGET=simulator ./build.sh") == "TARGET=simulator build.sh")
+    #expect(Types.exact("B=2 A=/x/y ./build.sh") == "A=/x/y B=2 build.sh")
+    #expect(Types.exact("export TARGET=device && ./build.sh") == "TARGET=device build.sh")
+    #expect(Types.exact("env TARGET=device ./build.sh") == "TARGET=device build.sh")
+    #expect(Types.exact("PATH=/a:/b HEADROOM_STATE=/x ./build.sh") == "build.sh")
+    #expect(Types.exact("API_TOKEN=abc123 npm test") == "API_TOKEN=*** npm test")
+    #expect(Types.identity(argv: ["./build.sh"], settings: ["TARGET": "device"]) == "TARGET=device build.sh")
+    let c = "cd app && TARGET=device npm test", hit = Types.locate(c)!
+    let r = Hook.redirect(c, hit, .null)
+    #expect(r == "cd app && TARGET=device \"\(Paths.SELF)\" run --env TARGET -- npm test")
+    #expect(Hook.seenKey(c, "/tmp", hit) == Hook.key(Hook.dirOf("/tmp", c), Types.identity(argv: ["npm", "test"], settings: ["TARGET": "device"])))
+    #expect(Hook.seenKey(c, "/tmp", hit) != Hook.seenKey("cd app && npm test", "/tmp", Types.locate("cd app && npm test")!))
   }
 }
