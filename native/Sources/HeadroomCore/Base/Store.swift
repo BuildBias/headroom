@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS shadow (
   job_id INTEGER NOT NULL, arrived_at INTEGER NOT NULL, variant TEXT NOT NULL, at INTEGER NOT NULL, room_mb REAL, est_mb REAL, real_est_mb REAL,
   type TEXT, project TEXT, kind TEXT, PRIMARY KEY (job_id, arrived_at, variant));
 CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
+CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, dir TEXT NOT NULL, command TEXT NOT NULL);
 """
 
   static let ADDED: [(String, [(String, String)])] = [
@@ -401,6 +402,18 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       }
     }
     return by
+  }
+
+  public static func commandId(_ db: Database, _ key: String?) -> Int? {
+    guard let key, let row = try? db.prepare("SELECT id FROM commands WHERE key = ?").get(.string(key)) else { return nil }
+    return Int(row["id"].jsNum)
+  }
+
+  public static func withCommand(_ e: JSON, _ id: Int?) -> JSON {
+    guard let id, e.truthy else { return e }
+    var out = e
+    out["basis"] = .string("\(e["basis"].jsText) [command \(id)]")
+    return out
   }
 
   public static func loadEstimates(_ db: Database, _ types: TypeSet, _ limits: JSON) throws -> JSON {

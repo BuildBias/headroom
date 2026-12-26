@@ -105,7 +105,9 @@ public enum Report {
     let limits = ctx["limits"]
     let usual: String? = r["estMinutes"].isNull ? nil : r["estMinutes"].jsNum == 0 ? "no earlier successful run to compare with" : "\(r["estBasis"].isString && r["estBasis"].jsText.hasPrefix("guess") ? "guess" : "usual") \(Format.span(r["estMinutes"].jsNum * 60))"
     let mac: String? = !r["loadAvg"].isNull && r["loadAvg"].jsNum > 1 ? "Mac \(x(r["loadAvg"].jsNum)) overbooked" : nil
-    let note = joinTruthy([usual, mac], "; ")
+    let basis = r["estBasis"].isString ? r["estBasis"].jsText : ""
+    let command: String? = basis.range(of: "\\[command \\d+\\]$", options: .regularExpression).map { String(basis[$0].dropFirst().dropLast()) }
+    let note = joinTruthy([command, usual, mac], "; ")
     let exit = r["exitCode"].truthy ? ", exit \(r["exitCode"])\(r["signal"].truthy ? " (\(r["signal"]))" : "")" : ""
     var lines: [String]
     if r["instantFail"].truthy {

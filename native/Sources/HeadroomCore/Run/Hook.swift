@@ -146,7 +146,7 @@ public enum Hook {
     let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at)))
     let shape = Types.shape(hit.text)
     let cmdKey = seenKey(command, cwd, hit)
-    let e = Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey)
+    let e = Store.withCommand(Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey), Store.commandId(db, cmdKey))
     let cutoff = cutoffLine(e, timeoutOf(event, env))
     if run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty) { return context(tell + [cutoff].compactMap { $0 }) }
     var freeGB: Double? = fresh ? r["readings"]["disk"]["freeGB"].asDouble : nil

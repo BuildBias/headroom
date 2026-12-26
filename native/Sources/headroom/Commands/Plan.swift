@@ -62,7 +62,7 @@ enum PlanCommand {
     let decision = Admit.decide(waiting: all, running: running, reading: st["reading"]["readings"], verdict: st["reading"]["verdict"], estimates: st["estimates"], limits: limits, now: now)
     let admitted = decision["admit"].array.contains(-1)
     let w = Admit.expectedWait(me, waiting: all, running: running, estimates: st["estimates"], decision: decision, now: now)
-    let e = Estimate.estimateOf(st["estimates"], type.name, .string(here), key: key)
+    let e = Store.withCommand(Estimate.estimateOf(st["estimates"], type.name, .string(here), key: key), Store.commandId(db, key))
     let effect = planEffect(st, e, limits, decision["free"])
     let sees = Hook.hookSees(command)
     var data: JSON = ["command": .string(command.jsSlice(0, 60))]

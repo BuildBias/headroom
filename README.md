@@ -120,7 +120,7 @@ headroom uninstall --all
 
 ### Data
 
-- Kept on this Mac in `~/Library/Application Support/Headroom`: run labels, times, memory, CPU, disk.
+- Kept on this Mac in `~/Library/Application Support/Headroom`: run labels, commands, folders, times, memory, CPU, disk.
 - Sent nowhere. Network use: GitHub, for downloads and updates.
 - Menu bar app checks GitHub for a new release once a day; off in its menu.
 

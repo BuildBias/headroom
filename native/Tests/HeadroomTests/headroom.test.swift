@@ -489,7 +489,7 @@ extension HeadroomTests {
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let r = try r0.run(["run", "--label", "nap", "--", "sleep", "1.5"])
     #expect(r.code == 0, "\(r.stderr)")
-    #expect(re("^headroom: other took \\ds \\(no earlier successful run to compare with(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
+    #expect(re("^headroom: other took \\ds \\(command 1; no earlier successful run to compare with(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
     let row = try r0.ledger().last!
     #expect(row["tmp_state"] == "removed")
     #expect(row["swap_grew_mb"] == 0)

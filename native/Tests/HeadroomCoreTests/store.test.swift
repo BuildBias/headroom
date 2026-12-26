@@ -5,6 +5,7 @@ import Testing
 @Suite struct StoreTests {
   static let NODE_SCHEMA = #"""
 cmdpeaks:id TEXT*,session TEXT,peak_mb REAL,peak_cpu REAL,seen_at INTEGER!,headroom INTEGER
+commands:id INTEGER*,key TEXT!,dir TEXT!,command TEXT!
 hints:id INTEGER*,session TEXT,key TEXT!,description TEXT!,at INTEGER!
 jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL,agent TEXT,bg INTEGER,cmd_key TEXT
 latest:id INTEGER*,at INTEGER!,claimed INTEGER,data TEXT
@@ -941,7 +942,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     #expect(try db.prepare("PRAGMA synchronous").get()?["synchronous"] == 1)
     db.close()
     let again = try Store.open(dir)
-    #expect(try again.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get()?["n"] == 10)
+    #expect(try again.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get()?["n"] == 11)
   }
 
   @Test("old database gains the added columns") func migrate() throws {

@@ -594,7 +594,9 @@ public enum Run {
       if let s = SignalBox.shared.take().first { quit(s) }
       return failOpen(reason, o.argv, leave)
     case .admitted(let id, let st):
-      return supervise(db!, limits, id, o, Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), key: commandKey(o.argv, cwd)), note, leave, quit)
+      let key = commandKey(o.argv, cwd)
+      let estimate = Store.withCommand(Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), key: key), Store.commandId(db!, key))
+      return supervise(db!, limits, id, o, estimate, note, leave, quit)
     }
   }
 
@@ -606,12 +608,17 @@ public enum Run {
     let q = limits["queue"]
     let arrived = nowMs()
     let cwd = FileManager.default.currentDirectoryPath
+    let cmdKey = commandKey(o.argv, cwd)
+    if let cmdKey, let exact = Types.exact(argv: o.argv) {
+      try db.prepare("INSERT OR IGNORE INTO commands (key, dir, command) VALUES (?, ?, ?)")
+        .run(.string(cmdKey), .string(Hook.dirOf(cwd, Types.script(o.argv) ?? "")), .string(exact.jsSlice(0, Store.CMD_LEN)))
+    }
     let id = Double(try db.prepare("""
       INSERT INTO jobs (state, type, heavy, label, project, session, agent, bg, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat, cmd_key)
           VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session), JSON(o.agent), o.bg.map { .number($0 ? 1 : 0) } ?? .null,
                .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
-               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived), JSON(commandKey(o.argv, cwd))).lastInsertRowid)
+               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived), JSON(cmdKey)).lastInsertRowid)
     setId(id)
     Tell.own(db.dir, ["id": .number(id), "session": JSON(o.session), "bg": o.bg.map { .number($0 ? 1 : 0) } ?? .null])
     let key = jsNumber(id)
