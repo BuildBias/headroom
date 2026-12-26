@@ -178,3 +178,13 @@ test('pruneNames removes files older than a day whose agent process is gone', ()
   assert.deepEqual(readdirSync(now).sort(), ['gone-new', 'live-old', 'not.a.session'])
   assert.equal(pruneNames(path.join(dir, 'missing'), () => false), 0)
 })
+
+test('agents: a queued command\'s clock starts when the job starts, with or without a name', () => {
+  const row = (pid, ppid, name, ageS) => ({ pid, ppid, name, ageS, rssMB: 1, pcpu: 0, cpuS: 0 })
+  const rows = [row(50, 1, 'claude', 5000), row(60, 50, 'zsh', 1828), row(61, 60, 'headroom', 1828), row(62, 61, 'gradle', 28)]
+  const rec = { t: 3172, ppid: 50, name: 'Build', i: 0, u: 'toolu_1', agentId: null, bg: true, sid: 's' }
+  const agent = (names, startedAt) => agents(rows, [{ id: 7, pid: 61, childPid: 62, type: 'jvm-build', state: 'running', startedAt }], { names, at: 5000000 })[0]
+  assert.deepEqual(agent([rec], 4972000).commands.map(c => c.ageS), [28])
+  assert.deepEqual(agent([rec], null).commands.map(c => c.ageS), [1828])
+  assert.equal(agent([], 4972000).groups.find(g => g.headroom).oldestS, 28)
+})

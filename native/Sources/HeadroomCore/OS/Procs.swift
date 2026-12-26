@@ -255,6 +255,11 @@ public enum Procs {
     ageS > LOOP_S && rs.contains { cut($0["name"]) == "sleep" } && rs.allSatisfy { cut($0["name"]) == "sleep" || SHELLS.contains(cut($0["name"])) }
   }
 
+  static func ranFor(_ job: JSON?, _ atS: Double?, _ ageS: JSON) -> JSON {
+    guard let atS, let start = job?["startedAt"].asDouble else { return ageS }
+    return .number(max(0, jsRound(atS - start / 1000)))
+  }
+
   static func headroomOf(_ job: JSON?) -> JSON {
     guard let job, job.truthy else { return .null }
     return ["jobId": job["id"], "type": job["type"], "label": job["label"].or(.null), "state": job["state"]]
@@ -421,7 +426,9 @@ public enum Procs {
       let groups = jsSort(plainOrder.map { group(plain[$0]!, $0) } + gatedOrder.map { id -> JSON in
         let g = gated[id]!
         let who = row(g.job["childPid"]) ?? row(g.job["pid"]) ?? g.list[0]
-        return group(g.list, cut(who["name"]), [("headroom", headroomOf(g.job))])
+        var out = group(g.list, cut(who["name"]), [("headroom", headroomOf(g.job))])
+        out["oldestS"] = ranFor(g.job, atS, out["oldestS"])
+        return out
       }) { a, b in
         let c = b["cpu"].jsNum - a["cpu"].jsNum
         return c != 0 ? c : b["mb"].jsNum - a["mb"].jsNum
@@ -429,9 +436,10 @@ public enum Procs {
       let commands = jsSort(cmds.map { c -> JSON in
         let n = records[c.n]
         let rs = c.list.map(\.r)
+        let job = c.list.first { $0.job.truthy }?.job
         return [
-          "name": n["name"].or(JSON(programOf(c) ?? "command")), "ageS": c.ageS, "count": JSON(rs.count), "mb": .number(sum(rs, "rssMB")), "cpu": .number(round1(sum(rs, "pcpu"))),
-          "procs": counted(rs), "headroom": headroomOf(c.list.first { $0.job.truthy }?.job), "agentId": n["agentId"].or(.null), "loop": .bool(c.loop),
+          "name": n["name"].or(JSON(programOf(c) ?? "command")), "ageS": ranFor(job, atS, c.ageS), "count": JSON(rs.count), "mb": .number(sum(rs, "rssMB")), "cpu": .number(round1(sum(rs, "pcpu"))),
+          "procs": counted(rs), "headroom": headroomOf(job), "agentId": n["agentId"].or(.null), "loop": .bool(c.loop),
         ]
       }) { $1["ageS"].jsNum - $0["ageS"].jsNum }
       let work = desc.filter { $0.job["state"].asString != "waiting" }.map(\.r)

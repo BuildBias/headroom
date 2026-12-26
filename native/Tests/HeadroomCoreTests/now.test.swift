@@ -197,6 +197,21 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     #expect(commands(Procs.dated(row(62, 50, "sh", 99), 1100, args: { _ in "sh" })).count == 1)
   }
 
+  @Test("agents: a queued command's clock starts when the job starts, with or without a name")
+  func clockSkipsTheQueue() {
+    func row(_ pid: Double, _ ppid: Double, _ name: String, _ age: Double) -> JSON {
+      ["pid": .number(pid), "ppid": .number(ppid), "name": .string(name), "ageS": .number(age), "rssMB": 1, "pcpu": 0, "cpuS": 0]
+    }
+    let rows = [row(50, 1, "claude", 5000), row(60, 50, "zsh", 1828), row(61, 60, "headroom", 1828), row(62, 61, "gradle", 28)]
+    let rec: JSON = ["t": 3172, "ppid": 50, "name": "Build", "i": 0, "u": "toolu_1", "agentId": nil, "bg": true, "sid": "s"]
+    func agent(_ names: [JSON], _ started: JSON) -> JSON {
+      Procs.agents(rows, [["id": 7, "pid": 61, "childPid": 62, "type": "jvm-build", "state": "running", "startedAt": started]], names: .array(names), at: 5000000)[0]
+    }
+    #expect(agent([rec], 4972000)["commands"].array.map { $0["ageS"] } == [28])
+    #expect(agent([rec], nil)["commands"].array.map { $0["ageS"] } == [1828])
+    #expect(agent([], 4972000)["groups"].array.first { $0["headroom"].truthy }?["oldestS"] == 28)
+  }
+
   @Test("agents: names live commands by start time, keeps Headroom jobs once, leaves unnamed processes as groups")
   func agentsNamed() {
     let rows = Procs.parseProcs(Cases.NAMED_PS)

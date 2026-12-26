@@ -67,15 +67,13 @@ section[hidden] { display: none; }
 .si { width: 0.75rem; height: 0.75rem; flex: none; display: block; overflow: visible; }
 .qj { position: relative; display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) 3.5rem; column-gap: 0.375rem; align-items: center; height: 1.625rem; padding: 0 0.5rem; }
 .qj > * { position: relative; }
-.qj > .qf { position: absolute; inset: 0.125rem auto 0.125rem 0; background: color-mix(in oklch, var(--k) 20%, transparent); border-right: 2px solid var(--k); }
-.qj > .qf.over { background: repeating-linear-gradient(-45deg, color-mix(in oklch, var(--k) 30%, transparent) 0 5px, transparent 5px 10px); border-right: 0; }
-.qj > .qf:not(.over) { animation: alive 2s ease-in-out infinite; }
-@keyframes alive { 50% { border-right-color: transparent; } }
+.qj > .qf { position: absolute; inset: 0.125rem auto 0.125rem 0; background: color-mix(in oklch, var(--k) 20%, transparent); }
+.qj > .qf.over { background: linear-gradient(90deg, color-mix(in oklch, var(--k) 20%, transparent) var(--u), color-mix(in oklch, var(--k) 38%, transparent) 0); }
 .qj .si { color: var(--k); }
-.qn { color: var(--k); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qn { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qv { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .qj.qd .qn { font-weight: 500; }
-.qg.wait .qv, .qg.you .qv { color: var(--red); }
+.qg.you .qv { color: var(--red); }
 .qj[data-copy]:hover { background: var(--track); }
 .qnote { display: flex; align-items: center; gap: 0.3125rem; padding: 0 0.5rem 0.25rem 1.75rem; margin-top: -0.125rem; font-size: 0.6875rem; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .qnote .si { width: 0.6875rem; height: 0.6875rem; color: var(--k); }
@@ -450,7 +448,7 @@ function qRow(o) {
   if (o.key) wrap.dataset.key = o.key
   wrap.style.setProperty('--k', 'var(--' + o.kind + ')')
   const r = el('div', 'qj' + (o.dim ? ' qd' : ''), null, null, o.copy)
-  if (o.fill != null) { const f = el('span', 'qf' + (o.fill > 1 ? ' over' : '')); f.style.width = Math.min(100, o.fill * 100) + '%'; r.append(f); if (o.grow) live(f, o.grow[0], (n, e) => { const x = e / o.grow[1]; n.style.width = Math.min(100, x * 100) + '%'; n.classList.toggle('over', x > 1) }, last.now) }
+  if (o.fill != null) { const f = el('span', 'qf'); const at = (n, x) => { n.style.width = Math.min(100, x * 100) + '%'; n.style.setProperty('--u', 100 / Math.max(1, x) + '%'); n.classList.toggle('over', x > 1) }; at(f, o.fill); r.append(f); if (o.grow) live(f, o.grow[0], (n, e) => at(n, e / o.grow[1]), last.now) }
   const v = el('span', 'qv', null, o.vtip)
   if (o.dots) { const d = el('span', 'qdots'); d.append(el('i'), el('i'), el('i')); v.append(d) }
   v.append(live(document.createTextNode(o.value || ''), o.tick, o.fmt && text(o.fmt), o.t))
@@ -553,38 +551,36 @@ function jobName(r) {
 function qWait(j, s) {
   const name = j.label || j.type, w = agentOf(j.session)
   return qRow({
-    key: 'j:' + j.id, kind: kindOf(j.type), icon: kindOf(j.type), name, dim: true, dots: true, value: j.startsInS == null ? '' : j.startsInS === 0 ? 'now' : short(j.startsInS),
+    key: 'j:' + j.id, kind: kindOf(j.type), icon: kindOf(j.type), name, dim: true, dots: true, value: short(j.waitedS), tick: j.waitedS, t: s.now, fmt: short,
     nicon: 'queue', note: [null, '#' + j.position, qWhy(j), j.project],
     copy: 'Headroom · queued "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (j.why ? ' · held: ' + j.why : ''),
-    tip: rows(name, [['Agent', w], ['Place', j.position + ' of ' + ((s.headroom || {}).waiting || []).length], ['Waited', dur(j.waitedS)]]),
+    tip: rows(name, [['Agent', w], ['Place', j.position + ' of ' + ((s.headroom || {}).waiting || []).length], ['Starts in', j.startsInS ? 'about ' + dur(j.startsInS) : null]]),
     ntip: j.need ? rows('Waits for ' + (j.need.resource === 'disk' ? 'disk' : 'memory'), needRows(j.need)) : j.why ? j.why : null,
   })
 }
 function qHeld(j, s) {
   const name = j.label || j.type, w = agentOf(j.session), n = j.need, why = j.why || '', stuck = j.blocked === 'stuck'
   const holders = ((s.headroom || {}).holders || [])
-  let icon = 'stuck', value = '—', note
+  let icon = 'stuck', note
   if (n && n.resource === 'memory') {
     const free = stuck ? n.afterMB : n.roomMB
-    value = '−' + mb(Math.max(0, n.needMB - free))
     note = ['Memory', 'needs ' + gb(n.needMB) + ', ' + gb(Math.max(0, free)) + ' free', ...holders.slice(0, 2).map(h => h.name + ' ' + gb(h.mb))]
   } else if (n && n.resource === 'disk') {
     const free = stuck ? n.afterMB : n.roomMB
     icon = 'disk'
-    value = '−' + mb(Math.max(0, n.needMB - free))
     note = ['Disk', 'needs ' + gb(n.needMB) + ', ' + gb(Math.max(0, free)) + ' free']
   } else {
     let m
-    if ((m = why.match(/battery (\d+) min left, needs (\d+) \+ (\d+)/))) { icon = 'battery'; value = m[1] + 'm'; note = ['Battery', m[1] + 'm left, needs ' + (+m[2] + +m[3]) + 'm'] }
-    else if ((m = why.match(/battery (\d+)%, heavy work held below (\d+)%/))) { icon = 'battery'; value = m[1] + '%'; note = ['Battery', m[1] + '%, heavy jobs wait below ' + m[2] + '%'] }
+    if ((m = why.match(/battery (\d+) min left, needs (\d+) \+ (\d+)/))) { icon = 'battery'; note = ['Battery', m[1] + 'm left, needs ' + (+m[2] + +m[3]) + 'm'] }
+    else if ((m = why.match(/battery (\d+)%, heavy work held below (\d+)%/))) { icon = 'battery'; note = ['Battery', m[1] + '%, heavy jobs wait below ' + m[2] + '%'] }
     else if (/the Mac says stop/.test(why)) note = ['The Mac', ...(s.reasons || []).slice(0, 2)]
     else note = ['Held', why]
   }
   return qRow({
-    key: 'j:' + j.id, kind: kindOf(j.type), icon, name, dim: true, value, nicon: icon, note,
+    key: 'j:' + j.id, kind: kindOf(j.type), icon, name, dim: true, value: short(j.waitedS), tick: j.waitedS, t: s.now, fmt: short, nicon: icon, note,
     copy: 'Headroom · ' + (stuck ? 'stuck' : 'held') + ' "' + name + '" · #' + j.position + ' · waited ' + dur(j.waitedS) + (w ? ' · ' + w : '') + (why ? ' · held: ' + why : ''),
-    tip: rows(name, [['Agent', w], ['Waited', dur(j.waitedS)], ['Folder', j.project]]),
-    vtip: n ? rows((n.resource === 'disk' ? 'Disk' : 'Memory') + ' short', [['Needs', mb(n.needMB)], ['Free', mb(Math.max(0, stuck ? n.afterMB : n.roomMB))], ...(n.resource === 'memory' ? holders.slice(0, 2).map(h => [h.name, mb(h.mb), 'top']) : [])]) : null,
+    tip: rows(name, [['Agent', w], ['Folder', j.project]]),
+    ntip: n ? rows((n.resource === 'disk' ? 'Disk' : 'Memory') + ' short', [['Needs', mb(n.needMB)], ['Free', mb(Math.max(0, stuck ? n.afterMB : n.roomMB))], ...(n.resource === 'memory' ? holders.slice(0, 2).map(h => [h.name, mb(h.mb), 'top']) : [])]) : null,
   })
 }
 function qYou(a) {
