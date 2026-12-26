@@ -6,7 +6,7 @@ public enum Now {
   static let KEEP_MS: Double = 86400000
   static let FILE = dataRe("^[A-Za-z0-9_-]{1,64}$")
   static let LINE = dataRe("^(\\d{1,12}) (\\d{1,10}) ([^\\n\\r\\u2028\\u2029]*)\\t:$")
-  static let LINE2 = dataRe("^(\\d{1,12}) (\\d{1,10}) ([^\\t]*)\\t: =([A-Za-z0-9_-]{1,80}) ([A-Za-z0-9_-]{1,80}) ([01])$")
+  static let LINE2 = dataRe("^(\\d{1,12}) (\\d{1,10}) ([^\\t]*)\\t: =([A-Za-z0-9_-]{1,80}) ([A-Za-z0-9_-]{1,80}) ([01])(?: ([0-9.]{1,120}))?$")
   static let TRAILING_BAD = dataRe("\u{FFFD}+$")
 
   public static func decode(_ raw: String) -> String {
@@ -29,10 +29,12 @@ public enum Now {
         continue
       }
       if let x = LINE2.exec(l) {
-        out.append([
+        var r: JSON = [
           "t": .number(Double(x[1]!)!), "ppid": .number(Double(x[2]!)!), "name": JSON(nameOf(x[3]!)), "i": JSON(i),
           "u": x[4] == "-" ? .null : .string(x[4]!), "agentId": x[5] == "-" ? .null : .string(x[5]!), "bg": .bool(x[6] == "1"),
-        ])
+        ]
+        if let p = x[7] { r["print"] = .string(p) }
+        out.append(r)
       }
     }
     return out

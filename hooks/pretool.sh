@@ -11,7 +11,7 @@ case $0 in
 esac
 if [ -n "$BASH_VERSION" ]; then
   {
-    gs= gr= gd= gu=- ga=- gb=0 gt= gc= gl=
+    gs= gr= gd= gu=- ga=- gb=0 gt= gc= gl= gf=
     gh=${input%%\"session_id\":\"*}
     [ "$gh" = "$input" ] || eval 'gs=${input:${#gh}+14:80}'
     gs=${gs%%\"*}
@@ -58,11 +58,29 @@ if [ -n "$BASH_VERSION" ]; then
             case $ga in ''|*[!A-Za-z0-9_-]*|?????????????????????????????????????????????????????????????????????????????????*) ga=- ;; esac ;;
         esac
         case $input in *\"run_in_background\":true*) gb=1 ;; esac
+        case $input in
+          *\"command\":\"*)
+            gc=${input#*\"command\":\"}
+            gc=${gc%%\",\"*}
+            gc=${gc%%\"\},\"*}
+            gx=$LC_ALL gl=$IFS
+            LC_ALL=C
+            set -f
+            gk=${#gc}
+            for gq in acegikmoqsuwy02468BDFHJLNPRTVXZ bcfgjknorsvwz034789ADEHILMPQTUXY defglmnotuvw12349ABEFGHNOPQVWXY hijklmnoxyz01234CDEFGHIJTUVWXYZ pqrstuvwxyz01234KLMNOPQRSTUVWXYZ 56789ABCDEFGHIJKLMNOPQRSTUVWXYZ-; do
+              IFS=$gq
+              set -- $gc.
+              gk=$gk.$#
+            done
+            set +f
+            IFS=$gl LC_ALL=$gx gc= gl= ;;
+          *) gk= ;;
+        esac
         gw=${HEADROOM_STATE:-$HOME/Library/Application Support/Headroom}
         gf=$gw/now
         [ -d "$gf" ] || mkdir -p "$gf"
         gf=$gf/$gs
-        { PS4='\D{%s} $PPID $gd	'; set -x; : =$gu $ga $gb; } 2>>"$gf"
+        { PS4='\D{%s} $PPID $gd	'; set -x; : =$gu $ga $gb $gk; } 2>>"$gf"
         { set +x; } 2>/dev/null
         gn=$gw/sessions/$gs
         IFS= read -r gl < "$gn" || gl=

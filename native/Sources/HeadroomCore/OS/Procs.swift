@@ -84,10 +84,13 @@ public enum Procs {
     return kids
   }
 
-  public static func dated(_ row: JSON, _ sampledS: Double, args: (Double) -> String? = Idle.argsText) -> JSON {
+  public static func dated(_ row: JSON, _ sampledS: Double, argv: (Double) -> [String]? = Shell.argv) -> JSON {
     var r = row
     if let age = row["ageS"].asDouble { r["start"] = .number(jsRound(sampledS - age)) }
-    if (args(row["pid"].jsNum) ?? "").contains("fsmonitor--daemon") { r["watcher"] = true }
+    guard let list = argv(row["pid"].jsNum) else { return r }
+    let (command, wrapped) = Shell.command(list)
+    r["print"] = command.map { .string(Shell.print($0)) } ?? .null
+    r["wrapped"] = .bool(wrapped)
     return r
   }
 
@@ -133,6 +136,7 @@ public enum Procs {
   }
 
   static func pairIdx(_ recs: [JSON], _ tops: [Top], _ window: (Double, Double) = NAME_WINDOW) -> [(pid: Double, rec: Int)] {
+    if recs.isEmpty || tops.isEmpty { return [] }
     let R = jsSort(Array(recs.indices)) { a, b in
       let d = recs[a]["t"].jsNum - recs[b]["t"].jsNum
       return d != 0 && !d.isNaN ? d : recs[a]["i"].jsNum - recs[b]["i"].jsNum
@@ -212,18 +216,28 @@ public enum Procs {
     var nextId = 0
     for (ti, t) in trees.enumerated() {
       var tops: [Top] = []
-      for d in t.desc where t.chainPids.contains(d.r["ppid"].jsNum) && !d.r["watcher"].truthy {
+      for d in t.desc where t.chainPids.contains(d.r["ppid"].jsNum) {
         guard let s = startOf(d.r) else { continue }
         tops.append(Top(pid: d.r["pid"].jsNum, start: s, id: nextId))
         nextId += 1
       }
-      let sub = mine[ti].map { names[$0] }
-      let pairs = pairIdx(sub, tops)
-      var paired = Set<Double>()
-      for (pid, ri) in pairs {
-        named[pid] = mine[ti][ri]
-        paired.insert(pid)
+      var paired = Set<Double>(), used = Set<Int>()
+      func pair(_ recs: [Int], _ list: [Top], _ window: (Double, Double)) {
+        for (pid, ri) in pairIdx(recs.map { names[$0] }, list, window) {
+          named[pid] = recs[ri]
+          paired.insert(pid)
+          used.insert(recs[ri])
+        }
       }
+      var byPrint: [String: [Top]] = [:]
+      for x in tops { if let p = byPid[x.pid]?["print"].asString { byPrint[p, default: []].append(x) } }
+      for (p, list) in byPrint { pair(mine[ti].filter { names[$0]["print"].asString == p }, list, (NAME_WINDOW.0, .infinity)) }
+      let rest = mine[ti].filter { !used.contains($0) }, open = tops.filter { !paired.contains($0.pid) }
+      let foreign = open.filter { x in
+        let r = byPid[x.pid] ?? .null
+        return t.k == "claude" && r.has("wrapped") && !r["wrapped"].truthy
+      }
+      pair(rest, open.filter { x in !foreign.contains { $0.pid == x.pid } }, NAME_WINDOW)
       let left = tops.filter { !paired.contains($0.pid) }
       free[ti] = left
       all.append(contentsOf: left)

@@ -90,15 +90,15 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     let all = lines(state)
     #expect(all.count == 1)
     let line = all[0]
-    let m = re("^(\\d+) (\\d+) List files\\t: =toolu_1 - 0$").exec(line)
+    let m = re("^(\\d+) (\\d+) List files\\t: =toolu_1 - 0 ([0-9.]+)$").exec(line)
     #expect(m != nil, "\(line)")
     let t = Double(m?[1] ?? "") ?? 0, pid = Double(m?[2] ?? "") ?? 0
     #expect(t >= t0 && t <= t1, "\(line)")
     #expect(pid == Double(getpid()))
-    #expect(JSON(Now.parseNames(line + "\n")) == [["t": .number(t), "ppid": .number(Double(getpid())), "name": "List files", "i": 0, "u": "toolu_1", "agentId": nil, "bg": false]])
+    #expect(JSON(Now.parseNames(line + "\n")) == [["t": .number(t), "ppid": .number(Double(getpid())), "name": "List files", "i": 0, "u": "toolu_1", "agentId": nil, "bg": false, "print": .string(Shell.print("ls -la SECRET_PATH_X"))]])
     #expect(!re("SECRET|ls -la").test(readText(state + "/now/" + SID) ?? ""))
     #expect(try hook(INPUT("cat x", nil), state).status == 0)
-    #expect(re("^\\d+ \\d+ \\t: =toolu_1 - 0$").test(lines(state).last ?? ""))
+    #expect(re("^\\d+ \\d+ \\t: =toolu_1 - 0 [0-9.]+$").test(lines(state).last ?? ""))
     #expect(Now.parseNames(lines(state).last).first?["name"].isNull == true)
   }
 
@@ -115,9 +115,9 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     let raw = lines(state)
     #expect(raw.count == 4)
     for l in raw {
-      let body = re("\\t: =\\S+ \\S+ [01]$").replace(l, "")
+      let body = re("\\t: =\\S+ \\S+ [01](?: [0-9.]+)?$").replace(l, "")
       #expect(!re("[\\x00-\\x1f\\x7f]").test(body))
-      #expect(re("\\t: =\\S+ \\S+ [01]$").replace(re("^\\d+ \\d+ ").replace(l, ""), "").unicodeScalars.count <= 80, "\(l)")
+      #expect(re("\\t: =\\S+ \\S+ [01](?: [0-9.]+)?$").replace(re("^\\d+ \\d+ ").replace(l, ""), "").unicodeScalars.count <= 80, "\(l)")
     }
     let names = Now.readNames(state + "/now").map { $0["name"].jsText }
     #expect(re("^Say \"hi\" \\\\ back\\\\slash new line tab é中😀 x+$").test(names[0]))
@@ -140,7 +140,7 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     let size = (try? FileManager.default.attributesOfItem(atPath: state + "/now/" + SID)[.size] as? Int) ?? 0
     #expect(all.count >= 20 && all.count < 200, "\(all.count) lines")
     #expect(size < 24576, "\(size) bytes")
-    #expect(re(" Call number 199 y+\\t: =toolu_1 - 0$").test(all.last ?? ""))
+    #expect(re(" Call number 199 y+\\t: =toolu_1 - 0 [0-9.]+$").test(all.last ?? ""))
     let n = all.map { Int(re("Call number (\\d+)").exec($0)?[1] ?? "") ?? -1 }
     #expect(n == n.indices.map { 200 - n.count + $0 })
   }
@@ -191,10 +191,51 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
     func commands(_ child: JSON) -> [JSON] {
       Procs.agents([row(50, 1, "claude", 500), child], [], names: [rec], at: 1104000)[0]["commands"].array
     }
-    let watcher = Procs.dated(row(60, 50, "sh", 101), 1100, args: { _ in "git fsmonitor--daemon run" })
+    let watcher = Procs.dated(row(60, 50, "sh", 101), 1100, argv: { _ in ["/bin/sh", "-c", "git fsmonitor--daemon run"] })
     #expect(commands(watcher) == [])
-    #expect(commands(Procs.dated(row(61, 50, "sh", 105), 1100, args: { _ in "sh" })) == [])
-    #expect(commands(Procs.dated(row(62, 50, "sh", 99), 1100, args: { _ in "sh" })).count == 1)
+    #expect(commands(Procs.dated(row(61, 50, "sh", 105), 1100, argv: { _ in nil })) == [])
+    #expect(commands(Procs.dated(row(62, 50, "sh", 99), 1100, argv: { _ in nil })).count == 1)
+  }
+
+  static func wrapped(_ command: String) -> [String] {
+    ["/bin/zsh", "-c", "source /x/shell-snapshots/s.sh 2>/dev/null || true && setopt X && eval '" + command.replacingOccurrences(of: "'", with: "'\"'\"'") + "' < /dev/null && pwd -P >| /tmp/x"]
+  }
+
+  @Test("pretool.sh and the running shell give the same print, whatever the command holds")
+  func samePrint() throws {
+    let dir = try tmp()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let state = try fresh(dir, "print")
+    for c in ["ls", "sh run.sh over", "echo \"it's\" 'a' \\n $HOME `x`", "a\n\tb \\\" \",\" \"},\" * ?", "écho 日本 😀 \u{1}", String(repeating: "npm run build -- 12 && ", count: 300), "echo '\"command\":\"x\"'"] {
+      for d in ["Same", nil] as [String?] {
+        #expect(try hook(INPUT(c, d), state).status == 0)
+        let (text, isWrapped) = Shell.command(Self.wrapped(c))
+        #expect(text == c && isWrapped)
+        #expect(Now.parseNames(lines(state).last).first?["print"].asString == Shell.print(c), "\(c)")
+      }
+    }
+  }
+
+  @Test("agents: commands started together keep their own names, and a finished one never moves to another process")
+  func ownNames() {
+    func row(_ pid: Double, _ start: Double, _ argv: [String]?) -> JSON {
+      Procs.dated(["pid": .number(pid), "ppid": 50, "name": "zsh", "ageS": .number(1100 - start), "rssMB": 1, "pcpu": 0, "cpuS": 0], 1100, argv: { _ in argv })
+    }
+    func rec(_ i: Int, _ t: Double, _ name: String, _ command: String) -> JSON {
+      ["t": .number(t), "ppid": 50, "name": .string(name), "i": JSON(i), "u": .string("toolu_\(i)"), "agentId": nil, "bg": true, "sid": "s", "print": .string(Shell.print(command))]
+    }
+    let claude: JSON = ["pid": 50, "ppid": 1, "name": "claude", "ageS": 500, "rssMB": 1, "pcpu": 0, "cpuS": 0]
+    let recs = [rec(0, 1000, "A", "run a"), rec(1, 1000, "B", "run b"), rec(2, 1000, "C", "run c")]
+    func names(_ rows: [JSON]) -> [String] {
+      Procs.agents([claude] + rows, [], names: .array(recs), at: 1100000)[0]["commands"].array.map { "\($0["name"].jsText)\($0["mb"].jsText)" }.sorted()
+    }
+    func sized(_ r: JSON, _ mb: Double) -> JSON { var x = r; x["rssMB"] = .number(mb); return x }
+    let a = sized(row(63, 1000, Self.wrapped("run a")), 1), b = sized(row(62, 1001, Self.wrapped("run b")), 2), c = sized(row(61, 1000, Self.wrapped("run c")), 3)
+    #expect(names([a, b, c]) == ["A1", "B2", "C3"])
+    #expect(names([c]) == ["C3"])
+    #expect(names([sized(row(70, 1090, Self.wrapped("run b")), 9)]) == ["B9"])
+    #expect(names([row(71, 1003, ["/bin/sh", "-c", "some helper"])]) == [])
+    #expect(names([row(72, 1003, ["node", "server.js"])]) == [])
   }
 
   @Test("agents: a queued command's clock starts when the job starts, with or without a name")
