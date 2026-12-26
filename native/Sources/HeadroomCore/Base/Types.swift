@@ -278,6 +278,42 @@ public enum Types {
     return Array(w[(dd + 1)...])
   }
 
+  static let SHELLS: Set<String> = ["sh", "bash", "zsh"]
+  static let tmpPath = re("(?:/private)?/(?:tmp|var/folders)/[^\\s\"']*", "g")
+
+  public static func script(_ argv: [String]) -> String? {
+    guard argv.count > 2, SHELLS.contains(dirPrefix.replace(argv[0], "")), argv[1].hasPrefix("-"), argv[1].contains("c") else { return nil }
+    return argv[2]
+  }
+
+  public static func exact(argv: [String]) -> String? {
+    if let s = script(argv) { return exact(s) }
+    return joined(argv)
+  }
+
+  public static func exact(_ cmd: String) -> String? {
+    var parts: [String] = []
+    for toks in segments(cmd) {
+      let all = words(toks, 0)
+      if let rest = inner(all) { return exact(argv: rest) }
+      if let s = script(Array(all[skip(all)...])) { parts.append(exact(s) ?? s); continue }
+      if let p = joined(all) { parts.append(p) }
+    }
+    return parts.isEmpty ? nil : parts.joined(separator: " && ")
+  }
+
+  static func exact(words: [String]) -> String? {
+    if let rest = inner(words) { return exact(argv: rest) }
+    return joined(words)
+  }
+
+  static func joined(_ words: [String]) -> String? {
+    var w = Array(words[skip(words)...])
+    guard let first = w.first.map({ dirPrefix.replace($0, "") }), !first.isEmpty, !SETUP.contains(first) else { return nil }
+    w[0] = first
+    return tmpPath.replace(w.joined(separator: " "), "TMP")
+  }
+
   public static func shape(_ cmd: String?) -> String? {
     guard let cmd else { return nil }
     for toks in segments(cmd) {

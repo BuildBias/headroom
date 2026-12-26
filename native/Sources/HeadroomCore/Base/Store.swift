@@ -32,14 +32,14 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
 """
 
   static let ADDED: [(String, [(String, String)])] = [
-    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL"), ("agent", "TEXT"), ("bg", "INTEGER")]),
+    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL"), ("agent", "TEXT"), ("bg", "INTEGER"), ("cmd_key", "TEXT")]),
     ("readings", [("load_per_core", "REAL")]),
     ("ledger", [
       ("disk_peak_mb", "REAL"), ("disk_peak_swap_mb", "REAL"), ("swap_grew_mb", "REAL"), ("tmp_left_mb", "REAL"), ("tmp_files", "INTEGER"), ("tmp_at_least", "INTEGER"),
       ("tmp_state", "TEXT"), ("tmp_path", "TEXT"), ("cwd_grew_mb", "REAL"), ("watch_grew", "TEXT"), ("load_start", "REAL"), ("load_avg", "REAL"), ("cores_used", "REAL"),
       ("quiet_max_s", "REAL"), ("signal", "TEXT"), ("pgid", "INTEGER"), ("est_minutes", "REAL"), ("est_mem_mb", "REAL"), ("est_basis", "TEXT"), ("measure_ms", "TEXT"),
       ("left_alive", "INTEGER"), ("left_procs", "TEXT"), ("overdue", "INTEGER"), ("stopped_by", "TEXT"), ("instant_fail", "INTEGER"), ("job_id", "INTEGER"), ("job_arrived_at", "INTEGER"),
-      ("mem_basis", "TEXT"),
+      ("mem_basis", "TEXT"), ("cmd_key", "TEXT"),
     ]),
     ("memhist", [("avail_mb", "REAL"), ("onset_mb", "REAL")]),
     ("cmdpeaks", [("headroom", "INTEGER")]),
@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
     ("tmpAtLeast", "tmp_at_least"), ("tmpState", "tmp_state"), ("tmpPath", "tmp_path"), ("cwdGrewMB", "cwd_grew_mb"), ("watchGrew", "watch_grew"), ("loadStart", "load_start"),
     ("loadAvg", "load_avg"), ("coresUsed", "cores_used"), ("quietMaxS", "quiet_max_s"), ("signal", "signal"), ("pgid", "pgid"), ("estMinutes", "est_minutes"),
     ("estMemMB", "est_mem_mb"), ("estBasis", "est_basis"), ("measureMs", "measure_ms"), ("leftAlive", "left_alive"), ("leftProcs", "left_procs"), ("overdue", "overdue"), ("stoppedBy", "stopped_by"),
-    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"), ("memBasis", "mem_basis"),
+    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"), ("memBasis", "mem_basis"), ("cmdKey", "cmd_key"),
   ]
 
   static func addColumns(_ db: Database) throws {
@@ -269,7 +269,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
 
   @discardableResult
   public static func record(_ db: Database, _ job: JSON, _ o: JSON) throws -> Int {
-    var more = JSONObject([("jobId", job["id"]), ("jobArrivedAt", job["arrived_at"])])
+    var more = JSONObject([("jobId", job["id"]), ("jobArrivedAt", job["arrived_at"]), ("cmdKey", job["cmd_key"])])
     let named: Set<String> = ["status", "endedAt", "durationS", "peakMB", "cpuS", "diskMB", "exitCode"]
     for (k, v) in o.entries where !named.contains(k) { more[k] = v }
     let endedAt = o.has("endedAt") ? o["endedAt"].jsNum : nowMs()
@@ -326,6 +326,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       "beatEvery": j["beat_every"], "beatGap": j["beat_gap"],
     ]
     if let shape = Types.shape(j["cmd"].asString) { x["shape"] = .string(shape) }
+    if j["cmd_key"].isString { x["key"] = j["cmd_key"] }
     return x
   }
 
@@ -349,7 +350,7 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       if !by[type]["projects"].has(project) { by[type]["projects"][project] = ["ok": [], "n": 0, "failed": 0] }
     }
     let rows = try db.prepare("""
-      SELECT type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
+      SELECT id, cmd_key AS key, type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
           load_avg AS loadAvg FROM ledger WHERE status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC
       """).all()
     let keep = limits["queue"]["measuredLastRuns"].jsNum
@@ -372,6 +373,15 @@ CREATE INDEX IF NOT EXISTS shadow_at ON shadow (at);
       r.remove("cmd")
       let type = r["type"].jsText, p = project.isNull ? "" : project.jsText
       ensure(type, p)
+      let key = r["key"].asString, whole = r
+      r.remove("id")
+      r.remove("key")
+      if let key {
+        if !by[type].has("keys") { by[type]["keys"] = .emptyObject }
+        var x = by[type]["keys"][key].isNull ? ["ok": [], "n": 0, "failed": 0] : by[type]["keys"][key]
+        add(&x, whole)
+        by[type]["keys"][key] = x
+      }
       var s = by[type]["projects"][p]
       add(&s, r)
       if let shape {

@@ -288,7 +288,7 @@ public enum Run {
       try Store.sweep(db, now)
       let q = try Store.queue(db)
       let waiting = q["waiting"].array, running = q["running"].array
-      let estimates = Estimate.adjust(try Store.loadEstimates(db, types, limits), Estimate.slowdown(r["readings"], cap: limits["queue"]["maxSlowdown"].jsNum))
+      let estimates = try Store.loadEstimates(db, types, limits)
       let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
       seen = Shadow.Ctx(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now, decision: decision)
       if admit {
@@ -594,8 +594,12 @@ public enum Run {
       if let s = SignalBox.shared.take().first { quit(s) }
       return failOpen(reason, o.argv, leave)
     case .admitted(let id, let st):
-      return supervise(db!, limits, id, o, Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), shape: Types.shape(o.argv.joined(separator: " "))), note, leave, quit)
+      return supervise(db!, limits, id, o, Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), key: commandKey(o.argv, cwd)), note, leave, quit)
     }
+  }
+
+  static func commandKey(_ argv: [String], _ cwd: String) -> String? {
+    Hook.key(Hook.dirOf(cwd, Types.script(argv) ?? ""), Types.exact(argv: argv))
   }
 
   static func queueUp(_ db: Database, _ limits: JSON, _ types: TypeSet, _ o: Options, _ quit: (Int32) -> Never, _ setId: (Double) -> Void) throws -> Queued {
@@ -603,11 +607,11 @@ public enum Run {
     let arrived = nowMs()
     let cwd = FileManager.default.currentDirectoryPath
     let id = Double(try db.prepare("""
-      INSERT INTO jobs (state, type, heavy, label, project, session, agent, bg, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat)
-          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO jobs (state, type, heavy, label, project, session, agent, bg, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat, cmd_key)
+          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session), JSON(o.agent), o.bg.map { .number($0 ? 1 : 0) } ?? .null,
                .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
-               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived)).lastInsertRowid)
+               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived), JSON(commandKey(o.argv, cwd))).lastInsertRowid)
     setId(id)
     Tell.own(db.dir, ["id": .number(id), "session": JSON(o.session), "bg": o.bg.map { .number($0 ? 1 : 0) } ?? .null])
     let key = jsNumber(id)

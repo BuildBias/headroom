@@ -257,9 +257,11 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
   @Test("cutoff: headroom hook adds it to a headroom run line, to a deny, and leaves fast or background jobs alone") func cutoffHook() throws {
     let dir = try tmp()
     defer { try? FileManager.default.removeItem(atPath: dir) }
+    try FileManager.default.createDirectory(atPath: dir + "/proj", withIntermediateDirectories: true)
     let state = dir + "/d"
     let db = try Store.open(state)
-    for _ in 0..<2 { try Store.record(db, ["type": "test-suite", "project": "proj"], ["status": "done", "durationS": 240, "peakMB": 100, "cpuS": 200, "exitCode": 0, "loadAvg": 1]) }
+    let known = Hook.key(Hook.dirOf(dir + "/proj"), "npm test")
+    for _ in 0..<2 { try Store.record(db, ["type": "test-suite", "project": "proj", "cmd_key": JSON(known)], ["status": "done", "durationS": 240, "peakMB": 100, "cpuS": 200, "exitCode": 0, "loadAvg": 1]) }
     for _ in 0..<2 { try Store.record(db, ["type": "test-file", "project": "proj"], ["status": "done", "durationS": 5, "peakMB": 100, "cpuS": 5, "exitCode": 0, "loadAvg": 1]) }
     db.close()
     try FileManager.default.createDirectory(atPath: dir + "/proj", withIntermediateDirectories: true)

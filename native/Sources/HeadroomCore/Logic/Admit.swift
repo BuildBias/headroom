@@ -4,7 +4,7 @@ public enum Admit {
   public static let FALLBACK: JSON = ["memMB": 500, "cpu": 2, "minutes": 2, "diskMB": 100]
 
   public static func estOf(_ estimates: JSON, _ j: JSON) -> JSON {
-    Estimate.estimateOf(estimates, j["type"].jsText, j["project"], shape: j["shape"].asString).or(FALLBACK)
+    Estimate.estimateOf(estimates, j["type"].jsText, j["project"], key: j["key"].asString).or(FALLBACK)
   }
 
   public static func isBench(_ j: JSON) -> Bool { j["type"].asString == "bench" }
@@ -34,6 +34,7 @@ public enum Admit {
     if let age = Store.beatAge(j, now) { return ["state": "stopped", "counted": false, "forS": .number(jsRound(age))] }
     if let quiet = j["quietS"].asDouble, quiet >= q["stallSeconds"].jsNum { return ["state": "stalled", "counted": false, "forS": .number(quiet)] }
     if Report.overdueOf(elapsed, usual, .null, q)["overdue"].truthy { return ["state": "overdue", "counted": false, "overS": .number(jsRound(elapsed - usual))] }
+    if estOf(estimates, j)["first"].truthy { return ["state": "first", "counted": true] }
     let line = max(q["overdueFactor"].jsNum * usual, q["overdueMinSeconds"].jsNum)
     if elapsed > usual { return ["state": "late", "counted": true, "overS": .number(jsRound(elapsed - usual)), "leftS": .number(max(0, line - elapsed))] }
     return ["state": "running", "counted": true, "leftS": .number(usual - elapsed)]
@@ -44,6 +45,7 @@ public enum Admit {
     case "stopped": return "no heartbeat for \(Format.span(s["forS"])), slot freed"
     case "stalled": return "stalled \(Format.roughSpan(s["forS"])), slot freed"
     case "overdue": return "overdue by \(Format.span(s["overS"])), slot freed"
+    case "first": return "first run, time unknown"
     case "late": return "over its estimate by \(Format.span(s["overS"]))"
     default: return "about \(Format.span(s["leftS"])) left"
     }
@@ -160,8 +162,10 @@ public enum Admit {
     let st = decision["running"]
     let counted = running.filter { st[$0["id"].jsText]["counted"].truthy }
     let left = counted.map { max(0, st[$0["id"].jsText]["leftS"].jsNum) }
-    if !job["heavy"].truthy { return left.min() ?? 0 }
+    if !job["heavy"].truthy { return counted.contains { st[$0["id"].jsText]["state"].asString == "first" } ? nil : left.min() ?? 0 }
     let f = decision["free"], admitted = decision["admit"].array
+    let unknown = { (j: JSON) in estOf(estimates, j)["first"].truthy }
+    if counted.contains(where: unknown) || waiting.contains(where: { $0["id"] != job["id"] && inLine($0, job) < 0 && unknown($0) }) { return nil }
     var busy: [(j: JSON, end: Double)] = zip(counted, left).map { ($0, $1) } + waiting.filter { admitted.contains($0["id"]) }.map { ($0, estOf(estimates, $0)["minutes"].jsNum * 60) }
     let ahead = jsSort(waiting, inLine).filter {
       $0["heavy"].truthy && $0["id"] != job["id"] && inLine($0, job) < 0 && !admitted.contains($0["id"]) && !["stuck", "stopped"].contains(decision["blocked"][$0["id"].jsText].asString ?? "")

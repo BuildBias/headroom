@@ -308,7 +308,7 @@ fileprivate struct CLI {
     #expect(try run(["--quiet", "--", "false"]).status == 1)
     let r = try run(["--session", "abcabcab-3", "--", "false"])
     #expect(r.status == 1)
-    #expect(like("^headroom: other failed after 0s \\(guess 2m00s\\): it probably never started; read its first error lines above\\n", r.stderr, "m"))
+    #expect(like("^headroom: other failed after 0s \\(first run, no time estimate\\): it probably never started; read its first error lines above\\n", r.stderr, "m"))
     #expect(like("^headroom: 2 instant failures here in the last 15 min from 2 sessions \\(#\\d+ session 92272bf7, #\\d+ session unknown\\): likely the folder's state, not only your change\\n", r.stderr, "m"))
     #expect(like("^headroom: if the folder is broken for everyone, tell the others: headroom note \"<what is broken and until when>\"\\n", r.stderr, "m"))
     let mine = try run(["--session", "abcabcab-3", "--", "false"])

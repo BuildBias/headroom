@@ -1,6 +1,6 @@
 {
   "name": "headroom",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "description": "Shows every coding agent the memory, CPU, disk and battery left, and holds heavy work until it fits.",
   "author": {
     "name": "BuildBias",

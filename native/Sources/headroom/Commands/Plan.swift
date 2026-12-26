@@ -19,7 +19,7 @@ enum PlanCommand {
     if m["swapping"].truthy { risks.append("the Mac is swapping") }
     if !roomAfter.isNull && roomAfter.jsNum < 0 { risks.append("needs \(Format.size(e["memMB"])), room \(Format.size(Swift.max(0, roomNow.jsNum)))") }
     if roomNow.isNull { risks.append("memory free unknown") }
-    if e["source"].asString == "guess" { risks.append(e["failed"].truthy ? "estimate is a guess (\(e["failed"]) failed runs, none successful)" : "estimate is a guess") }
+    if e["source"].asString == "guess" { risks.append(e["first"].truthy ? "first run: memory is a guess, time unknown" : e["failed"].truthy ? "estimate is a guess (\(e["failed"]) failed runs, none successful)" : "estimate is a guess") }
     else if e["runs"] == 1 { risks.append("estimate is from 1 run") }
     if e["load"].truthy { risks.append("duration \(e["load"])") }
     if e["diskGuessed"].truthy { risks.append("disk estimate is a guess") }
@@ -54,13 +54,15 @@ enum PlanCommand {
       instant = try Store.instantFails(db, .string(here), now - minutes.jsNum * 60000).count
     } catch {}
     let shape = Types.shape(hit?.text ?? command)
-    let me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape)]
+    let cwd = FileManager.default.currentDirectoryPath
+    let key = Hook.seenKey(command, cwd, hit)
+    let me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape), "key": JSON(key)]
     let all = st["waiting"].array + [me]
     let running = st["running"].array
     let decision = Admit.decide(waiting: all, running: running, reading: st["reading"]["readings"], verdict: st["reading"]["verdict"], estimates: st["estimates"], limits: limits, now: now)
     let admitted = decision["admit"].array.contains(-1)
     let w = Admit.expectedWait(me, waiting: all, running: running, estimates: st["estimates"], decision: decision, now: now)
-    let e = Estimate.estimateOf(st["estimates"], type.name, .string(here), shape: shape)
+    let e = Estimate.estimateOf(st["estimates"], type.name, .string(here), key: key)
     let effect = planEffect(st, e, limits, decision["free"])
     let sees = Hook.hookSees(command)
     var data: JSON = ["command": .string(command.jsSlice(0, 60))]

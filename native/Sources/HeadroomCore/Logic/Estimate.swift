@@ -106,16 +106,38 @@ public enum Estimate {
           out[shapeKey(t.name, .string(p), shape)] = f
         }
       }
+      for (key, x) in runsByType[t.name]["keys"].entries {
+        let ok = x["ok"].array
+        if ok.isEmpty { continue }
+        var f: JSON = ["heavy": .bool(t.heavy)]
+        for (k, v) in estimateFor(t, ok, failed: x["failed"].asDouble ?? 0, calm: calm ?? 1.5, of: "this exact command").entries { f[k] = v }
+        f["ids"] = .array(ok.map { $0["id"] })
+        f["basis"] = .string("\(f["basis"].jsText) (\(ok.prefix(3).map { "#\($0["id"].jsNum.js)" }.joined(separator: ", ")))")
+        out["\(t.name)//\(key)"] = f
+      }
     }
     return .object(out)
   }
 
-  public static func estimateOf(_ all: JSON, _ type: String, _ project: JSON, shape: String? = nil) -> JSON {
-    if let shape, case let s = all[shapeKey(type, project, shape)], s["source"].asString == "measured" { return s }
+  static func firstRun(_ e: JSON, _ type: String) -> JSON {
+    var out = e
+    out["minutes"] = 0
+    out["usualMinutes"] = 0
+    out["source"] = "guess"
+    out["first"] = true
+    out["runs"] = 0
+    out["minS"] = .null
+    out["maxS"] = .null
+    out["basis"] = .string("first run of this command: no time estimate yet, memory is a guess for \(type)")
+    return out
+  }
+
+  public static func estimateOf(_ all: JSON, _ type: String, _ project: JSON, key: String? = nil) -> JSON {
+    if let key, case let k = all["\(type)//\(key)"], k["source"].asString == "measured" { return k }
     let own = all[projectKey(type, project)]
-    if own["source"].asString == "measured" { return own }
     let e = own.isNull ? all[type] : own
-    if !e.truthy || !e["elsewhere"].truthy { return e }
+    if key != nil { return e.truthy ? firstRun(e, type) : e }
+    if own["source"].asString == "measured" || !e.truthy || !e["elsewhere"].truthy { return e }
     let whereText = project.truthy ? project.jsText : "this project"
     var out = e
     let why = e["failed"].truthy ? "\(Format.plural(e["failed"], "failed run")) in \(whereText)" : "no runs in \(whereText) yet"
@@ -143,6 +165,7 @@ public enum Estimate {
   }
 
   public static func forecast(_ e: JSON) -> String {
+    if e["first"].truthy { return "time unknown (first run of this command)" }
     let f = e["factor"].asDouble ?? 1
     let usual = ((e["usualMinutes"].isNull ? e["minutes"] : e["usualMinutes"]).asDouble ?? .nan) * 60
     return f > 1 ? "about \(Format.span(usual * f)) (usual \(Format.span(usual)), Mac \(toFixed(f, 1))x overbooked)" : "about \(Format.span(usual))"

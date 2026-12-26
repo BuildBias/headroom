@@ -6,9 +6,9 @@ import Testing
   static let NODE_SCHEMA = #"""
 cmdpeaks:id TEXT*,session TEXT,peak_mb REAL,peak_cpu REAL,seen_at INTEGER!,headroom INTEGER
 hints:id INTEGER*,session TEXT,key TEXT!,description TEXT!,at INTEGER!
-jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL,agent TEXT,bg INTEGER
+jobs:id INTEGER*,state TEXT!,type TEXT!,heavy INTEGER!,label TEXT,project TEXT,session TEXT,cmd TEXT,priority INTEGER!,forced INTEGER!,pid INTEGER!,child_pid INTEGER,arrived_at INTEGER!,started_at INTEGER,heartbeat INTEGER!,free_before REAL,peak_mb REAL,cpu_s REAL,tmp_dir TEXT,quiet_s REAL,queue_wait_s REAL,pid_start REAL,child_start REAL,beat_every REAL,beat_gap REAL,foot_mb REAL,agent TEXT,bg INTEGER,cmd_key TEXT
 latest:id INTEGER*,at INTEGER!,claimed INTEGER,data TEXT
-ledger:id INTEGER*,type TEXT!,label TEXT,project TEXT,session TEXT,cmd TEXT,forced INTEGER!,status TEXT!,waited_s REAL,duration_s REAL,peak_mb REAL,cpu_s REAL,disk_mb REAL,exit_code INTEGER,started_at TEXT,ended_at TEXT,disk_peak_mb REAL,disk_peak_swap_mb REAL,swap_grew_mb REAL,tmp_left_mb REAL,tmp_files INTEGER,tmp_at_least INTEGER,tmp_state TEXT,tmp_path TEXT,cwd_grew_mb REAL,watch_grew TEXT,load_start REAL,load_avg REAL,cores_used REAL,quiet_max_s REAL,signal TEXT,pgid INTEGER,est_minutes REAL,est_mem_mb REAL,est_basis TEXT,measure_ms TEXT,left_alive INTEGER,left_procs TEXT,overdue INTEGER,stopped_by TEXT,instant_fail INTEGER,job_id INTEGER,job_arrived_at INTEGER,mem_basis TEXT
+ledger:id INTEGER*,type TEXT!,label TEXT,project TEXT,session TEXT,cmd TEXT,forced INTEGER!,status TEXT!,waited_s REAL,duration_s REAL,peak_mb REAL,cpu_s REAL,disk_mb REAL,exit_code INTEGER,started_at TEXT,ended_at TEXT,disk_peak_mb REAL,disk_peak_swap_mb REAL,swap_grew_mb REAL,tmp_left_mb REAL,tmp_files INTEGER,tmp_at_least INTEGER,tmp_state TEXT,tmp_path TEXT,cwd_grew_mb REAL,watch_grew TEXT,load_start REAL,load_avg REAL,cores_used REAL,quiet_max_s REAL,signal TEXT,pgid INTEGER,est_minutes REAL,est_mem_mb REAL,est_basis TEXT,measure_ms TEXT,left_alive INTEGER,left_procs TEXT,overdue INTEGER,stopped_by TEXT,instant_fail INTEGER,job_id INTEGER,job_arrived_at INTEGER,mem_basis TEXT,cmd_key TEXT
 memhist:at INTEGER*,free_pct REAL,swap_mb REAL,swapouts INTEGER,pageouts INTEGER,pressure INTEGER,avail_mb REAL,onset_mb REAL
 notes:id INTEGER*,project TEXT,session TEXT,text TEXT!,created_at INTEGER!,expires_at INTEGER!
 readings:at INTEGER*,free_gb REAL,memory_free REAL,verdict TEXT,reasons TEXT,load_per_core REAL
@@ -1025,7 +1025,15 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     few["queue"]["measuredLastRuns"] = 1
     #expect(try Store.runs(db, few)["other"]["projects"]["native"]["shapes"]["swift test"]["ok"].array.map { $0["durationS"] } == [60])
     let e = try Store.loadEstimates(db, Types.defaultTypes, Limits.defaults)
-    #expect(Estimate.estimateOf(e, "other", "native", shape: "swift test")["basis"] == "2 runs of swift test in native, 10s to 1m00s, load not recorded, disk a guess")
+    #expect(Estimate.estimateOf(e, "other", "native", key: "zzz")["first"] == true)
+    for (key, d) in [("aaa", 10.0), ("bbb", 600)] {
+      var j = job("swift test"); j["cmd_key"] = .string(key)
+      try Store.record(db, j, ["status": "done", "endedAt": .number(now), "durationS": .number(d), "exitCode": 0])
+    }
+    let keyed = try Store.loadEstimates(db, Types.defaultTypes, Limits.defaults)
+    #expect(Estimate.estimateOf(keyed, "other", "native", key: "aaa")["maxS"] == .null)
+    #expect(jsRound(Estimate.estimateOf(keyed, "other", "native", key: "aaa")["minutes"].jsNum * 60) == 10)
+    #expect(jsRound(Estimate.estimateOf(keyed, "other", "native", key: "bbb")["minutes"].jsNum * 60) == 600)
     let ins = "INSERT INTO jobs (id, state, type, heavy, project, cmd, pid, arrived_at, heartbeat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     try db.prepare(ins).run(1, "running", "other", 0, "native", "nice -n 19 swift test --filter A", 1, .number(now), .number(now))
     try db.prepare(ins).run(2, "waiting", "other", 0, "native", nil, 1, .number(now), .number(now))

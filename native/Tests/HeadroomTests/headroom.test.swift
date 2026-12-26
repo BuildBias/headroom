@@ -489,13 +489,14 @@ extension HeadroomTests {
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let r = try r0.run(["run", "--label", "nap", "--", "sleep", "1.5"])
     #expect(r.code == 0, "\(r.stderr)")
-    #expect(re("^headroom: other took \\ds \\(guess 2m00s(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
+    #expect(re("^headroom: other took \\ds \\(first run, no time estimate(; Mac [\\d.]+x overbooked)?\\), peak \\d+ MB, [\\d.]+ cores, waited \\ds\\nheadroom: disk peak \\d+ MB \\(whole Mac\\), left nothing in temp \\(removed\\), folder (grew|shrank) [\\d.]+ (MB|GB)\\n(headroom: attention: [^\\n]+\\n)?$").test(r.stderr), "\(r.stderr)")
     let row = try r0.ledger().last!
     #expect(row["tmp_state"] == "removed")
     #expect(row["swap_grew_mb"] == 0)
     #expect(row["left_alive"] == 0)
     #expect(row["load_start"].jsNum >= 0 && row["load_avg"].jsNum >= 0 && row["cores_used"].jsNum >= 0)
-    #expect(row["est_basis"] == "guess")
+    #expect(row["est_basis"].jsText.hasPrefix("first run of this command"))
+    #expect(row["cmd_key"].jsText.count == 24)
     #expect(row["type"] == "other")
     #expect(row["label"] == "nap")
     #expect(row["status"] == "done")
@@ -646,7 +647,8 @@ extension HeadroomTests {
     let r0 = try Self.runEnv()
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let db = try Store.open(r0.state)
-    for d in [2.0, 2.2] { try Store.record(db, ["type": "test-suite", "project": .string(basename(r0.dir))], ["status": "done", "durationS": .number(d), "peakMB": 50, "cpuS": 1, "exitCode": 0, "loadAvg": 0.5]) }
+    let known = Hook.key(Hook.dirOf(r0.dir), "npm test")
+    for d in [2.0, 2.2] { try Store.record(db, ["type": "test-suite", "project": .string(basename(r0.dir)), "cmd_key": JSON(known)], ["status": "done", "durationS": .number(d), "peakMB": 50, "cpuS": 1, "exitCode": 0, "loadAvg": 0.5]) }
     db.close()
     let r = try r0.run(["hook"], input: Self.hookInput("cd . && npm test 2>&1 | tail -5", r0.dir))
     #expect(r.code == 0)
@@ -657,9 +659,9 @@ extension HeadroomTests {
     #expect(reason.contains("as shown): cd . && \"\(Self.binary)\" run --session abc-123 -- npm test 2>&1 | tail -5"), "\(reason)")
     #expect(!reason.contains("node "))
     #expect(re("heavy test-suite").test(reason))
-    #expect(re("\\(about \\d+s[^;]* and \\d+ MB; estimate: 2 runs, \\d+s to \\d+s[^)]*\\)").test(reason), "\(reason)")
+    #expect(re("\\(about \\d+s[^;]* and \\d+ MB; estimate: 2 runs of this exact command, \\d+s to \\d+s.*\\)").test(reason), "\(reason)")
     let elsewhere = try JSON.parse(try r0.run(["hook"], input: Self.hookInput("cd code && npm test", r0.dir)).stdout)["hookSpecificOutput"]["permissionDecisionReason"].jsText
-    #expect(re("\\(about (10m00s|\\d+m\\d+s \\(usual 10m00s, Mac [\\d.]+x overbooked\\)) and 1.5 GB; estimate: guess \\(no runs in code yet; 2 runs elsewhere\\)\\)").test(elsewhere), "\(elsewhere)")
+    #expect(elsewhere.contains("time unknown (first run of this command)"), "\(elsewhere)")
     #expect(reason.components(separatedBy: "\n").last == "You decide: add --force after \"run\" to start now regardless (not possible while the Mac says stop).")
     #expect(reason.contains("Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last)."))
     #expect(reason.components(separatedBy: "\n").count <= 7)

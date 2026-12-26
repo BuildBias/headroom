@@ -354,44 +354,29 @@ final class JobIds {
     #expect(Admit.remaining(fast, all, NOW) == 0)
   }
 
-  @Test("estimates: per command shape within type and project, else the project, else the type") func estimatesPerShape() throws {
+  @Test("estimates: each exact command has its own times; a command never run has none") func estimatesPerCommand() throws {
     let types = try Types.buildTypes()
-    func r(_ durationS: Double, _ peakMB: Double = 300) -> JSON { ["durationS": .number(durationS), "peakMB": .number(peakMB), "cpuS": .number(durationS), "diskPeakMB": 50, "loadAvg": 0.5] }
-    let test = [r(48, 900), r(60), r(91), r(70)], build = [r(12), r(9)]
+    func r(_ id: Double, _ durationS: Double, _ peakMB: Double = 300) -> JSON { ["id": .number(id), "durationS": .number(durationS), "peakMB": .number(peakMB), "cpuS": .number(durationS), "diskPeakMB": 50, "loadAvg": 0.5] }
+    let full = [r(4, 1100, 900), r(1, 1200)], one = [r(2, 8), r(3, 55)]
     let all = Estimate.estimates(types, [
-      "other": ["projects": [
-        "native": ["ok": .array(test + build), "n": 6, "failed": 2, "shapes": ["swift test": ["ok": .array(test), "n": 4, "failed": 1], "swift build": ["ok": .array(build), "n": 2, "failed": 0], "sh x.sh": ["ok": [], "n": 0, "failed": 1]]],
-        "": ["ok": [r(30)], "n": 1, "failed": 0, "shapes": ["make": ["ok": [r(30)], "n": 1, "failed": 0]]],
-      ]],
+      "other": ["projects": ["native": ["ok": .array(full + one), "n": 4, "failed": 0]],
+                "keys": ["full": ["ok": .array(full), "n": 2, "failed": 0], "one": ["ok": .array(one), "n": 2, "failed": 0]]],
     ])
-    let swiftTest = Estimate.estimateOf(all, "other", "native", shape: "swift test")
-    #expect(swiftTest["basis"] == "4 runs of swift test in native, 48s to 1m31s")
-    #expect(jsRound(swiftTest["minutes"].jsNum * 60) == 65)
-    #expect(swiftTest["memMB"] == 900)
-    #expect(swiftTest["failed"] == 1)
-    #expect(swiftTest["shape"] == "swift test")
-    var want: JSON = ["heavy": false]
-    for (k, v) in Estimate.estimateFor(types.other, test, failed: 1, of: "swift test in native").entries { want[k] = v }
-    want["project"] = "native"
-    want["shape"] = "swift test"
-    want["elsewhere"] = 3
-    #expect(swiftTest == want)
-    #expect(Estimate.estimateOf(all, "other", "native", shape: "swift build")["basis"] == "2 runs of swift build in native, 9s to 12s")
-    let project = Estimate.estimateOf(all, "other", "native")
-    #expect(project["basis"] == "6 runs, 9s to 1m31s")
-    #expect(Estimate.estimateOf(all, "other", "native", shape: "sh x.sh") == project)
-    #expect(Estimate.estimateOf(all, "other", "native", shape: "npm test") == project)
-    #expect(Estimate.estimateOf(all, "other", nil, shape: "make")["basis"] == "1 run of make")
-    #expect(Estimate.estimateOf(all, "other", "web", shape: "swift test")["basis"] == "guess (no runs in web yet; 7 runs elsewhere)")
-    #expect(Estimate.estimateOf(all, "xcode", "native", shape: "swift test")["basis"] == "guess")
-    let scaled = Estimate.adjust(all, 2)
-    #expect(Estimate.estimateOf(scaled, "other", "native", shape: "swift test")["usualMinutes"] == swiftTest["minutes"])
-    let started: JSON = ["id": 1, "type": "other", "project": "native", "startedAt": .number(NOW - 5_000)]
-    var shaped = started
-    shaped["shape"] = "swift test"
-    #expect(jsRound(Admit.remaining(shaped, all, NOW)) == 60)
-    #expect(jsRound(Admit.remaining(started, all, NOW)) == jsRound(project["minutes"].jsNum * 60 - 5))
-    #expect(Admit.estOf(all, shaped)["basis"] == swiftTest["basis"])
+    let whole = Estimate.estimateOf(all, "other", "native", key: "full")
+    #expect(whole["basis"] == "2 runs of this exact command, 18m20s to 20m00s (#4, #1)")
+    #expect(jsRound(whole["minutes"].jsNum * 60) == 1150)
+    #expect(whole["memMB"] == 900)
+    #expect(jsRound(Estimate.estimateOf(all, "other", "native", key: "one")["minutes"].jsNum * 60) == 32)
+    let first = Estimate.estimateOf(Estimate.adjust(all, 2), "other", "native", key: "never run")
+    #expect(first["first"] == true && first["minutes"] == 0 && first["usualMinutes"] == 0)
+    #expect(Estimate.forecast(first) == "time unknown (first run of this command)")
+    var shaped: JSON = ["id": 1, "type": "other", "project": "native", "startedAt": .number(NOW - 600_000), "key": "never run"]
+    let q = Limits.defaults["queue"]
+    #expect(Admit.standing(shaped, all, q, NOW)["state"] == "first")
+    shaped["key"] = "one"
+    #expect(Admit.standing(shaped, all, q, NOW)["state"] == "overdue")
+    shaped["key"] = "full"
+    #expect(Admit.standing(shaped, all, q, NOW)["state"] == "running")
   }
 
   @Test("forecasts scale with the load, capped at 5x") func forecasts() {

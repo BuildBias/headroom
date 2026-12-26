@@ -70,7 +70,7 @@ public enum View {
     let now = nowMs()
     let q = try Store.queue(db)
     let waiting = q["waiting"].array.filter(Store.supervised), running = q["running"].array.filter(Store.supervised), finishing = q["finishing"].array.filter(Store.supervised)
-    let estimates = Estimate.adjust(try Store.loadEstimates(db, types, limits), Estimate.slowdown(r["readings"], cap: limits["queue"]["maxSlowdown"].jsNum))
+    let estimates = try Store.loadEstimates(db, types, limits)
     let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
     let st: JSON = ["now": .number(now), "waiting": .array(waiting), "running": .array(running), "estimates": estimates, "decision": decision, "reading": r]
     let p = r["readings"]["processes"], lo = r["readings"]["leftovers"]

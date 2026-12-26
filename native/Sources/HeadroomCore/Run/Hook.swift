@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum Hook {
@@ -35,12 +36,26 @@ public enum Hook {
     URL(fileURLWithPath: to, relativeTo: URL(fileURLWithPath: dir, isDirectory: true)).standardizedFileURL.path
   }
 
-  public static func projectOf(_ cwd: String, _ prefix: String = "") -> String {
+  public static func projectOf(_ cwd: String, _ prefix: String = "") -> String { basename(dirOf(cwd, prefix)) }
+
+  public static func dirOf(_ cwd: String, _ prefix: String = "") -> String {
     var dir = cwd
     for m in cdRe.matchAll(prefix) {
       if let to = m[1] ?? m[2] ?? m[3], !to.isEmpty, !homeLike.test(to) { dir = resolve(dir, to) }
     }
-    return basename(dir)
+    return URL(fileURLWithPath: dir).resolvingSymlinksInPath().path
+  }
+
+  public static func key(_ dir: String, _ exact: String?) -> String? {
+    guard let exact else { return nil }
+    return SHA256.hash(data: Data((dir + "\n" + exact).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+  }
+
+  public static func seenKey(_ command: String, _ cwd: String, _ hit: Located?) -> String? {
+    guard let hit else { return key(dirOf(cwd, command), Types.exact(command)) }
+    if let w = wrapped(command, hit) { return key(dirOf(cwd, command), Types.exact(w.body)) }
+    let first = Types.segments(hit.text).first.flatMap { Types.exact(words: Types.words($0, 0)) }
+    return key(dirOf(cwd, command.jsSlice(0, max(0, hit.at))), first)
   }
 
   static let sidRe = re("^[\\w-]+$")
@@ -126,17 +141,18 @@ public enum Hook {
     let now = nowMs()
     let r = try Store.latest(db)
     let fresh = r.truthy && now - (parseISO(r["at"].jsText) ?? .nan) < 120000
-    let estimates = Estimate.adjust(try Store.loadEstimates(db, types, limits), Estimate.slowdown(fresh ? r["readings"] : liveCpu(), cap: limits["queue"]["maxSlowdown"].jsNum))
+    let estimates = try Store.loadEstimates(db, types, limits)
     let cwd = event["cwd"].asString.flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
     let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at)))
     let shape = Types.shape(hit.text)
-    let e = Estimate.estimateOf(estimates, hit.type.name, .string(project), shape: shape)
+    let cmdKey = seenKey(command, cwd, hit)
+    let e = Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey)
     let cutoff = cutoffLine(e, timeoutOf(event, env))
     if run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty) { return context(tell + [cutoff].compactMap { $0 }) }
     var freeGB: Double? = fresh ? r["readings"]["disk"]["freeGB"].asDouble : nil
     if freeGB == nil { freeGB = Read.readDisk()?["freeGB"].asDouble }
     let d = Report.diskEffect(freeGB, e["diskMB"].asDouble, limits)
-    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape)]
+    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape), "key": JSON(cmdKey)]
     var wait = !waiting.isEmpty || !running.isEmpty ? "unknown" : "none from other jobs"
     if fresh {
       let all = waiting + [me]

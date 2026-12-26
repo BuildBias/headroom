@@ -86,8 +86,8 @@ public enum Report {
   public static func isInstant(_ r: JSON, _ q: JSON) -> Bool {
     guard let est = r["estMinutes"].asDouble else { return false }
     let usualS = est * 60
-    return !r["exitCode"].isNull && r["exitCode"] != 0 && !r["stoppedBy"].truthy && !r["durationS"].isNull && usualS > 0
-      && r["durationS"].jsNum <= q["instantFailSeconds"].jsNum && r["durationS"].jsNum < 0.1 * usualS
+    return !r["exitCode"].isNull && r["exitCode"] != 0 && !r["stoppedBy"].truthy && !r["durationS"].isNull
+      && r["durationS"].jsNum <= q["instantFailSeconds"].jsNum && (usualS == 0 || r["durationS"].jsNum < 0.1 * usualS)
   }
 
   public static let INVITE_NOTE = "headroom: if the folder is broken for everyone, tell the others: headroom note \"<what is broken and until when>\""
@@ -103,7 +103,7 @@ public enum Report {
 
   public static func endLines(_ r: JSON, _ ctx: JSON) -> [String] {
     let limits = ctx["limits"]
-    let usual: String? = r["estMinutes"].isNull ? nil : "\(r["estBasis"].isString && r["estBasis"].jsText.hasPrefix("guess") ? "guess" : "usual") \(Format.span(r["estMinutes"].jsNum * 60))"
+    let usual: String? = r["estMinutes"].isNull ? nil : r["estMinutes"].jsNum == 0 ? "first run, no time estimate" : "\(r["estBasis"].isString && r["estBasis"].jsText.hasPrefix("guess") ? "guess" : "usual") \(Format.span(r["estMinutes"].jsNum * 60))"
     let mac: String? = !r["loadAvg"].isNull && r["loadAvg"].jsNum > 1 ? "Mac \(x(r["loadAvg"].jsNum)) overbooked" : nil
     let note = joinTruthy([usual, mac], "; ")
     let exit = r["exitCode"].truthy ? ", exit \(r["exitCode"])\(r["signal"].truthy ? " (\(r["signal"]))" : "")" : ""
@@ -149,7 +149,7 @@ public enum Report {
       head += r["instantFail"].truthy ? ", failed instantly" : ""
       head += r["forced"].truthy ? "  forced" : ""
       let load = r["loadStart"].isNull ? "load not recorded" : "Mac load \(x(r["loadStart"].jsNum)) per core at start, \(x(r["loadAvg"].or(r["loadStart"]).jsNum)) average"
-      let est = r["estMinutes"].isNull ? "" : "; estimate was \(Format.span(r["estMinutes"].jsNum * 60)), \(Format.size(r["estMemMB"])) (\(r["estBasis"]))"
+      let est = r["estMinutes"].isNull ? "" : r["estMinutes"].jsNum == 0 ? "; first run, no time estimate" : "; estimate was \(Format.span(r["estMinutes"].jsNum * 60)), \(Format.size(r["estMemMB"])) (\(r["estBasis"]))"
       let quiet = r["quietMaxS"].truthy ? ", longest quiet \(Format.roughSpan(r["quietMaxS"]))" : ""
       let cores: String = !r["coresUsed"].isNull ? r["coresUsed"].jsText : r["durationS"].truthy ? (jsRound(r["cpuS"].jsNum / r["durationS"].jsNum * 10) / 10).js : "?"
       let cpuS = r["cpuS"].isNull ? "?" : r["cpuS"].jsText
