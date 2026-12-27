@@ -546,18 +546,42 @@ enum BarDraw {
     ctx.restoreGState()
   }
 
-  static func image(_ s: BarState, dark: Bool, frame f: BarFrame, height h: CGFloat) -> (NSImage, BarLayout) {
+  static func image(_ s: BarState, dark: Bool, frame f: BarFrame, height h: CGFloat, moves: BarMoves = []) -> (NSImage, BarLayout) {
     let L = BarLayout(s, height: h)
     let pal = Palette(dark: dark)
     let img = NSImage(size: NSSize(width: L.width, height: h), flipped: false) { _ in
-      draw(s, L, pal, f, h)
+      draw(s, L, pal, f, h, moves)
       return true
     }
     img.isTemplate = false
     return (img, L)
   }
 
-  static func draw(_ s: BarState, _ L: BarLayout, _ pal: Palette, _ f: BarFrame, _ h: CGFloat) {
+  static func label(_ L: BarLayout, _ pal: Palette, _ c: NSColor, scroll: CGFloat, clip: NSRect) {
+    for dx in L.loop > 0 ? [0, L.loop] : [0] {
+      led(L.label, at: NSPoint(x: clip.minX - scroll + dx, y: L.baseline + BarLayout.font.descender), clip: clip, colour: c, glow: pal.dark)
+    }
+  }
+
+  static func hazard(_ line: NSRect, _ pal: Palette, _ c: NSColor, stripe: CGFloat) {
+    NSGraphicsContext.saveGraphicsState()
+    NSBezierPath(rect: line).addClip()
+    Icons.fill(NSBezierPath(rect: line), c)
+    var x = line.minX - period * 2 + stripe.truncatingRemainder(dividingBy: period)
+    let stripes = NSBezierPath()
+    while x < line.maxX + period {
+      stripes.move(to: NSPoint(x: x, y: line.minY))
+      stripes.line(to: NSPoint(x: x + band, y: line.minY))
+      stripes.line(to: NSPoint(x: x + band + line.height, y: line.maxY))
+      stripes.line(to: NSPoint(x: x + line.height, y: line.maxY))
+      stripes.close()
+      x += period
+    }
+    Icons.fill(stripes, pal.stripeGap)
+    NSGraphicsContext.restoreGraphicsState()
+  }
+
+  static func draw(_ s: BarState, _ L: BarLayout, _ pal: Palette, _ f: BarFrame, _ h: CGFloat, _ moves: BarMoves = []) {
     let y0 = ((h - BarLayout.barH) / 2).rounded(.down)
     for i in 0..<3 {
       let x = CGFloat(i) * (BarLayout.barW + BarLayout.barGap)
@@ -572,27 +596,10 @@ enum BarDraw {
     if let job = s.job, let icon = L.icon, let name = L.name, let line = L.line {
       let c = pal.kind(job.kind)
       Icons.draw(job.quiet ? "quiet" : job.heavy ? "heavy" : job.kind, in: icon, ink: c, pal: pal)
-      for dx in L.loop > 0 ? [0, L.loop] : [0] {
-        led(L.label, at: NSPoint(x: name.minX - f.scroll + dx, y: L.baseline + BarLayout.font.descender), clip: name, colour: c, glow: pal.dark)
-      }
+      if !moves.contains(.label) { label(L, pal, c, scroll: f.scroll, clip: name) }
       Icons.fill(Icons.rect(line.minX, line.minY, line.width, line.height), pal.lineTrack)
       if job.overdue {
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: line).addClip()
-        Icons.fill(NSBezierPath(rect: line), c)
-        let period: CGFloat = 2.8, band: CGFloat = 1.4
-        var x = line.minX - period * 2 + f.stripe.truncatingRemainder(dividingBy: period)
-        let stripes = NSBezierPath()
-        while x < line.maxX + period {
-          stripes.move(to: NSPoint(x: x, y: line.minY))
-          stripes.line(to: NSPoint(x: x + band, y: line.minY))
-          stripes.line(to: NSPoint(x: x + band + line.height, y: line.maxY))
-          stripes.line(to: NSPoint(x: x + line.height, y: line.maxY))
-          stripes.close()
-          x += period
-        }
-        Icons.fill(stripes, pal.stripeGap)
-        NSGraphicsContext.restoreGraphicsState()
+        if !moves.contains(.stripes) { hazard(line, pal, c, stripe: f.stripe) }
       } else if job.usual > 0 {
         let w = (line.width * CGFloat(min(1, job.elapsed / job.usual)) * 2).rounded() / 2
         if w > 0 { Icons.fill(Icons.rect(line.minX, line.minY, w, line.height), c) }
@@ -619,6 +626,91 @@ enum BarDraw {
   static func stripe(_ t: Double) -> CGFloat { (CGFloat(t * 7) * 2).rounded(.down) / 2 }
   static let scrollStep = Double(BarLayout.pitch) / BarLayout.speed
   static let stripeStep = 1.0 / 14
+  static let period: CGFloat = 2.8, band: CGFloat = 1.4
+  static let stripeFrames = 28
+}
+
+struct BarMoves: OptionSet {
+  let rawValue: Int
+  static let label = BarMoves(rawValue: 1)
+  static let stripes = BarMoves(rawValue: 2)
+}
+
+final class BarMotion: NSView {
+  struct Scene: Equatable {
+    var label = "", kind = "", dark = false, name = NSRect.zero, line = NSRect.zero, moves: BarMoves = [], since = 0.0, scale: CGFloat = 0, space: NSColorSpace?
+  }
+  private var scene = Scene()
+  private let clip = CALayer(), strip = CALayer(), line = CALayer()
+  var rescaled: () -> Void = {}
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    layer = CALayer()
+    wantsLayer = true
+    clip.masksToBounds = true
+    clip.addSublayer(strip)
+    for l in [clip, strip, line] { l.anchorPoint = .zero }
+    for l in [clip, line] { layer?.addSublayer(l) }
+  }
+
+  required init?(coder: NSCoder) { nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); rescaled() }
+
+  private func picture(_ r: NSRect, _ draw: () -> Void) -> CGImage? {
+    let w = Int((r.width * scene.scale).rounded(.up)), h = Int((r.height * scene.scale).rounded(.up))
+    guard let raw = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    let rep = scene.space.flatMap { raw.retagging(with: $0) } ?? raw
+    rep.size = NSSize(width: CGFloat(w) / scene.scale, height: CGFloat(h) / scene.scale)
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.cgContext.translateBy(x: -r.minX, y: -r.minY)
+    draw()
+    NSGraphicsContext.current?.flushGraphics()
+    return rep.cgImage
+  }
+
+  private func run(_ l: CALayer, _ path: String, _ values: [Any], step: Double) {
+    let a = CAKeyframeAnimation(keyPath: path)
+    a.values = values
+    a.keyTimes = (0...values.count).map { NSNumber(value: Double($0) / Double(values.count)) }
+    a.calculationMode = .discrete
+    a.duration = step * Double(values.count)
+    a.repeatCount = .greatestFiniteMagnitude
+    a.isRemovedOnCompletion = false
+    a.beginTime = l.convertTime(scene.since, from: nil)
+    l.add(a, forKey: path)
+  }
+
+  var runs: Bool { (!scene.moves.contains(.label) || strip.animation(forKey: "position.x") != nil) && (!scene.moves.contains(.stripes) || line.animation(forKey: "contents") != nil) }
+
+  func show(_ s: BarState, _ L: BarLayout, dark: Bool, _ moves: BarMoves, since: Double, scale: CGFloat, space: NSColorSpace?) {
+    let next = moves.isEmpty ? Scene() : Scene(label: L.label, kind: s.job?.kind ?? "", dark: dark, name: L.name ?? .zero, line: L.line ?? .zero, moves: moves, since: since, scale: scale, space: space)
+    if next == scene && runs { return }
+    scene = next
+    let pal = Palette(dark: dark), c = pal.kind(next.kind)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for l in [strip, line] { l.removeAllAnimations(); l.contents = nil; l.contentsScale = max(1, scale) }
+    if moves.contains(.label) {
+      let r = NSRect(x: next.name.minX, y: next.name.minY, width: L.loop + next.name.width, height: next.name.height + 2)
+      clip.frame = NSRect(x: r.minX, y: r.minY, width: next.name.width, height: r.height)
+      strip.bounds = NSRect(origin: .zero, size: r.size)
+      strip.position = .zero
+      strip.contents = picture(r) { BarDraw.label(L, pal, c, scroll: 0, clip: NSRect(origin: next.name.origin, size: NSSize(width: r.width, height: next.name.height))) }
+      run(strip, "position.x", (0..<Int((L.loop / BarLayout.pitch).rounded())).map { -CGFloat($0) * BarLayout.pitch }, step: BarDraw.scrollStep)
+    }
+    if moves.contains(.stripes) {
+      line.frame = next.line
+      let frames = (0..<BarDraw.stripeFrames).compactMap { k in picture(next.line) { BarDraw.hazard(next.line, pal, c, stripe: CGFloat(k) / 2) } }
+      line.contents = frames.first
+      if !frames.isEmpty { run(line, "contents", frames, step: BarDraw.stripeStep) }
+    }
+    CATransaction.commit()
+  }
 }
 
 func renderPreview(_ args: [String]) -> Int32 {
@@ -755,11 +847,13 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.pointer(); self?.moved() } as Any,
       NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] e in self?.pointer(); self?.moved(); if let self, self.panel?.isVisible == true, let c = self.contentH, c < self.panel.frame.height - 1 { self.fit() }; return e } as Any,
     ]
+    motion.rescaled = { [weak self] in DispatchQueue.main.async { self?.redraw() } }
     appearanceWatch = item.button?.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { self?.redraw() } }
     for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
-        guard let self, let w = n.object as? NSWindow, w === self.item.button?.window, self.panel?.isVisible == true else { return }
-        self.place()
+        guard let self, let w = n.object as? NSWindow, w === self.item.button?.window else { return }
+        self.redraw()
+        if self.panel?.isVisible == true { self.place() }
       }
     }
     redraw()
@@ -1660,11 +1754,11 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   var shown = BarState()
-  var drawn: (BarState, Bool, BarFrame, CGFloat, CGFloat)?
+  var drawn: (BarState, Bool, BarMoves, CGFloat)?
   var layout: BarLayout?
   var laidOut: (BarState, CGFloat)?
   var animStart = CACurrentMediaTime()
-  var anim: Timer?
+  let motion = BarMotion(frame: .zero)
   var appearanceWatch: NSKeyValueObservation?
 
   var isDark: Bool { item.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
@@ -1679,12 +1773,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     redraw()
   }
 
-  var stripes: Bool { shown.job?.overdue == true && panel?.isVisible == true }
-
-  func frameNow() -> BarFrame {
-    guard let L = layout, shown.job != nil, !shown.lowPower else { return BarFrame() }
-    let t = CACurrentMediaTime() - animStart
-    return BarFrame(scroll: BarDraw.scroll(L.loop, t), stripe: stripes ? BarDraw.stripe(t) : 0)
+  var moves: BarMoves {
+    guard shown.job != nil, !shown.lowPower else { return [] }
+    var out: BarMoves = []
+    if layout?.overflow ?? 0 > 0 { out.insert(.label) }
+    if shown.job?.overdue == true && panel?.isVisible == true { out.insert(.stripes) }
+    return out
   }
 
   func redraw() {
@@ -1692,27 +1786,20 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let h = NSStatusBar.system.thickness
     if laidOut?.0 != shown || laidOut?.1 != h { layout = BarLayout(shown, height: h); laidOut = (shown, h) }
     guard let L = layout else { return }
-    let step = shown.lowPower || shown.job == nil ? nil : stripes ? BarDraw.stripeStep : L.overflow > 0 ? BarDraw.scrollStep : nil
-    if step != anim?.timeInterval {
-      anim?.invalidate()
-      anim = nil
-      if let step {
-        let t = Timer(timeInterval: step, repeats: true) { [weak self] _ in self?.redraw() }
-        t.tolerance = step / 10
-        RunLoop.main.add(t, forMode: .common)
-        anim = t
-      }
+    let dark = isDark, moves = moves
+    if drawn == nil || drawn!.0 != shown || drawn!.1 != dark || drawn!.2 != moves || drawn!.3 != h {
+      drawn = (shown, dark, moves, h)
+      b.image = BarDraw.image(shown, dark: dark, frame: BarFrame(), height: h, moves: moves).0
+      b.imagePosition = .imageOnly
+      b.title = ""
+      item.length = L.width
+      b.setAccessibilityLabel(shown.words)
+      b.toolTip = nil
     }
-    let f = frameNow(), dark = isDark
-    if let d = drawn, d.0 == shown, d.1 == dark, d.2 == f, d.3 == h, d.4 == L.width { return }
-    drawn = (shown, dark, f, h, L.width)
-    let (img, _) = BarDraw.image(shown, dark: dark, frame: f, height: h)
-    b.image = img
-    b.imagePosition = .imageOnly
-    b.title = ""
-    item.length = L.width
-    b.setAccessibilityLabel(shown.words)
-    b.toolTip = nil
+    if motion.superview !== b { b.addSubview(motion) }
+    let at = b.cell?.imageRect(forBounds: b.bounds) ?? b.bounds
+    motion.frame = NSRect(x: at.minX, y: at.minY, width: L.width, height: h)
+    motion.show(shown, L, dark: dark, moves, since: animStart, scale: b.window?.backingScaleFactor ?? 2, space: b.window?.colorSpace)
   }
 }
 
