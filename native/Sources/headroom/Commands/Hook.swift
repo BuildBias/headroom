@@ -2,7 +2,7 @@ import Foundation
 import HeadroomCore
 
 enum HookCommand {
-  static let tellRe = try! JSRegExp("^headroom: [\\w .,;:()'+?-]{1,200}$")
+  static let tellRe = re("^headroom: [\\w .,;:()'+?-]{1,200}$")
 
   static func run(_ c: CLI) throws {
     let input = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)

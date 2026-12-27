@@ -279,7 +279,7 @@ public enum Run {
     return stuckLines(job, ctx, n, held)
   }
 
-  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, admit: Bool = true, fresh: Bool = false, every: Double = 0) throws -> JSON {
+  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, asked: [JSON] = [], admit: Bool = true, fresh: Bool = false, every: Double = 0) throws -> JSON {
     let r = try Store.reading(db, limits, fresh: fresh)
     var seen: Shadow.Ctx? = nil
     let st: JSON = try db.tx {
@@ -288,7 +288,7 @@ public enum Run {
       try Store.sweep(db, now)
       let q = try Store.queue(db)
       let waiting = q["waiting"].array, running = q["running"].array
-      let estimates = try Store.loadEstimates(db, types, limits)
+      let estimates = try Store.estimates(db, types, limits, for: waiting + running + asked, counted: !asked.isEmpty)
       let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
       seen = Shadow.Ctx(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now, decision: decision)
       if admit {

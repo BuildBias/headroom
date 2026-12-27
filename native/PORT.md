@@ -24,6 +24,7 @@ sh build.sh
 | --- | --- |
 | `Package.swift` | targets `HeadroomCore`, `headroom`, `HeadroomCoreTests`, `HeadroomTests` |
 | `Sources/HeadroomCore/Base/` | shared foundations: JSON, JS helpers, SQLite, store, paths, limits, format, types |
+| `Sources/HeadroomCore/Base/Pattern.swift` | matcher for the patterns that read commands (`re`, job types); what it does not know goes to `NSRegularExpression` |
 | `Sources/HeadroomCore/Logic/` | queue rules, estimates, reports |
 | `Sources/HeadroomCore/Data/` | hints, notes, sessions, subagents, measuring |
 | `Sources/HeadroomCore/OS/` | readings, processes, idle leftovers |

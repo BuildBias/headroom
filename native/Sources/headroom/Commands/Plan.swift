@@ -43,7 +43,9 @@ enum PlanCommand {
     let hit = Types.locate(command, types)
     let type = hit?.type ?? types.other
     let db = try Store.open()
-    let st = try Run.step(db, limits, types, nil, admit: false)
+    let key = Hook.seenKey(command, FileManager.default.currentDirectoryPath, hit)
+    var me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "key": JSON(key)]
+    let st = try Run.step(db, limits, types, nil, asked: [me], admit: false)
     let now = st["now"].jsNum
     var notes: [JSON] = []
     var instant = 0
@@ -53,10 +55,7 @@ enum PlanCommand {
       notes = try Notes.active(db, project: .string(here), now: now)
       instant = try Store.instantFails(db, .string(here), now - minutes.jsNum * 60000).count
     } catch {}
-    let shape = Types.shape(hit?.text ?? command)
-    let cwd = FileManager.default.currentDirectoryPath
-    let key = Hook.seenKey(command, cwd, hit)
-    let me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape), "key": JSON(key)]
+    me["arrivedAt"] = .number(now)
     let all = st["waiting"].array + [me]
     let running = st["running"].array
     let decision = Admit.decide(waiting: all, running: running, reading: st["reading"]["readings"], verdict: st["reading"]["verdict"], estimates: st["estimates"], limits: limits, now: now)

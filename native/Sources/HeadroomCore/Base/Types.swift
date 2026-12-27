@@ -66,7 +66,7 @@ public enum Types {
   static func make(_ name: String, _ t: JSON) throws -> JobType {
     let num = { (k: String) in t[k].asDouble ?? .nan }
     return JobType(name: name, heavy: t["heavy"].truthy, memMB: num("memMB"), cpu: num("cpu"), minutes: num("minutes"), diskMB: num("diskMB"),
-                   match: try (t["match"].asArray ?? []).map { try JSRegExp($0.jsText) })
+                   match: try (t["match"].asArray ?? []).map { try JSRegExp($0.jsText, quick: true) })
   }
 
   public static func buildTypes(_ over: JSON = .emptyObject) throws -> TypeSet {
@@ -85,7 +85,22 @@ public enum Types {
 
   public struct Simple { public var toks: [Token]; public var parent: Int?; public var sep: String; public var next: Int }
 
+  static let PLAIN: [Bool] = (0..<128).map { "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-./:=_@+,%".utf8.contains($0) }
+
+  nonisolated(unsafe) static var parsed: [String: [Simple]] = [:]
+  static let parsedLock = NSLock()
+
   public static func parse(_ cmd: String) -> [Simple] {
+    parsedLock.lock()
+    defer { parsedLock.unlock() }
+    if let known = parsed[cmd] { return known }
+    if parsed.count == 64 { parsed.removeAll() }
+    let read = read(cmd)
+    parsed[cmd] = read
+    return read
+  }
+
+  static func read(_ cmd: String) -> [Simple] {
     let c = Array(cmd.utf16), n = c.count
     let bs = u("\\"), sq = u("'"), dq = u("\""), nl = u("\n"), amp = u("&"), lt = u("<"), gt = u(">"), lp = u("("), rp = u(")")
     let dollar = u("$"), tick = u("`"), lb = u("{"), rb = u("}"), hash = u("#"), pipe = u("|"), tab = u("\t"), dash = u("-")
@@ -95,6 +110,11 @@ public enum Types {
     var out: [Simple?] = []
     var pending: [(word: String, dash: Bool)] = []
     func at(_ i: Int) -> UInt16? { i < n ? c[i] : nil }
+    func plain(_ i: Int) -> Int {
+      var j = i
+      while j < n, c[j] < 0x80, PLAIN[Int(c[j])] { j += 1 }
+      return j
+    }
     func str(_ a: Int, _ b: Int) -> String { a < min(b, n) ? String(decoding: c[a..<min(b, n)], as: UTF16.self) : "" }
     func close(_ from: Int, _ open: UInt16, _ shut: UInt16) -> Int {
       var d = 0, j = from
@@ -139,6 +159,8 @@ public enum Types {
       }
       func sub(_ j: Int, _ to: UInt16) -> Int { lex(j, slot, to) }
       while i < n {
+        let word = plain(i)
+        if word > i { add(str(i, word), i); i = word; continue }
         let ch = c[i], nx = at(i + 1)
         if ch == shut { cut(String(decoding: [ch], as: UTF16.self), i + 1); return i + 1 }
         if ch == bs {
@@ -166,7 +188,7 @@ public enum Types {
               let j = sub(i + 1, tick)
               cur!.text += str(i, j)
               i = j
-            } else { cur!.text += str(i, i + 1); i += 1 }
+            } else { let j = max(i + 1, plain(i)); cur!.text += str(i, j); i = j }
           }
           i += 1
         } else if ch == dollar && nx == lp && at(i + 2) == lp {

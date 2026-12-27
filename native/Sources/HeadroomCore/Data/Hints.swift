@@ -5,10 +5,9 @@ public enum Hints {
   public static let NAME_MAX = 80
   public static let HINT_MINUTES: Double = 30
   static let HINT_MS = HINT_MINUTES * 60000
-  static let REDIRECT = dataRe("^\\d*(?:>>?|<<?|&>>?)$")
-  static let ATTACHED = dataRe("^\\d*(?:>|<|&>)")
-  static let DIR = dataRe("^[^\\n\\r\\u2028\\u2029]*\\/")
-  static let SCRIPT = dataRe("(?:^|\\/)headroom(?:\\.mjs)?$")
+  static let REDIRECT = re("^\\d*(?:>>?|<<?|&>>?)$")
+  static let ATTACHED = re("^\\d*(?:>|<|&>)")
+  static let SCRIPT = re("(?:^|\\/)headroom(?:\\.mjs)?$")
   static let RUN_FLAGS: Set<String> = ["--force", "--quiet", "--keep-tmp", "--no-own-tmp"]
   static let RUN_VALUED: Set<String> = ["--type", "--label", "--priority", "--max-wait", "--session"]
 
@@ -17,10 +16,15 @@ public enum Hints {
     return Sessions.cutText(s, NAME_MAX)
   }
 
+  static func withoutDir(_ word: String) -> String {
+    let all = word.unicodeScalars, line = all.prefix { !["\n", "\r", "\u{2028}", "\u{2029}"].contains($0) }
+    return line.lastIndex(of: "/").map { String(all[all.index(after: $0)...]) } ?? word
+  }
+
   public static func keyOf(_ words: [String]) -> String? {
     var w = words.filter { !$0.isEmpty }
     if w.isEmpty { return nil }
-    w[0] = DIR.replace(w[0], "")
+    w[0] = withoutDir(w[0])
     let digest = SHA256.hash(data: Data(w.joined(separator: "\u{0}").utf8))
     return String(digest.map { String(format: "%02x", $0) }.joined().prefix(32))
   }

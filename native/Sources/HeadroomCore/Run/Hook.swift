@@ -19,7 +19,7 @@ public enum Hook {
 
   static let binCallRe = re("(?:^|[\\s/\"'])headroom[\"']?\\s+(?:run|status|check|board|room|ledger|last|plan|residue|shadow|procs|note|notes|view|hook|install|uninstall|reading)(?=\\s|$)")
 
-  public static func callsHeadroom(_ command: String) -> Bool { command.contains("headroom.mjs") || binCallRe.test(command) }
+  public static func callsHeadroom(_ command: String) -> Bool { command.contains("headroom") && (command.contains("headroom.mjs") || binCallRe.test(command)) }
 
   public static func hookSees(_ command: String) -> Bool { !callsHeadroom(command) && HOOK_KEYWORDS.contains { command.contains($0) } }
 
@@ -103,7 +103,7 @@ public enum Hook {
   static let timeoutRe = re("(?:^|&&|;|\\|\\||\\(|\\bnice(?: -n \\S+)?)\\s*(?:\\S+=\\S+\\s+)*g?timeout(?:\\s+-\\S+(?:\\s+\\d+[smhd]?)?)*\\s+(\\d+(?:\\.\\d+)?)([smhd]?)(?=\\s)")
 
   public static func innerTimeout(_ command: JSON) -> Double? {
-    guard let c = command.asString, let m = timeoutRe.exec(c) else { return nil }
+    guard let c = command.asString, c.contains("timeout"), let m = timeoutRe.exec(c) else { return nil }
     return JSON.string(m[1]!).jsNum * (UNIT[m[2] ?? ""] ?? 1)
   }
 
@@ -155,29 +155,31 @@ public enum Hook {
       return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
     }
     guard let hit = run ?? (isHeadroom ? nil : Types.locate(command, types)) else { return context(tell) }
+    let timeout = timeoutOf(event, env)
+    if run != nil && timeout == nil { return context(tell) }
     let db = try Store.open(Paths.stateDir(env), busyMs: 2000)
     defer { db.close() }
     let q = try Store.queue(db)
-    let waiting = q["waiting"].array, running = q["running"].array
+    let waiting = q["waiting"].array, running = q["running"].array, quiet = run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty)
+    if quiet && timeout == nil { return context(tell) }
     let now = nowMs()
-    let r = try Store.latest(db)
-    let fresh = r.truthy && now - (parseISO(r["at"].jsText) ?? .nan) < 120000
-    let estimates = try Store.loadEstimates(db, types, limits)
     let cwd = event["cwd"].asString.flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
     let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at)))
-    let shape = Types.shape(hit.text)
     let cmdKey = seenKey(command, cwd, hit)
+    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "key": JSON(cmdKey)]
+    let estimates = try Store.estimates(db, types, limits, for: [me] + (quiet ? [] : waiting + running), counted: false)
     let e = Store.withCommand(Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey), Store.commandId(db, cmdKey))
-    let cutoff = cutoffLine(e, timeoutOf(event, env))
-    if run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty) { return context(tell + [cutoff].compactMap { $0 }) }
+    let cutoff = cutoffLine(e, timeout)
+    if quiet { return context(tell + [cutoff].compactMap { $0 }) }
+    let r = try Store.latestRoom(db)
+    let fresh = r.truthy && now - (parseISO(r["at"].jsText) ?? .nan) < 120000
     var freeGB: Double? = fresh ? r["readings"]["disk"]["freeGB"].asDouble : nil
     if freeGB == nil { freeGB = Read.readDisk()?["freeGB"].asDouble }
     let d = Report.diskEffect(freeGB, e["diskMB"].asDouble, limits)
-    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "shape": JSON(shape), "key": JSON(cmdKey)]
+    let all = waiting + [me]
+    let decision = Admit.decide(waiting: all, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
     var wait = !waiting.isEmpty || !running.isEmpty ? "unknown" : "none from other jobs"
     if fresh {
-      let all = waiting + [me]
-      let decision = Admit.decide(waiting: all, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
       let w = Admit.expectedWait(me, waiting: all, running: running, estimates: estimates, decision: decision, now: now)
       let n = decision["need"]["-1"]
       let blocked = decision["blocked"]["-1"].asString
@@ -186,7 +188,7 @@ public enum Hook {
         : w == nil ? "unknown (\(blocked == "mac" ? "held by the Mac's state: " : "")\(undef(decision["because"]["-1"])))"
         : "about \(Format.span(w))"
     }
-    let standing = Admit.decide(running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)["running"]
+    let standing = decision["running"]
     let busy = running.map { Format.who($0, Admit.standingText(standing[$0["id"].jsText])) }.joined(separator: ", ")
     let queued = waiting.isEmpty ? "" : " (\(waiting.prefix(3).map { Format.who($0) }.joined(separator: ", "))\(waiting.count > 3 ? " and more" : ""))"
     var notes: [String] = [], instant: [JSON] = []

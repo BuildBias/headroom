@@ -154,18 +154,24 @@ public func localeCompare(_ a: String, _ b: String) -> Double {
 public final class JSRegExp: @unchecked Sendable {
   public let source: String
   public let flags: String
-  let re: NSRegularExpression
+  private enum Engine { case own(Pattern), system(NSRegularExpression) }
+  private let engine: Engine
   public var global: Bool { flags.contains("g") }
+  var isOwn: Bool { if case .own = engine { true } else { false } }
 
-  public init(_ source: String, _ flags: String = "") throws {
+  public init(_ source: String, _ flags: String = "", quick: Bool = false) throws {
     self.source = source
     self.flags = flags
+    if quick, flags.isEmpty || flags == "g", let own = Pattern.read(source) {
+      engine = .own(own)
+      return
+    }
     var opts: NSRegularExpression.Options = []
     if flags.contains("i") { opts.insert(.caseInsensitive) }
     if flags.contains("m") { opts.insert(.anchorsMatchLines) }
     if flags.contains("s") { opts.insert(.dotMatchesLineSeparators) }
     do {
-      re = try NSRegularExpression(pattern: JSRegExp.translate(source, multiline: flags.contains("m")), options: opts)
+      engine = .system(try NSRegularExpression(pattern: JSRegExp.translate(source, multiline: flags.contains("m")), options: opts))
     } catch {
       throw JSONError(message: "Invalid regular expression: /\(source)/\(flags): \(error.localizedDescription)")
     }
@@ -190,30 +196,60 @@ public final class JSRegExp: @unchecked Sendable {
   }
 
   public func test(_ s: String) -> Bool {
-    re.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
+    switch engine {
+    case .own(let pattern):
+      var s = s
+      return s.withUTF8 { pattern.matches($0) }
+    case .system(let re): return re.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
+    }
   }
 
-  public func exec(_ s: String) -> JSMatch? {
-    let ns = s as NSString
-    guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
-    return JSMatch(m, ns)
+  private func find(_ s: String, all: Bool) -> [[NSRange]] {
+    switch engine {
+    case .own(let pattern):
+      var s = s
+      return s.withUTF8 { text in
+        let found = all ? pattern.all(in: text) : pattern.first(in: text).map { [$0] } ?? []
+        if found.isEmpty { return [] }
+        var at = 0, units = 0
+        func place(_ byte: Int) -> Int {
+          if byte < at { (at, units) = (0, 0) }
+          while at < byte {
+            units += text[at] >= 0xF0 ? 2 : text[at] & 0xC0 == 0x80 ? 0 : 1
+            at += 1
+          }
+          return units
+        }
+        func range(_ r: Range<Int>?) -> NSRange {
+          guard let r else { return NSRange(location: NSNotFound, length: 0) }
+          let from = place(r.lowerBound)
+          return NSRange(location: from, length: place(r.upperBound) - from)
+        }
+        return found.map { m in [range(m.range)] + (0..<pattern.groups).map { range(m[$0 + 1]) } }
+      }
+    case .system(let re):
+      let whole = NSRange(location: 0, length: s.utf16.count)
+      let found = all ? re.matches(in: s, range: whole) : re.firstMatch(in: s, range: whole).map { [$0] } ?? []
+      return found.map { m in (0..<m.numberOfRanges).map { m.range(at: $0) } }
+    }
   }
+
+  public func exec(_ s: String) -> JSMatch? { find(s, all: false).first.map { JSMatch($0, s as NSString) } }
 
   public func matchAll(_ s: String) -> [JSMatch] {
     let ns = s as NSString
-    return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { JSMatch($0, ns) }
+    return find(s, all: true).map { JSMatch($0, ns) }
   }
 
   public func replace(_ s: String, _ with: (JSMatch) -> String) -> String {
-    let ns = s as NSString
-    let all = re.matches(in: s, range: NSRange(location: 0, length: ns.length))
-    let list = global ? all : Array(all.prefix(1))
+    let list = find(s, all: global)
     if list.isEmpty { return s }
+    let ns = s as NSString
     var out = "", at = 0
     for m in list {
-      out += ns.substring(with: NSRange(location: at, length: m.range.location - at))
+      out += ns.substring(with: NSRange(location: at, length: m[0].location - at))
       out += with(JSMatch(m, ns))
-      at = m.range.location + m.range.length
+      at = m[0].location + m[0].length
     }
     return out + ns.substring(from: at)
   }
@@ -239,10 +275,10 @@ public final class JSRegExp: @unchecked Sendable {
   public func split(_ s: String) -> [String] {
     let ns = s as NSString
     var out: [String] = [], at = 0
-    for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) where m.range.length > 0 || m.range.location < ns.length {
-      if m.range.length == 0 && m.range.location == at && at == 0 { continue }
-      out.append(ns.substring(with: NSRange(location: at, length: m.range.location - at)))
-      at = m.range.location + m.range.length
+    for r in find(s, all: true).map({ $0[0] }) where r.length > 0 || r.location < ns.length {
+      if r.length == 0 && r.location == at && at == 0 { continue }
+      out.append(ns.substring(with: NSRange(location: at, length: r.location - at)))
+      at = r.location + r.length
     }
     out.append(ns.substring(from: at))
     return out
@@ -252,12 +288,9 @@ public final class JSRegExp: @unchecked Sendable {
 public struct JSMatch {
   public let groups: [String?]
   public let index: Int
-  init(_ m: NSTextCheckingResult, _ ns: NSString) {
-    groups = (0..<m.numberOfRanges).map { i in
-      let r = m.range(at: i)
-      return r.location == NSNotFound ? nil : ns.substring(with: r)
-    }
-    index = m.range.location
+  init(_ ranges: [NSRange], _ ns: NSString) {
+    groups = ranges.map { $0.location == NSNotFound ? nil : ns.substring(with: $0) }
+    index = ranges[0].location
   }
   public subscript(_ i: Int) -> String? { i < groups.count ? groups[i] : nil }
 }
@@ -270,7 +303,7 @@ public func re(_ source: String, _ flags: String = "") -> JSRegExp {
   regexLock.lock()
   defer { regexLock.unlock() }
   if let r = regexCache[key] { return r }
-  let r = try! JSRegExp(source, flags)
+  let r = try! JSRegExp(source, flags, quick: true)
   regexCache[key] = r
   return r
 }
@@ -287,6 +320,17 @@ public func isoString(_ ms: Double) -> String {
 }
 
 public func parseISO(_ s: String) -> Double? {
+  let text = Array(s.utf8)
+  if text.count == 24, zip(text, "dddd-dd-ddTdd:dd:dd.dddZ".utf8).allSatisfy({ $1 == UInt8(ascii: "d") ? $0 &- 48 < 10 : $0 == $1 }) {
+    func number(_ r: Range<Int>) -> Int32 { text[r].reduce(0) { $0 * 10 + Int32($1 - 48) } }
+    var tm = tm()
+    (tm.tm_year, tm.tm_mon, tm.tm_mday) = (number(0..<4) - 1900, number(5..<7) - 1, number(8..<10))
+    (tm.tm_hour, tm.tm_min, tm.tm_sec) = (number(11..<13), number(14..<16), number(17..<19))
+    let given = tm, t = timegm(&tm)
+    if t >= 0, given.tm_mon == tm.tm_mon, given.tm_mday == tm.tm_mday, given.tm_hour == tm.tm_hour, given.tm_min == tm.tm_min, given.tm_sec == tm.tm_sec {
+      return Double(t * 1000 + Int(number(20..<23)))
+    }
+  }
   let f = ISO8601DateFormatter()
   f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
   if let d = f.date(from: s) { return (d.timeIntervalSince1970 * 1000).rounded() }
@@ -317,7 +361,7 @@ public func startOfLocalDay(_ ms: Double) -> Double {
 }
 
 public enum Env {
-  public static var current: [String: String] { ProcessInfo.processInfo.environment }
+  public static let current = ProcessInfo.processInfo.environment
   public static func get(_ name: String, _ env: [String: String] = Env.current) -> String? {
     guard let v = env[name], !v.isEmpty else { return nil }
     return v

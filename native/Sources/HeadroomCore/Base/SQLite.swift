@@ -90,6 +90,7 @@ public final class Database {
 public final class Statement {
   unowned let db: Database
   var st: OpaquePointer?
+  private var names: [String] = []
 
   init(_ db: Database, _ st: OpaquePointer) {
     self.db = db
@@ -123,8 +124,9 @@ public final class Statement {
   func row() -> JSON {
     var o = JSONObject()
     let n = sqlite3_column_count(st)
+    if names.count != Int(n) { names = (0..<n).map { String(cString: sqlite3_column_name(st, $0)) } }
     for i in 0..<n {
-      let name = String(cString: sqlite3_column_name(st, i))
+      let name = names[Int(i)]
       switch sqlite3_column_type(st, i) {
       case SQLITE_INTEGER: o[name] = .number(Double(sqlite3_column_int64(st, i)))
       case SQLITE_FLOAT: o[name] = .number(sqlite3_column_double(st, i))

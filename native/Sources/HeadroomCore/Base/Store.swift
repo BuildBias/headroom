@@ -98,10 +98,17 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     let until = nowMs() + Double(max(busyMs, 1000))
     try busyRetry(until) { try db.exec("PRAGMA journal_mode = WAL") }
     try db.exec("PRAGMA synchronous = NORMAL")
-    try busyRetry(until) { try db.exec(SCHEMA) }
-    try busyRetry(until) { try addColumns(db) }
+    if !isReady(db) {
+      try busyRetry(until) { try db.exec(SCHEMA) }
+      try busyRetry(until) { try addColumns(db) }
+    }
     db.dir = dir
     return db
+  }
+
+  static func isReady(_ db: Database) -> Bool {
+    let added = ADDED.map { table, cols in "SELECT \(cols.map(\.0).joined(separator: ", ")) FROM \(table)" }
+    return (added + ["SELECT 1 FROM latest, notes, hints, subwork, shadow, commands"]).allSatisfy { (try? db.prepare($0)) != nil }
   }
 
   static func busyRetry(_ until: Double, _ fn: () throws -> Void) throws {
@@ -170,6 +177,11 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
 
   public static func latest(_ db: Database) throws -> JSON {
     try parsedData(try db.prepare("SELECT at, data FROM latest WHERE id = 1").get())
+  }
+
+  public static func latestRoom(_ db: Database) throws -> JSON {
+    let parts = ["memory", "cpu", "disk", "battery"].map { "'\($0)', json_extract(data, '$.readings.\($0)')" }.joined(separator: ", ")
+    return try parsedData(try db.prepare("SELECT json_object('at', json_extract(data, '$.at'), 'verdict', json_extract(data, '$.verdict'), 'readings', json_object(\(parts))) AS data FROM latest WHERE id = 1 AND data IS NOT NULL").get())
   }
 
   public static func reading(_ db: Database, _ limits: JSON, fresh: Bool = false, net: Bool = false, env: [String: String] = Env.current) throws -> JSON {
@@ -420,9 +432,48 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     Estimate.estimates(types, try runs(db, limits), calm: limits["queue"]["calmLoadPerCore"].asDouble)
   }
 
+  public static func estimates(_ db: Database, _ types: TypeSet, _ limits: JSON, for jobs: [JSON], counted: Bool = true) throws -> JSON {
+    let q = limits["queue"], keep = JSON.number(min(1e9, max(0, q["measuredLastRuns"].jsNum)).rounded(.up))
+    func runs(_ type: String, _ match: String, _ value: String) throws -> [JSON] {
+      try db.prepare("""
+        SELECT id, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB, load_avg AS loadAvg
+            FROM ledger WHERE type = ? AND \(match) = ? AND status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC LIMIT ?
+        """).all(.string(type), .string(value), keep)
+    }
+    var keys: [String: JSON] = [:], projects: [String: JSON] = [:], counting: Set<String> = []
+    for j in jobs {
+      let type = j["type"].jsText, p = j["project"].isNull ? "" : j["project"].jsText, key = j["key"].asString
+      if let key, keys[type]?[key].isNull ?? true {
+        let same = try runs(type, "cmd_key", key)
+        if !same.isEmpty { keys[type, default: .emptyObject][key] = ["ok": .array(same), "n": JSON(same.count), "failed": 0] }
+      }
+      if let key, keys[type]?[key].isNull == false { continue }
+      if projects[type]?[p].isNull ?? true {
+        let own = try runs(type, "COALESCE(project, '')", p)
+        projects[type, default: .emptyObject][p] = ["ok": .array(own), "n": JSON(own.count), "failed": 0]
+      }
+      if counted || key == nil { counting.insert(type) }
+    }
+    for type in counting {
+      let rows = try db.prepare("""
+        SELECT COALESCE(project, '') AS project, SUM(exit_code = 0) AS n, SUM(exit_code != 0) AS failed
+            FROM ledger WHERE type = ? AND status = 'done' AND COALESCE(instant_fail, 0) = 0 GROUP BY 1
+        """).all(.string(type))
+      for r in rows {
+        let p = r["project"].jsText
+        projects[type]![p] = ["ok": projects[type]![p]["ok"], "n": r["n"].or(0), "failed": projects[type]![p].isNull ? 0 : r["failed"].or(0)]
+      }
+    }
+    let asked = Set(jobs.map { $0["type"].jsText })
+    let by = JSON(asked.map { ($0, ["projects": projects[$0] ?? .emptyObject, "keys": keys[$0] ?? .emptyObject]) })
+    return Estimate.estimates(TypeSet(list: types.list.filter { asked.contains($0.name) }, other: types.other), by, calm: q["calmLoadPerCore"].asDouble)
+  }
+
   public static func instantFails(_ db: Database, _ project: JSON, _ since: Double) throws -> [JSON] {
-    try db.prepare("SELECT id, session, type, ended_at AS endedAt FROM ledger WHERE instant_fail = 1 AND project IS ? AND ended_at >= ? ORDER BY id")
-      .all(project, .string(isoString(since)))
+    try db.prepare("""
+      SELECT id, session, type, ended_at AS endedAt FROM ledger
+          WHERE id > COALESCE((SELECT id FROM ledger WHERE ended_at < ? ORDER BY id DESC LIMIT 1), 0) AND instant_fail = 1 AND project IS ? AND ended_at >= ? ORDER BY id
+      """).all(.string(isoString(since - 86400000)), project, .string(isoString(since)))
   }
 
   public static func today(_ db: Database, _ now: Double = nowMs()) throws -> JSON {

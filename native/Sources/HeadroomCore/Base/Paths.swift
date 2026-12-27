@@ -3,7 +3,13 @@ import Foundation
 public enum Paths {
   nonisolated(unsafe) public static var ROOT: String = findRoot()
 
-  static func findRoot(_ env: [String: String] = Env.current, exe path: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ".") -> String {
+  static let program: String = {
+    var size = UInt32(PATH_MAX)
+    var path = [CChar](repeating: 0, count: Int(size))
+    return _NSGetExecutablePath(&path, &size) == 0 ? String(cString: path) : Bundle.main.executablePath ?? CommandLine.arguments.first ?? "headroom"
+  }()
+
+  static func findRoot(_ env: [String: String] = Env.current, exe path: String = program) -> String {
     if let r = Env.get("HEADROOM_ROOT", env) { return r }
     let exe = URL(fileURLWithPath: path).resolvingSymlinksInPath().deletingLastPathComponent()
     var dir = exe
@@ -19,10 +25,7 @@ public enum Paths {
     return exe.path
   }
 
-  public static var SELF: String {
-    let p = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "headroom"
-    return URL(fileURLWithPath: p).standardizedFileURL.path
-  }
+  public static var SELF: String { URL(fileURLWithPath: program).standardizedFileURL.path }
 
   public static func stateDir(_ env: [String: String] = Env.current) -> String {
     Env.get("HEADROOM_STATE", env) ?? joinPath(home(env), "Library", "Application Support", "Headroom")

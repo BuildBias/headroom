@@ -243,24 +243,24 @@ func isArrayIndex(_ k: String) -> Bool {
 }
 
 public func jsonQuote(_ s: String) -> String {
-  var out = "\""
-  for u in s.unicodeScalars {
-    switch u {
-    case "\"": out += "\\\""
-    case "\\": out += "\\\\"
-    case "\n": out += "\\n"
-    case "\r": out += "\\r"
-    case "\t": out += "\\t"
-    case "\u{08}": out += "\\b"
-    case "\u{0C}": out += "\\f"
-    default:
-      if u.value < 0x20 {
-        let h = String(u.value, radix: 16)
-        out += "\\u" + String(repeating: "0", count: 4 - h.count) + h
-      } else { out.unicodeScalars.append(u) }
+  var out = [UInt8]()
+  out.reserveCapacity(s.utf8.count + 16)
+  out.append(UInt8(ascii: "\""))
+  for b in s.utf8 {
+    switch b {
+    case UInt8(ascii: "\""): out += "\\\"".utf8
+    case UInt8(ascii: "\\"): out += "\\\\".utf8
+    case 0x0A: out += "\\n".utf8
+    case 0x0D: out += "\\r".utf8
+    case 0x09: out += "\\t".utf8
+    case 0x08: out += "\\b".utf8
+    case 0x0C: out += "\\f".utf8
+    case 0..<0x20: out += "\\u00\(b < 16 ? "0" : "")\(String(b, radix: 16))".utf8
+    default: out.append(b)
     }
   }
-  return out + "\""
+  out.append(UInt8(ascii: "\""))
+  return String(decoding: out, as: UTF8.self)
 }
 
 public struct JSONError: Error, CustomStringConvertible {

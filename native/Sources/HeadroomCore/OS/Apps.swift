@@ -1,5 +1,6 @@
-import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
 
 public enum Apps {
   public static let ICON_PX = 32
@@ -144,17 +145,33 @@ public enum Apps {
     lock.lock()
     defer { lock.unlock() }
     if let b = icons[app] { return b }
-    let img = NSWorkspace.shared.icon(forFile: app)
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = NSSize(width: px, height: px)
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    img.draw(in: NSRect(x: 0, y: 0, width: px, height: px))
-    NSGraphicsContext.restoreGraphicsState()
-    guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
-    let b = [UInt8](png)
+    guard let b = AppKitIcon.png(app, px) else { return nil }
     icons[app] = b
     return b
+  }
+}
+
+@objc private protocol AppKitCalls {
+  @objc(sharedWorkspace) static func shared() -> AnyObject
+  @objc(iconForFile:) func icon(_ path: String) -> AnyObject
+  @objc(graphicsContextWithCGContext:flipped:) static func context(_ c: CGContext, flipped: Bool) -> AnyObject
+  @objc(setCurrentContext:) static func use(_ c: AnyObject?)
+  @objc(drawInRect:) func draw(_ r: CGRect)
+}
+
+enum AppKitIcon {
+  private static func type(_ name: String) -> AppKitCalls.Type? { NSClassFromString(name).map { unsafeBitCast($0, to: AppKitCalls.Type.self) } }
+  private static func calls(_ o: AnyObject) -> AppKitCalls { unsafeBitCast(o, to: AppKitCalls.self) }
+
+  static func png(_ app: String, _ px: Int) -> [UInt8]? {
+    guard dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY) != nil, let workspace = type("NSWorkspace"), let context = type("NSGraphicsContext"),
+      let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.use(context.context(ctx, flipped: false))
+    calls(calls(workspace.shared()).icon(app)).draw(CGRect(x: 0, y: 0, width: px, height: px))
+    context.use(nil)
+    let out = NSMutableData()
+    guard let img = ctx.makeImage(), let to = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(to, img, nil)
+    return CGImageDestinationFinalize(to) ? [UInt8](out as Data) : nil
   }
 }
