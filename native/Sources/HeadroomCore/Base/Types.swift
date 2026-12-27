@@ -246,7 +246,7 @@ public enum Types {
       else if t == "timeout" || t == "gtimeout" { i += 1; flags(); i += 1 }
       else { break }
     }
-    return i
+    return min(i, words.count)
   }
 
   static let redirectAlone = re("^\\d*(?:>>?|<{1,3}|&>>?)$")

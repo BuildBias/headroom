@@ -75,6 +75,25 @@ fileprivate func structure(_ cmd: String) -> [String] { Types.parse(cmd).map { "
     #expect(Types.shape("node " + String(repeating: "y", count: 1000)) == "node " + String(repeating: "y", count: Store.CMD_LEN - 5))
   }
 
+  @Test("a command cut off after any word or character is still read") func cutOff() {
+    let wrappers = ["timeout", "gtimeout", "timeout -k", "timeout 5", "nice", "nice -n", "nice -n 19", "env", "env -i", "time -p", "A=1 timeout", "cd x && nice -n", "timeout 5 nice -n", "headroom run -- timeout", "sh -c 'nice -n'"]
+    let long = String(repeating: "a", count: Store.CMD_LEN - 10)
+    for c in wrappers + ["A=\(long) timeout 5 npm test", "A=\(long) nice -n 19 npm test"] {
+      _ = (Types.shape(c), Types.exact(c), Types.classify(c), Types.exact(argv: c.split(separator: " ").map(String.init)))
+    }
+    for c in ["timeout", "timeout -k", "nice -n", "A=1 nice -n"] {
+      #expect(Types.shape(c) == nil, "\(c)")
+      #expect(Types.exact(c) == nil, "\(c)")
+      #expect(Types.classify(c) == nil, "\(c)")
+    }
+    for (c, _, _) in AGENT {
+      for n in 0...c.count {
+        let part = String(c.prefix(n))
+        _ = (Types.shape(part), Types.exact(part), Types.locate(part))
+      }
+    }
+  }
+
   @Test("locate finds where to put headroom run") func locateFindsWhere() {
     let c = "cd code && CI=1 npm test | tail"
     let hit = Types.locate(c)!
