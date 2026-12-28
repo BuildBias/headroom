@@ -134,7 +134,7 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
     daemonLock.lock()
     defer { daemonLock.unlock() }
     if let v = daemonCache[pid] { return v }
-    let v = (args(pid) ?? "").contains("--daemon")
+    let text = args(pid) ?? "", v = text.contains("--daemon") || text.contains(" hook \(Wait.DOOR)")
     daemonCache[pid] = v
     return v
   }
@@ -192,10 +192,7 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
   static func handBack(_ dir: String, _ files: [String]) {
     for f in files {
       guard let m = subFileRe.exec(f), Tell.stopped(dir, m[1]!, m[2]!) else { continue }
-      let from = joinPath(dir, TELL_DIR, f), moving = "\(from).\(getpid())"
-      guard rename(from, moving) == 0 else { continue }
-      for l in (readText(moving) ?? "").components(separatedBy: "\n") where !l.isEmpty { try? Tell.append(joinPath(dir, TELL_DIR, m[1]!), l) }
-      unlink(moving)
+      Tell.handBack(dir, m[1]!, m[2]!)
     }
   }
 

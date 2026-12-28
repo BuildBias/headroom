@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decode, nameOf, parseNames, pruneNames, readNames } from '../lib/now.mjs'
 import { agents, pairUp, parseProcs, procsText, leftovers } from '../lib/procs.mjs'
+import { BIN } from './bin.mjs'
 import { NAMED_AT, NAMED_JOBS, NAMED_LINES, NAMED_PS } from './cases.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -26,7 +27,7 @@ const INPUT = (command, description, sid = SID) => JSON.stringify({
   session_id: sid, transcript_path: '/x/t.jsonl', cwd: '/tmp', permission_mode: 'default', hook_event_name: 'PreToolUse', tool_name: 'Bash',
   tool_input: description === undefined ? { command } : { command, description }, tool_use_id: 'toolu_1',
 })
-const hook = (input, state, extra = {}) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
+const hook = (input, state, extra = {}) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '', HEADROOM_BIN: BIN, ...extra } })
 const lines = (state, sid = SID) => readFileSync(path.join(state, 'now', sid), 'utf8').split('\n').filter(Boolean)
 
 test('pretool.sh records time, agent pid and description of a plain command, and nothing of the command', () => {
@@ -90,7 +91,7 @@ test('pretool.sh fails silently: no session, bad session, empty or broken input,
     const r = hook(input, state)
     assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], input.slice(0, 40))
   }
-  assert.deepEqual(readdirSync(path.join(state, 'now')), ['abc'])
+  assert.ok(!existsSync(path.join(state, 'now')))
   const ro = fresh('ro')
   chmodSync(ro, 0o555)
   try {

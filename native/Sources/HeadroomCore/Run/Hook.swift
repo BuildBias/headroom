@@ -23,6 +23,17 @@ public enum Hook {
 
   public static func hookSees(_ command: String) -> Bool { !callsHeadroom(command) && HOOK_KEYWORDS.contains { command.contains($0) } }
 
+  static let setBefore = re("[A-Za-z0-9_]=[\\s\\S]*headroom[\\s\\S]* run ")
+
+  public static func wakes(_ event: Event) -> Bool {
+    guard var command = event.input("command").asString else { return false }
+    return command.withUTF8 { text in
+      func has(_ word: String) -> Bool { memmem(text.baseAddress, text.count, word, word.utf8.count) != nil }
+      if !["headroom.mjs", "headroom\" run ", "headroom run "].contains(where: has) { return HOOK_KEYWORDS.contains(where: has) }
+      return setBefore.test(String(decoding: text, as: UTF8.self)) || !has("--label") && has(" run ") && event.input("description").isString
+    }
+  }
+
   public static func liveCpu() -> JSON {
     var l = [Double](repeating: 0, count: 3)
     _ = getloadavg(&l, 3)
@@ -138,21 +149,20 @@ public enum Hook {
     return Located(type: type, at: m.index, text: m[2] ?? "")
   }
 
-  public static func context(_ lines: [String]) -> JSON? {
-    lines.isEmpty ? nil : ["hookSpecificOutput": ["hookEventName": "PreToolUse", "additionalContext": .string(lines.joined(separator: "\n"))]]
+  public static func context(_ lines: [String], _ name: String = "PreToolUse") -> JSON? {
+    lines.isEmpty ? nil : ["hookSpecificOutput": ["hookEventName": .string(name), "additionalContext": .string(lines.joined(separator: "\n"))]]
   }
 
   static func undef(_ v: JSON) -> String { v.isNull ? "undefined" : v.jsText }
 
-  public static func answer(_ input: String, _ limits: JSON, _ types: TypeSet, tell: [String] = [], env: [String: String] = Env.current, facts: ((JSON) throws -> JSON)? = nil) throws -> JSON? {
-    let event = try JSON.parse(input)
+  public static func answer(_ event: JSON, _ limits: JSON, _ types: TypeSet, tell: [String] = [], env: [String: String] = Env.current, facts: ((JSON) throws -> JSON)? = nil) throws -> JSON? {
     guard let command = event["tool_input"]["command"].asString else { return context(tell) }
     let isHeadroom = callsHeadroom(command)
     let run = isHeadroom ? headroomRunOf(command, types) : nil
     if isHeadroom && facts == nil { hint(event, Hints.headroomRunKey(command), env) }
     if let run, let m = missingEnv(command, run) {
       let reason = "Headroom: name the variables set in front of this run, so its times are kept apart from other settings. Run exactly this instead: \(m.fixed)"
-      return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
+      return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(([reason] + tell).joined(separator: "\n"))]]
     }
     guard let hit = run ?? (isHeadroom ? nil : Types.locate(command, types)) else { return context(tell) }
     let timeout = timeoutOf(event, env)

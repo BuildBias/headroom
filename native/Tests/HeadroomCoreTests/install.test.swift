@@ -90,11 +90,13 @@ fileprivate func spawn(_ exe: String, _ args: [String], env: [String: String], i
     #expect(start.status == 0)
     #expect(start.stdout.contains("note from another agent"))
     #expect(start.stdout.contains("node \"\(ROOT)/headroom.mjs\" run -- <command>"))
+    let native = clean(["HOME": home, "HEADROOM_NODE": "", "HEADROOM_BIN": binary])
+    #expect(try spawn("/bin/sh", [ROOT + "/hooks/session-start.sh"], env: native).stdout.contains("note from another agent"))
     let input = (["session_id": .string(SID), "hook_event_name": "PreToolUse", "tool_input": ["command": "ls", "description": "list"], "tool_use_id": "toolu_1"] as JSON).stringify()
-    #expect(try spawn("/bin/sh", [ROOT + "/hooks/pretool.sh"], env: clean(["HOME": home]), input: input).status == 0)
+    #expect(try spawn("/bin/sh", [ROOT + "/hooks/pretool.sh"], env: native, input: input).status == 0)
     #expect(list(state + "/now") == [SID])
     let ev = (["session_id": .string(SID), "hook_event_name": "PostToolUse", "tool_use_id": "toolu_1"] as JSON).stringify()
-    #expect(try spawn("/bin/bash", [ROOT + "/hooks/event.sh"], env: clean(["HOME": home]), input: ev).status == 0)
+    #expect(try spawn("/bin/bash", [ROOT + "/hooks/event.sh"], env: native, input: ev).status == 0)
     #expect(list(state + "/events") == [SID])
   }
 
@@ -111,10 +113,12 @@ fileprivate func spawn(_ exe: String, _ args: [String], env: [String: String], i
       #expect(m != nil, "\(c)")
       if let m { #expect(FileManager.default.fileExists(atPath: ROOT + "/" + m[1]!), "\(m[1]!)") }
     }
-    let script = try String(contentsOfFile: ROOT + "/hooks/event.sh", encoding: .utf8)
-    let accepted = re("^\\s*(PostToolUse\\|[\\w|]+)\\) ev=", "m").exec(script)?[1]?.components(separatedBy: "|") ?? []
+    let state = try tmp()
+    defer { try? FileManager.default.removeItem(atPath: state) }
     for (event, groups) in file["hooks"].entries where groups[0]["hooks"][0]["command"].jsText.contains("event.sh") {
-      #expect(accepted.contains(event), "\(event)")
+      let input = (["session_id": .string(SID), "hook_event_name": .string(event)] as JSON).stringify()
+      _ = try spawn("/bin/bash", [ROOT + "/hooks/event.sh"], env: clean(["HEADROOM_STATE": state, "HEADROOM_NODE": "", "HEADROOM_BIN": binary]), input: input)
+      #expect(Sessions.parseEvents(readText(state + "/events/" + SID)).last?["event"].asString == event)
     }
     let p = try JSON.parse(try String(contentsOfFile: ROOT + "/.claude-plugin/plugin.json", encoding: .utf8))
     let market = try JSON.parse(try String(contentsOfFile: ROOT + "/.claude-plugin/marketplace.json", encoding: .utf8))

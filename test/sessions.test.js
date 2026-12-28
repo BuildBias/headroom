@@ -11,6 +11,7 @@ import { facts, loadSessions, parseEvents, parseSession, pruneSessions, sessionF
 import { recentFn, recentOf, recordPeaks } from '../lib/recent.mjs'
 import { open, record } from '../lib/store.mjs'
 import { RECENT } from '../lib/limits.mjs'
+import { BIN } from './bin.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PRETOOL = path.join(ROOT, 'hooks/pretool.sh')
@@ -26,8 +27,8 @@ const fresh = name => {
   mkdirSync(p, { recursive: true })
   return p
 }
-const run = (script, input, state, extra = {}) => spawnSync('/bin/sh', ['-c', `bash "${script}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node', ...extra } })
-const pre = (input, state) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node' } })
+const run = (script, input, state, extra = {}) => spawnSync('/bin/sh', ['-c', `bash "${script}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '', HEADROOM_BIN: BIN, ...extra } })
+const pre = (input, state) => spawnSync('/bin/sh', [PRETOOL], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '', HEADROOM_BIN: BIN } })
 const common = (more = {}) => ({ session_id: SID, transcript_path: `/x/p/${SID}.jsonl`, cwd: '/Users/me/Code/shop', permission_mode: 'default', ...more })
 
 test('pretool.sh records tool_use_id, agent and background on the same line, and the session file once', () => {
@@ -87,7 +88,7 @@ test('event.sh copes with a 5 MB input whose ids sit at either end in under 1 s 
   const times = []
   for (const input of [tail, head]) {
     const tf = path.join(state, `time-${times.length}`)
-    const r = spawnSync('/bin/sh', ['-c', `/usr/bin/time -p -o "${tf}" bash "${EVENT}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '/nonexistent/node' } })
+    const r = spawnSync('/bin/sh', ['-c', `/usr/bin/time -p -o "${tf}" bash "${EVENT}"`], { timeout: 120000, input, encoding: 'utf8', env: { ...process.env, HEADROOM_STATE: state, HEADROOM_NODE: '', HEADROOM_BIN: BIN } })
     const cpu = readFileSync(tf, 'utf8').split('\n').map(l => l.split(' ')).filter(p => p[0] === 'user' || p[0] === 'sys').map(p => +p[1])
     assert.equal(cpu.length, 2)
     times.push((cpu[0] + cpu[1]) * 1000)

@@ -6,9 +6,9 @@ public final class CLI {
   public let flags: [String]
   public let json: Bool
   public let here: String
-  public let limits: JSON
-  public var types: TypeSet
-  public var typesError: Error?
+  public private(set) lazy var limits = Limits.loadLimits()
+  private lazy var built = Result { try Types.buildTypes(limits["types"]) }
+  public var types: TypeSet { (try? built.get()) ?? Types.defaultTypes }
   public var exitCode: Int32 = 0
 
   public init(_ argv: [String]) {
@@ -16,13 +16,11 @@ public final class CLI {
     flags = Array(argv.dropFirst())
     json = flags.contains("--json")
     here = basename(FileManager.default.currentDirectoryPath)
-    limits = Limits.loadLimits()
-    do {
-      types = try Types.buildTypes(limits["types"])
-    } catch {
-      typesError = JSONError(message: "headroom.config.json types are broken: \(error)")
-      types = Types.defaultTypes
-    }
+  }
+
+  public var typesError: Error? {
+    guard case .failure(let e) = built else { return nil }
+    return JSONError(message: "headroom.config.json types are broken: \(e)")
   }
 
   public func out(_ s: String) { print(s) }

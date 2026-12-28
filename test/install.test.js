@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HOOKS, PLUGIN_HOOKS, hookConfig, mergeHooks } from '../lib/hook.mjs'
+import { BIN } from './bin.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HEADROOM = path.join(ROOT, 'headroom.mjs')
@@ -61,11 +62,12 @@ test('hook scripts default to the Application Support state folder', () => {
   assert.equal(start.status, 0)
   assert.match(start.stdout, /note from another agent/)
   assert.ok(start.stdout.includes(`node "${HEADROOM}" run -- <command>`))
+  const native = clean({ HOME: home, HEADROOM_NODE: '', HEADROOM_BIN: BIN })
   const input = JSON.stringify({ session_id: SID, hook_event_name: 'PreToolUse', tool_input: { command: 'ls', description: 'list' }, tool_use_id: 'toolu_1' })
-  assert.equal(spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
+  assert.equal(spawnSync('sh', [path.join(ROOT, 'hooks/pretool.sh')], { timeout: 120000, input, encoding: 'utf8', env: native }).status, 0)
   assert.deepEqual(readdirSync(path.join(state, 'now')), [SID])
   const ev = JSON.stringify({ session_id: SID, hook_event_name: 'PostToolUse', tool_use_id: 'toolu_1' })
-  assert.equal(spawnSync('bash', [path.join(ROOT, 'hooks/event.sh')], { timeout: 120000, input: ev, encoding: 'utf8', env: clean({ HOME: home }) }).status, 0)
+  assert.equal(spawnSync('bash', [path.join(ROOT, 'hooks/event.sh')], { timeout: 120000, input: ev, encoding: 'utf8', env: native }).status, 0)
   assert.deepEqual(readdirSync(path.join(state, 'events')), [SID])
 })
 
@@ -79,9 +81,12 @@ test('hooks/hooks.json is the Claude Code hook config, every command points at a
     assert.ok(m, c)
     assert.ok(existsSync(path.join(ROOT, m[1])), m[1])
   }
-  const accepted = readFileSync(path.join(ROOT, 'hooks/event.sh'), 'utf8').match(/^\s*(PostToolUse\|[\w|]+)\) ev=/m)[1].split('|')
+  const state = fresh('every-event')
   for (const [event, groups] of Object.entries(file.hooks)) {
-    if (groups[0].hooks[0].command.includes('event.sh')) assert.ok(accepted.includes(event), event)
+    if (!groups[0].hooks[0].command.includes('event.sh')) continue
+    const input = JSON.stringify({ session_id: SID, hook_event_name: event })
+    spawnSync('bash', [path.join(ROOT, 'hooks/event.sh')], { timeout: 120000, input, env: clean({ HEADROOM_STATE: state, HEADROOM_NODE: '', HEADROOM_BIN: BIN }) })
+    assert.match(readFileSync(path.join(state, 'events', SID), 'utf8').trim().split('\n').at(-1), new RegExp(` ${event}\t:`))
   }
   const plugin = JSON.parse(readFileSync(path.join(ROOT, '.claude-plugin/plugin.json'), 'utf8'))
   const market = JSON.parse(readFileSync(path.join(ROOT, '.claude-plugin/marketplace.json'), 'utf8'))

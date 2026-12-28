@@ -172,4 +172,112 @@ import HeadroomCore
     #expect(nowMs() - t >= 4000 && nowMs() - t < 30000)
     #expect(!fileExists(r.state + "/tell/s-8.wait"))
   }
+
+  static let STOP: JSON = ["session_id": "s-7", "hook_event_name": "Stop"]
+
+  static func waiting(_ r: HeadroomTests.RunEnv, _ after: @escaping () throws -> Void) throws -> (out: HeadroomTests.Out, ms: Double) {
+    let t = nowMs()
+    DispatchQueue.global().async {
+      let until = nowMs() + 20000
+      while !fileExists(r.state + "/tell/s-7.wait") && nowMs() < until { usleep(5000) }
+      usleep(300_000)
+      try? after()
+    }
+    return (try hook(r, "tell.sh", STOP, shell: "/bin/bash", args: ["600"]), nowMs() - t)
+  }
+
+  static func sleeper(_ r: HeadroomTests.RunEnv, _ name: String) throws -> Process {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    p.arguments = ["60"]
+    try p.run()
+    try mkdirp(r.state + "/owned")
+    try writeText(r.state + "/owned/" + name, "\(p.processIdentifier) \(jsNumber((Native.startTime(p.processIdentifier)! / 1000).rounded(.down)))\n")
+    return p
+  }
+
+  @Test("Stop waiter: a line written into a mailbox that is already there and empty wakes it") func stopAppended() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    try mkdirp(r.state + "/tell")
+    try Self.liveMark(r, "s-7.1")
+    try writeText(r.state + "/tell/s-7", "")
+    let w = try Self.waiting(r) {
+      let h = FileHandle(forWritingAtPath: r.state + "/tell/s-7")!
+      h.write(Data("headroom: a\nnot ours\nheadroom: \"b\"\nheadroom: c\n".utf8))
+      try h.close()
+    }
+    #expect(w.out.code == 2 && w.out.stderr == "headroom: a\nheadroom: c\n" && w.ms < 15000)
+  }
+
+  @Test("Stop waiter: ends when its last job's process ends, and hands over what was written just before or after") func stopJobEnds() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    var p = try Self.sleeper(r, "s-7.1")
+    var w = try Self.waiting(r) { p.terminate() }
+    #expect(w.out.code == 0 && w.out.stderr == "" && w.ms < 15000)
+    #expect(!fileExists(r.state + "/tell/s-7.wait"))
+    p = try Self.sleeper(r, "s-7.2")
+    w = try Self.waiting(r) {
+      p.terminate()
+      usleep(700_000)
+      try writeText(r.state + "/tell/s-7", "headroom: lost\n")
+    }
+    #expect(w.out.code == 2 && w.out.stderr == "headroom: lost\n")
+  }
+
+  @Test("Stop waiter: gives way to whoever holds the mark, takes a dead one's place, and ends with its agent") func stopMark() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    try mkdirp(r.state + "/tell")
+    try Self.liveMark(r, "s-7.1")
+    let mark = r.state + "/tell/s-7.wait"
+    let old = Process()
+    old.executableURL = URL(fileURLWithPath: "/bin/bash")
+    old.arguments = ["-c", "sleep 30; :", "/x/hooks/tell.sh", "600"]
+    try old.run()
+    try writeText(mark, "\(old.processIdentifier)\n")
+    let t = nowMs()
+    #expect(try Self.hook(r, "tell.sh", Self.STOP, shell: "/bin/bash", args: ["600"]).code == 0)
+    #expect(nowMs() - t < 5000 && readText(mark) == "\(old.processIdentifier)\n")
+    old.terminate()
+    old.waitUntilExit()
+    let w = try Self.waiting(r) { try writeText(mark, "1\n") }
+    #expect(w.out.code == 0 && w.ms < 15000 && readText(mark) == "1\n")
+    unlink(mark)
+    let script = "printf '%s' '\(Self.STOP.stringify())' | /bin/bash '\(Self.ROOT)/hooks/tell.sh' 600; :"
+    let agent = Process()
+    agent.executableURL = URL(fileURLWithPath: "/bin/sh")
+    agent.arguments = ["-c", script]
+    agent.environment = ProcessInfo.processInfo.environment.merging(r.env) { $1 }.merging(["HEADROOM_BIN": HeadroomTests.binary]) { $1 }
+    try agent.run()
+    let until = nowMs() + 10000
+    while !fileExists(mark) && nowMs() < until { usleep(5000) }
+    #expect(fileExists(mark))
+    kill(agent.processIdentifier, SIGKILL)
+    while fileExists(mark) && nowMs() < until { usleep(5000) }
+    #expect(!fileExists(mark))
+  }
+
+  @Test("PreToolUse: lines told together with a deny are all in it, also when only a variable's name is missing") func toldWithDeny() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    try mkdirp(r.state + "/tell")
+    for c in ["cargo build", "A=1 \"/x/bin/headroom\" run -- cargo build"] {
+      try writeText(r.state + "/tell/s-1", "headroom: your build in a/b finished: 100%\n")
+      let out = try JSON.parse(try Self.hook(r, "pretool.sh", ["session_id": "s-1", "hook_event_name": "PreToolUse", "cwd": .string(r.dir), "tool_name": "Bash", "tool_input": ["command": .string(c)]]).stdout)["hookSpecificOutput"]
+      #expect(out["permissionDecision"] == "deny" && out["permissionDecisionReason"].jsText.contains("\nheadroom: your build in a/b finished: 100%"), "\(c)")
+    }
+  }
+
+  @Test("hook without a door answers PreToolUse only: no records, no mailbox") func bareHook() throws {
+    let r = try Self.setup()
+    defer { try? FileManager.default.removeItem(atPath: r.dir) }
+    try mkdirp(r.state + "/tell")
+    try writeText(r.state + "/tell/s-1", "headroom: kept\n")
+    let input: JSON = ["session_id": "s-1", "hook_event_name": "PreToolUse", "cwd": .string(r.dir), "tool_name": "Bash", "tool_input": ["command": "ls"]]
+    #expect(try HeadroomTests.exec(["hook"], r.env, r.dir, input.stringify()).stdout == "")
+    #expect(try Self.context(try HeadroomTests.exec(["hook"], r.env.merging(["HEADROOM_TELL": "headroom: a\\nheadroom: b"]) { $1 }, r.dir, input.stringify()).stdout) == "headroom: a\nheadroom: b")
+    #expect(!fileExists(r.state + "/now") && readText(r.state + "/tell/s-1") == "headroom: kept\n")
+  }
 }

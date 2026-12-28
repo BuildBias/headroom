@@ -2,14 +2,20 @@ import Darwin
 import Foundation
 
 public enum Shell {
-  static let CLASSES: [Set<UInt8>] = [
+  static let CLASSES = [
     "acegikmoqsuwy02468BDFHJLNPRTVXZ", "bcfgjknorsvwz034789ADEHILMPQTUXY", "defglmnotuvw12349ABEFGHNOPQVWXY",
     "hijklmnoxyz01234CDEFGHIJTUVWXYZ", "pqrstuvwxyz01234KLMNOPQRSTUVWXYZ", "56789ABCDEFGHIJKLMNOPQRSTUVWXYZ-",
-  ].map { Set($0.utf8) }
+  ]
+
+  static let MEMBER: [UInt8] = CLASSES.enumerated().reduce(into: Array(repeating: 0, count: 256)) { out, c in for b in c.element.utf8 { out[Int(b)] |= 1 << UInt8(c.offset) } }
 
   public static func print(_ command: String) -> String {
-    let bytes = Array(JSON.string(command).stringify().utf8.dropFirst().dropLast())
-    return ([bytes.count] + CLASSES.map { set in bytes.reduce(1) { $0 + (set.contains($1) ? 1 : 0) } }).map(String.init).joined(separator: ".")
+    var kinds = [Int](repeating: 0, count: 1 << CLASSES.count), size = -2
+    for b in jsonQuote(command).utf8 {
+      kinds[Int(MEMBER[Int(b)])] += 1
+      size += 1
+    }
+    return ([size] + CLASSES.indices.map { c in kinds.indices.reduce(1) { $0 + ($1 >> c & 1) * kinds[$1] } }).map(String.init).joined(separator: ".")
   }
 
   public static func argv(_ pid: Double) -> [String]? {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { open } from '../lib/store.mjs'
 import { treeUsage, parseTime, span } from '../lib/run.mjs'
 import { HOOK_KEYWORDS } from '../lib/hook.mjs'
+import { BIN } from './bin.mjs'
 import { PREFIX_CASES, SEED_CASES } from './cases.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -260,7 +261,7 @@ test('task names: a failed hint write leaves the hook answer unchanged', () => {
   }
 })
 
-test('pretool.sh wakes Node for a headroom.mjs run line only when it carries a description and no --label', () => {
+test('pretool.sh without the program wakes Node for a headroom.mjs run line', () => {
   const marker = path.join(dir, 'marker-run'), fake = path.join(dir, 'fake-node-run.sh')
   writeFileSync(fake, `#!/bin/sh\necho x >> "${marker}"\n`)
   chmodSync(fake, 0o755)
@@ -270,8 +271,7 @@ test('pretool.sh wakes Node for a headroom.mjs run line only when it carries a d
     return existsSync(marker)
   }
   assert.equal(reached(NAMED('node headroom.mjs run -- npm test', 'Run the tests', 's')), true)
-  assert.equal(reached(HOOK('node headroom.mjs run -- npm test')), false)
-  assert.equal(reached(NAMED('node headroom.mjs run --label t -- npm test', 'Run the tests', 's')), false)
+  assert.equal(reached(NAMED('node headroom.mjs run -- make', 'Build', 's')), true)
   assert.equal(reached(NAMED('node headroom.mjs board', 'Show the board', 's')), false)
   assert.equal(reached(NAMED('ls -la', 'List files', 's')), false)
 })
@@ -289,15 +289,15 @@ test('pretool.sh is silent for ordinary commands and passes heavy ones on', () =
   assert.deepEqual([broken.status, broken.stdout], [0, ''])
 })
 
-test('session-start.sh prints a few lines and the last verdict', () => {
-  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env })
+for (const [how, by] of Object.entries({ 'the program': { HEADROOM_NODE: '', HEADROOM_BIN: BIN }, 'the program missing': { HEADROOM_NODE: process.execPath } })) test(`session-start.sh prints a few lines and the last verdict, ${how}`, () => {
+  const r = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, ...by } })
   assert.equal(r.status, 0)
   const lines = r.stdout.trim().split('\n')
   assert.ok(lines.length <= 7)
   assert.ok(lines.includes('Headroom never stops or kills your commands; if your own command timeout hits, the run is stopped with it and recorded (headroom last).'))
   assert.match(lines.at(-2), /^Last reading: \S+ go$/)
   assert.match(lines.at(-1), /^Warn other agents about a broken folder or a long job: /)
-  const none = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, HEADROOM_STATE: path.join(dir, 'missing') } })
+  const none = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, ...by, HEADROOM_STATE: path.join(dir, 'missing') } })
   assert.equal(none.status, 0)
   assert.doesNotMatch(none.stdout, /Last reading/)
 })
@@ -325,7 +325,7 @@ test('pretool.sh starts Node for every command a type can match, and not for ord
   }
   for (const cmds of Object.values(SEED_CASES)) for (const c of cmds) assert.ok(reached(c), c)
   for (const [c] of PREFIX_CASES) assert.ok(reached(c), c)
-  for (const c of ['cat test/a.test.js', "git commit -m 'fix test'", 'ls test/', 'brew install x', 'node headroom.mjs run -- npm test']) assert.equal(reached(c), false, c)
+  for (const c of ['cat test/a.test.js', "git commit -m 'fix test'", 'ls test/', 'brew install x']) assert.equal(reached(c), false, c)
   const line = readFileSync(PRETOOL, 'utf8').split('\n').find(l => l.includes('cargo'))
   assert.deepEqual(line.trim().replace(/\) ;;$/, '').split('|').map(p => p.replace(/^\*"?|"?\*$/g, '')), HOOK_KEYWORDS)
 })

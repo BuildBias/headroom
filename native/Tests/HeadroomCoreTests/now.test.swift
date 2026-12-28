@@ -38,7 +38,8 @@ fileprivate func hook(_ input: String, _ state: String, _ extra: [String: String
   p.arguments = [PRETOOL]
   var env = ProcessInfo.processInfo.environment
   env["HEADROOM_STATE"] = state
-  env["HEADROOM_NODE"] = "/nonexistent/node"
+  env["HEADROOM_NODE"] = ""
+  env["HEADROOM_BIN"] = builtBinary
   for (k, v) in extra { env[k] = v }
   p.environment = env
   let io = NSTemporaryDirectory() + "headroom-io-" + UUID().uuidString
@@ -155,7 +156,7 @@ fileprivate func ok(_ r: ShOut) -> Bool { r.status == 0 && r.stdout == "" && r.s
       "not json \"session_id\":\"", "{\"session_id\":\"abc\",\"tool_input\":{\"description\":\"unterminated",
     ]
     for input in inputs { #expect(ok(try hook(input, state)), "\(input.jsSlice(0, 40))") }
-    #expect(ls(state + "/now") == ["abc"])
+    #expect(ls(state + "/now") == [])
     let ro = try fresh(dir, "ro")
     chmod(ro, 0o555)
     defer { chmod(ro, 0o755) }
