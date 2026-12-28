@@ -13,8 +13,9 @@ APP=build/Headroom.app
 rm -rf "$APP" build/arch build/src
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/bin" build/arch build/src
 cp HeadroomBar.swift build/src/main.swift
+core=$root/native/Sources/HeadroomCore
 for arch in arm64 x86_64; do
-  swiftc -O -target "$arch-apple-macos14.0" -o "build/arch/Headroom-$arch" build/src/main.swift "$root/native/Sources/HeadroomCore/Update/Update.swift" \
+  swiftc -O -target "$arch-apple-macos14.0" -o "build/arch/Headroom-$arch" build/src/main.swift Feed.swift Page.swift "$core/Update/Update.swift" "$core/OS/AppIcon.swift" \
     -framework AppKit -framework WebKit -framework ServiceManagement -framework Security -framework IOKit
 done
 rm -rf build/src
@@ -26,6 +27,7 @@ plutil -replace CFBundleVersion -string "$version" "$APP/Contents/Info.plist"
 cp "$cli" "$APP/Contents/Helpers/headroom"
 chmod 755 "$APP/Contents/Helpers/headroom"
 cp -R "$root/hooks" "$APP/Contents/Resources/hooks"
+cp "$root/lib/view.html" "$APP/Contents/Resources/view.html"
 cp "$root/install.sh" "$APP/Contents/Resources/install.sh"
 ln -s ../../Helpers/headroom "$APP/Contents/Resources/bin/headroom"
 codesign --force -s - -i com.buildbias.headroom.cli "$APP/Contents/Helpers/headroom"

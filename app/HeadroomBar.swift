@@ -19,29 +19,6 @@ func findHeadroomDir() -> String {
   return Bundle.main.bundleURL.deletingLastPathComponent().path
 }
 
-func findNode() -> String? {
-  let fm = FileManager.default
-  if let env = ProcessInfo.processInfo.environment["HEADROOM_NODE"], fm.isExecutableFile(atPath: env) { return env }
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
-  p.arguments = ["-lc", "command -v node"]
-  let out = Pipe()
-  p.standardOutput = out
-  p.standardError = FileHandle.nullDevice
-  p.standardInput = FileHandle.nullDevice
-  if (try? p.run()) != nil {
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    let found = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-    if p.terminationStatus == 0, found.hasPrefix("/"), fm.isExecutableFile(atPath: found) { return found }
-  }
-  let nvm = "\(fm.homeDirectoryForCurrentUser.path)/.nvm/versions/node"
-  let versions = ((try? fm.contentsOfDirectory(atPath: nvm)) ?? [])
-    .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-    .map { "\(nvm)/\($0)/bin/node" }
-  return (["/opt/homebrew/bin/node", "/usr/local/bin/node"] + versions).first { fm.isExecutableFile(atPath: $0) }
-}
-
 func pluginDirs() -> [String] {
   let fm = FileManager.default
   let env = ProcessInfo.processInfo.environment
@@ -809,18 +786,17 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var item: NSStatusItem!
   var panel: NSPanel!
   var web: WKWebView!
-  var server: Process?
-  var base: URL?
-  var quitting = false
-  var loaded = false
+  lazy var feed = Feed(program: findBinary, heard: { [weak self] in self?.heard($0, $1, $2) }, lost: { [weak self] in self?.lost() })
+  lazy var page = Page(ask: { [weak self] in self?.feed.ask($0, $1) })
+  var viewer: Process?
+  var viewed: URL?
+  var watchesPanel = false
+  var pageDrawn = false
   var pinned = false
   var animating = false
   var hoverTimer: Timer?
   var outsideSince: Date?
   var monitors: [Any] = []
-  var pollTimer: Timer?
-  var pollSeconds: Double = 5
-  var wakeSource: DispatchSourceFileSystemObject?
   let updateTeam = Update.runningTeam()
   lazy var updateFeedURL = updateFeed(team: updateTeam)
   var updateLatest: String?
@@ -859,9 +835,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     redraw()
     openAtLoginOnce()
     makePanel()
-    startServer()
-    watchWake()
-    every(pollSeconds)
+    web.load(URLRequest(url: Page.HOME))
+    watch()
+    feed.start()
     startUpdates()
     if updateTeam == nil, let i = CommandLine.arguments.firstIndex(of: "--panel-test"), CommandLine.arguments.count > i + 2,
        let secs = Double(CommandLine.arguments[i + 1]) { panelTest(secs, CommandLine.arguments[i + 2]) }
@@ -880,17 +856,19 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     pinned = true
     let real = CommandLine.arguments.contains("--real-pointer")
     pointerTest = !real
-    open(instant: true)
     var samples: [[String: Any]] = []
-    let t0 = Date()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-      guard let self else { return }
-      self.web.evaluateJavaScript("(()=>{const t=document.getElementById('top');scrollTo(0,t.getBoundingClientRect().top+scrollY+40);return scrollY})()", completionHandler: nil)
+    var t0 = Date()
+    DispatchQueue.main.asyncAfter(deadline: .now() + UserDefaults.standard.double(forKey: "panelTestAfter")) { [weak self] in
+      t0 = Date()
+      self?.open(instant: true)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+        self?.web.evaluateJavaScript("(()=>{const t=document.getElementById('top');scrollTo(0,t.getBoundingClientRect().top+scrollY+40);return scrollY})()", completionHandler: nil)
+      }
       Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
         guard let self else { t.invalidate(); return }
         let f = self.panel.frame
         if real { self.pointer() } else { self.pointer(true) }
-        let js = "JSON.stringify({y:Math.round(scrollY),h:innerHeight,inside:typeof pointerIn==='undefined'?null:pointerIn,r:[...document.querySelectorAll('main [data-key]')].filter(n=>!n.closest('[data-gone]')).map(n=>[n.dataset.key,Math.round(n.getBoundingClientRect().top)])})"
+        let js = "JSON.stringify({y:Math.round(scrollY),h:innerHeight,off:document.body.classList.contains('off'),inside:typeof pointerIn==='undefined'?null:pointerIn,r:[...document.querySelectorAll('main [data-key]')].filter(n=>!n.closest('[data-gone]')).map(n=>[n.dataset.key,Math.round(n.getBoundingClientRect().top)])})"
         let at = Date().timeIntervalSince(t0)
         self.web.evaluateJavaScript(js) { v, _ in if let s = v as? String { samples.append(["t": at, "frameY": f.minY, "frameH": f.height, "page": s]) } }
         if at > secs + 8 {
@@ -903,8 +881,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func applicationWillTerminate(_ note: Notification) {
-    quitting = true
-    server?.terminate()
+    viewer?.terminate()
   }
 
   func makePanel() {
@@ -924,6 +901,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     panel.acceptsMouseMovedEvents = true
     panel.delegate = self
     let config = WKWebViewConfiguration()
+    config.setURLSchemeHandler(page, forURLScheme: Page.SCHEME)
+    config.userContentController.addUserScript(WKUserScript(source: "window.headroomPushed=true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     config.userContentController.addUserScript(WKUserScript(source: HeadroomBar.iconScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     config.userContentController.add(self, name: "headroom")
     config.userContentController.addUserScript(WKUserScript(source: "window.headroomShowSystem=\(UserDefaults.standard.bool(forKey: "showSystem"));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -1057,11 +1036,11 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     hideTip()
     web?.evaluateJavaScript("window.headroomOpen && window.headroomOpen(false)", completionHandler: nil)
     pointerInside = false
-    if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); then?(); return }
+    if instant || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.orderOut(nil); watch(); then?(); return }
     closing = true
     reveal(false, duration: 0.22) { [weak self] in
       guard let self else { return }
-      if self.closing { self.panel.orderOut(nil) }
+      if self.closing { self.panel.orderOut(nil); self.watch() }
       self.closing = false
       then?()
     }
@@ -1070,8 +1049,8 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   func hideTip() { web?.evaluateJavaScript("window.headroomHideTip && window.headroomHideTip()", completionHandler: nil) }
   func open(instant: Bool = false) {
     if closing { closing = false }
-    if !loaded, let u = base { web.load(URLRequest(url: u)); loaded = true }
     let opening = !panel.isVisible
+    watch(true)
     if opening { fit(); place(); hideTip(); web.evaluateJavaScript("window.headroomOpen && window.headroomOpen(true); window.scrollTo(0,0)", completionHandler: nil) }
     panel.alphaValue = 1
     panel.orderFrontRegardless()
@@ -1182,15 +1161,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     m.addItem(margin)
     let welcome = NSMenuItem(title: "Welcome", action: #selector(replayWelcome), keyEquivalent: "")
     welcome.target = self
-    welcome.isEnabled = base != nil
     m.addItem(welcome)
     let legend = NSMenuItem(title: "Icon Legend", action: #selector(showLegend), keyEquivalent: "")
     legend.target = self
-    legend.isEnabled = base != nil
     m.addItem(legend)
     let browser = NSMenuItem(title: "Open in Browser", action: #selector(openBrowser), keyEquivalent: "")
     browser.target = self
-    browser.isEnabled = base != nil
     m.addItem(browser)
     if updatesOn {
       let auto = NSMenuItem(title: "Check for Updates Automatically", action: #selector(toggleAutoUpdate), keyEquivalent: "")
@@ -1430,6 +1406,12 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageReady = false }
 
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    pageDrawn = false
+    web.load(URLRequest(url: Page.HOME))
+    watch()
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     pageReady = true
     pushUpdate()
@@ -1460,7 +1442,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     hoverTimer?.invalidate()
     overSince = nil
     closing = false
-    if panel.isVisible { hideTip(); panel.orderOut(nil) }
+    if panel.isVisible { hideTip(); panel.orderOut(nil); watch() }
     setHeight(tallest)
     place()
     let arrowX = welcomeArrow()
@@ -1514,7 +1496,23 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if pageReady { playTour() } else { tourPending = true }
   }
 
-  @objc func openBrowser() { if let u = base { NSWorkspace.shared.open(u) } }
+  @objc func openBrowser() {
+    if viewer?.isRunning == true { if let viewed { NSWorkspace.shared.open(viewed) }; return }
+    guard let bin = findBinary() else { NSSound.beep(); return }
+    viewed = nil
+    let p = Process(), out = Pipe()
+    p.executableURL = URL(fileURLWithPath: bin)
+    p.arguments = ["view", "--port", "0"]
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    out.fileHandleForReading.readabilityHandler = { [weak self] h in
+      let text = String(decoding: h.availableData, as: UTF8.self)
+      if text.isEmpty { h.readabilityHandler = nil }
+      guard let u = text.split(separator: "\n").first(where: { $0.hasPrefix("http") }).flatMap({ URL(string: String($0)) }) else { return }
+      DispatchQueue.main.async { self?.viewed = u; NSWorkspace.shared.open(u) }
+    }
+    do { try p.run(); viewer = p } catch { NSSound.beep() }
+  }
 
   var progress: NSPanel?
 
@@ -1556,12 +1554,10 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let fm = FileManager.default
     let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/headroom").path
     guard let bin = fm.isExecutableFile(atPath: bundled) ? bundled : findBinary() else { NSSound.beep(); return }
-    quitting = true
-    server?.terminate()
+    feed.stop()
+    viewer?.terminate()
     pinned = false
     panel.orderOut(nil)
-    web.loadHTMLString("", baseURL: nil)
-    loaded = false
     let label = showProgress()
     let home = fm.homeDirectoryForCurrentUser.path
     let p = Process()
@@ -1606,8 +1602,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       a.informativeText = (lines.filter { $0.hasPrefix("failed") }.suffix(5) + (lines.contains { $0.hasPrefix("failed") } ? [] : lines.suffix(3))).joined(separator: "\n")
       NSApp.activate(ignoringOtherApps: true)
       a.runModal()
-      quitting = false
-      startServer()
+      feed.start()
       return
     }
     try? SMAppService.mainApp.unregister()
@@ -1633,97 +1628,37 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     exit(0)
   }
 
-  func startServer() {
-    headroomDir = findHeadroomDir()
-    let p = Process()
-    if let bin = findBinary() { p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["view", "--port", "0"] }
-    else if let node = findNode() { p.executableURL = URL(fileURLWithPath: node); p.arguments = ["\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
-    else { p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = ["node", "\(headroomDir)/headroom.mjs", "view", "--port", "0"] }
-    p.currentDirectoryURL = URL(fileURLWithPath: headroomDir)
-    let out = Pipe()
-    p.standardOutput = out
-    p.standardError = FileHandle.nullDevice
-    out.fileHandleForReading.readabilityHandler = { [weak self] h in
-      let data = h.availableData
-      guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-      for line in text.split(separator: "\n") where line.hasPrefix("http") {
-        DispatchQueue.main.async {
-          guard let self, let u = URL(string: String(line)) else { return }
-          self.base = u
-          self.web.load(URLRequest(url: u))
-          self.loaded = true
-          self.poll()
-        }
-      }
-    }
-    p.terminationHandler = { [weak self] _ in
-      DispatchQueue.main.async {
-        guard let self, !self.quitting else { return }
-        self.base = nil
-        self.show(BarState())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.startServer() }
-      }
-    }
-    do { try p.run(); server = p } catch {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.startServer() }
-    }
+  func watch(_ opening: Bool = false) {
+    let whole = opening || panel.isVisible || !pageDrawn
+    if whole == watchesPanel { return }
+    watchesPanel = whole
+    if whole { page.forget() }
+    feed.watch(panel: whole)
   }
 
-  func every(_ s: Double) {
-    pollSeconds = s
-    pollTimer?.invalidate()
-    let t = Timer(timeInterval: s, repeats: true) { [weak self] _ in self?.poll() }
-    t.tolerance = s / 10
-    RunLoop.main.add(t, forMode: .common)
-    pollTimer = t
-  }
-
-  func watchWake() {
-    wakeSource?.cancel()
-    wakeSource = nil
-    let env = ProcessInfo.processInfo.environment
-    let dir = env["HEADROOM_STATE"].flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Headroom").path
-    let file = "\(dir)/wake"
-    let made = Darwin.open(file, O_WRONLY | O_CREAT, 0o644)
-    if made >= 0 { Darwin.close(made) }
-    let fd = Darwin.open(file, O_EVTONLY)
-    guard fd >= 0 else { DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.watchWake() }; return }
-    let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .attrib, .extend, .delete, .rename], queue: .main)
-    s.setEventHandler { [weak self, unowned s] in
-      guard let self else { return }
-      if !s.data.isDisjoint(with: [.delete, .rename]) { self.watchWake() }
-      self.poll()
+  func heard(_ raw: Data, _ isPanel: Bool, _ s: [String: Any]) {
+    let jobs = ((s["headroom"] as? [String: Any])?["running"] as? [Any])?.count ?? 0
+    let working = ((s["agents"] as? [[String: Any]]) ?? []).contains { a in
+      a["ended"] as? Bool != true && a["idle"] as? Bool == false && (a["waiting"] == nil || a["waiting"] is NSNull)
     }
-    s.setCancelHandler { Darwin.close(fd) }
-    s.resume()
-    wakeSource = s
+    let was = jobsRunning
+    jobsRunning = jobs
+    keepAwake(jobs > 0 || working)
+    if updatePending && jobs == 0 { installUpdate() } else if (was > 0) != (jobs > 0) { pushUpdate() }
+    show(BarState.parse(s))
+    if isPanel {
+      if page.take(raw) { pageDrawn = true; watch() } else if panel.isVisible { pushPage() }
+    }
+    if !stateSeen { stateSeen = true; if pageReady && welcomePending { playWelcome() } }
   }
 
-  func poll() {
-    guard let b = base, let u = URL(string: "api/state", relativeTo: b) else { return }
-    var req = URLRequest(url: u)
-    req.cachePolicy = .reloadIgnoringLocalCacheData
-    req.timeoutInterval = 10
-    URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-      guard let data, let s = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-      let parsed = BarState.parse(s)
-      let jobs = ((s["headroom"] as? [String: Any])?["running"] as? [Any])?.count ?? 0
-      let working = ((s["agents"] as? [[String: Any]]) ?? []).contains { a in
-        a["ended"] as? Bool != true && a["idle"] as? Bool == false && (a["waiting"] == nil || a["waiting"] is NSNull)
-      }
-      let seconds = BarState.num(((s["limits"] as? [String: Any])?["queue"] as? [String: Any])?["pollSeconds"])
-      DispatchQueue.main.async {
-        guard let self else { return }
-        if let seconds, seconds > 0, seconds != self.pollSeconds { self.every(seconds) }
-        let was = self.jobsRunning
-        self.jobsRunning = jobs
-        self.keepAwake(jobs > 0 || working)
-        if self.updatePending && jobs == 0 { self.installUpdate() } else if (was > 0) != (jobs > 0) { self.pushUpdate() }
-        self.show(parsed)
-        if !self.stateSeen { self.stateSeen = true; if self.pageReady && self.welcomePending { self.playWelcome() } }
-      }
-    }.resume()
+  func lost() {
+    page.lose()
+    pushPage()
+    show(BarState())
   }
+
+  func pushPage() { web.evaluateJavaScript("window.headroomPush && window.headroomPush()", completionHandler: nil) }
 
   var awakeID: IOPMAssertionID = 0
   var awake = false
