@@ -106,7 +106,7 @@ public final class Sight {
   public let db: Database
   let env: [String: String]
   var limits = Limits.defaults, types = Types.defaultTypes
-  var stamp = "", taken: (at: Double, result: JSON) = (0, .null), kept = 0.0
+  var stamp = "", taken: (at: Double, result: JSON) = (0, .null), kept = 0.0, onsets: [JSON] = [], seen = 0.0
 
   public init(_ db: Database, env: [String: String] = Env.current) {
     self.db = db
@@ -125,13 +125,20 @@ public final class Sight {
     types = (try? Types.buildTypes(limits["types"])) ?? Types.defaultTypes
   }
 
+  func onsets(_ now: Double) throws -> [JSON] {
+    let keep = now - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000
+    onsets = onsets.filter { $0["at"].jsNum >= keep && $0["at"].jsNum < seen } + (try Store.onsets(db, now, after: seen))
+    seen = now - Limits.MEMORY_HISTORY["gapSeconds"].jsNum * 1000
+    return onsets
+  }
+
   func reading(_ now: Double, maxAge: Double) throws -> JSON {
     if now - taken.at < maxAge { return taken.result }
     var readings: JSON
     if Env.get("HEADROOM_FAKE_READING", env) != nil { readings = try Store.takeReading(db.dir, false, env).readings } else {
       readings = ["memory": Native.memory(), "cpu": Native.cpu(), "disk": Read.readDisk() ?? .null, "battery": Native.battery() ?? .null, "thermal": Native.thermal()]
     }
-    if readings["memory"].truthy, let m = try? Store.memoryFacts(db, readings["memory"], limits, now) { readings["memory"] = m }
+    if readings["memory"].truthy, let m = try? Store.memoryFacts(db, readings["memory"], limits, now, onsets: onsets(now)) { readings["memory"] = m }
     let history = try db.prepare("SELECT at, free_gb AS freeGB FROM readings WHERE at >= ?").all(.number(now - 600000))
     var result: JSON = ["at": .string(isoString(now)), "readings": readings]
     for (k, v) in Verdict.judge(readings, limits, history: history, now: now).entries { result[k] = v }

@@ -333,6 +333,21 @@ final class World {
     #expect(k.on(.tick, 5).count == 1)
   }
 
+  @Test("the memory floor from remembered onsets equals the one read anew") func floor() throws {
+    let dir = NSTemporaryDirectory() + "headroom-floor-" + UUID().uuidString
+    let db = try Store.open(dir)
+    defer { db.close(); try? FileManager.default.removeItem(atPath: dir) }
+    try writeText(dir + "/fake.json", #"{"memory":{"totalBytes":17179869184,"freePercent":60,"availableMB":9000},"cpu":{"cores":8,"perCore":0.1},"disk":{"freeGB":500}}"#)
+    let sight = Sight(db, env: ["HEADROOM_STATE": dir, "HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_CONFIG": dir + "/none"])
+    var now = nowMs(), d = Luck(s: 3)
+    for n in 0..<40 {
+      now += Double.random(in: 100...90_000, using: &d).rounded()
+      try db.prepare("INSERT INTO memhist (at, avail_mb, onset_mb) VALUES (?, 100, ?)").run(.number(now - Double.random(in: 0...3000, using: &d).rounded()), n % 3 == 0 ? .number(Double(500 + n * 7)) : .null)
+      let kept = try sight.reading(now, maxAge: 0)["readings"]["memory"], m = try JSON.parse(readText(dir + "/fake.json")!)["memory"]
+      #expect(try kept == Store.memoryFacts(db, m, Limits.defaults, now))
+    }
+  }
+
   @Test("an end that is told twice is one run in the ledger, and a run swept as lost becomes done")
   func endsOnce() throws {
     let dir = NSTemporaryDirectory() + "headroom-book-" + UUID().uuidString
