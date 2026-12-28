@@ -159,6 +159,27 @@ import HeadroomCore
     }
   }
 
+  @Test("a keeper started by a niced command leaves with it, so nobody else waits on its low priority") func niced() throws {
+    try Self.with { r in
+      #expect(try HeadroomTests.exec(["-n", "5", HeadroomTests.binary, "run", "--label", "a", "--", "true"], r.env, r.dir, exe: "/usr/bin/nice").code == 0)
+      #expect(Self.until { Self.keeper(r) == nil })
+      #expect(try r.run(["run", "--label", "b", "--", "true"]).code == 0)
+      usleep(300_000)
+      let pid = try #require(Self.keeper(r))
+      #expect(getpriority(PRIO_PROCESS, id_t(pid)) == 0)
+      #expect(try r.ledger().map { $0["label"] } == ["a", "b"])
+    }
+  }
+
+  @Test("a run whose stderr nobody reads any more still runs its command and is recorded") func brokenPipe() throws {
+    try Self.with { r in
+      let o = try HeadroomTests.exec(["-c", "{ \"$0\" run --label a -- sh -c 'sleep 0.3; exit 6'; echo $? > code; } 2>&1 | true", HeadroomTests.binary], r.env, r.dir, exe: "/bin/sh")
+      #expect(o.code == 0)
+      #expect(Self.until { readText(r.dir + "/code") == "6\n" })
+      #expect(try r.ledger().map { [$0["label"], $0["exit_code"]] } == [["a", 6]])
+    }
+  }
+
   @Test("a replaced program: the keeper leaves when nobody waits, an open run joins the next one") func replaced() throws {
     try Self.with { r in
       let exe = r.dir + "/headroom"

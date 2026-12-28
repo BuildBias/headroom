@@ -417,5 +417,10 @@ public func writeAtomic(_ p: String, _ text: String) throws {
 }
 
 public func stderrWrite(_ s: String) {
-  FileHandle.standardError.write(Data(s.utf8))
+  var rest = Array(s.utf8)[...]
+  while !rest.isEmpty {
+    let n = rest.withUnsafeBytes { write(2, $0.baseAddress, $0.count) }
+    if n < 0 && errno != EINTR { return }
+    rest = rest.dropFirst(max(0, n))
+  }
 }

@@ -14,7 +14,7 @@ public final class Serve: @unchecked Sendable {
   var keeper: Keeper, promises = Promises(), conns: [Int: Conn] = [:], count = 0
   var wants = false, fresh = false, isLooking = false, isTidying = false, asked = 0
   var lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
-  let programWas: String, databaseWas: String
+  let isNiced = getpriority(PRIO_PROCESS, 0) > 0, programWas: String, databaseWas: String
 
   static func mark(_ file: String) -> String {
     var s = stat()
@@ -139,7 +139,7 @@ public final class Serve: @unchecked Sendable {
       if !batch.isEmpty { return store(batch) }
       saved(Saved())
     }
-    if promises.isEmpty && asked == 0 && !keeper.isWaiting && Serve.mark(program) != programWas { leave() }
+    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isNiced && conns.isEmpty && count > 0 || Serve.mark(program) != programWas) { leave() }
   }
 
   func store(_ batch: [Change]) {
