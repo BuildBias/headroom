@@ -21,9 +21,10 @@ public enum Now {
     Sessions.cutText(TRAILING_BAD.replace(decode(raw), ""), NAME_LEN)
   }
 
-  public static func parseNames(_ text: String?) -> [JSON] {
+  public static func parseNames(_ text: String?, from: Int = 0) -> [JSON] {
     var out: [JSON] = []
-    for (i, l) in (text ?? "").jsSplit("\n").enumerated() {
+    for (k, l) in (text ?? "").jsSplit("\n").enumerated() {
+      let i = from + k
       if let m = LINE.exec(l) {
         out.append(["t": .number(Double(m[1]!)!), "ppid": .number(Double(m[2]!)!), "name": JSON(nameOf(m[3]!)), "i": JSON(i)])
         continue

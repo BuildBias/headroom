@@ -139,26 +139,22 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     let db = try Store.open(state)
     defer { db.close() }
     let t1 = nowMs()
-    let r = try Store.reading(db, defaults, fresh: true, env: ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
+    let r = try looked(db, ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
     #expect(byPid(r["readings"]["agentProcs"].array)[7601]?["idleS"] == 1000)
-    #expect(try Store.latest(db)["readings"]["agentProcs"].array.contains { $0["pid"] == 7601 && $0["idleS"] == 1000 })
     #expect(readText(state + "/tell/" + SID) == "headroom: your leftover git (pid 7601) idle 16m40s; stop it if it's yours\n")
     var later = fake
     let aged = jsRound((nowMs() - t1) / 1000)
     later["readings"]["agentProcs"] = .array(procs.array.map { p in var x = p; x["ageS"] = .number(p["ageS"].jsNum + aged); return x })
     try writeText(dir + "/fake.json", later.stringify())
-    _ = try Store.reading(db, defaults, fresh: true, env: ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
+    _ = try looked(db, ["HEADROOM_FAKE_READING": dir + "/fake.json", "HEADROOM_STATE": state])
     #expect(readText(state + "/tell/" + SID) == "headroom: your leftover git (pid 7601) idle 16m40s; stop it if it's yours\n")
   }
 
   @Test("idle: a reused pid starts over; cputime 0 counts from the process start") func reused() throws {
-    let dir = try tmp()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let db = try Store.open(dir + "/b")
-    defer { db.close() }
-    _ = try Idle.track(db, [["pid": 1, "ageS": 100, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 50, "cpuS": 0, "name": "y"]], T0)
-    let m = try Idle.track(db, [["pid": 1, "ageS": 10, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 150, "cpuS": 0, "name": "y"]], T0 + 100000)
-    #expect([m[1]!.idleS, m[2]!.idleS] == [0, 150])
+    var m = Idle.Memory()
+    _ = m.mark([["pid": 1, "ageS": 100, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 50, "cpuS": 0, "name": "y"]], T0, defaults)
+    let rows = m.mark([["pid": 1, "ageS": 10, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 150, "cpuS": 0, "name": "y"]], T0 + 100000, defaults)
+    #expect(rows.map { $0["idleS"] } == [0, 150])
     #expect(Idle.parseListen("p12\nf3\np40\n") == [12, 40])
   }
 

@@ -6,6 +6,6 @@ enum ViewCommand {
     guard re("^\\d+$").test(port), let n = Double(port), n <= 65535 else {
       return c.fail("--port needs a port number (0 to 65535; 0 picks a free one)")
     }
-    View.serve(port: Int(n), stay: c.flags.contains("--stay"), limits: c.limits, types: c.types)
+    View.serve(port: Int(n), stay: c.flags.contains("--stay"))
   }
 }

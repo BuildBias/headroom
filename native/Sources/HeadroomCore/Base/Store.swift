@@ -129,11 +129,11 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
   }
 
   static func writeLast(_ dir: String, _ result: JSON) throws {
-    try writeAtomic(joinPath(dir, "last.txt"), "\(result["at"]) \(verdictLine(result))\n")
+    if fileExists(dir) { try writeAtomic(joinPath(dir, "last.txt"), "\(result["at"]) \(verdictLine(result))\n") }
   }
 
-  static func takeReading(_ dir: String, _ net: Bool, _ env: [String: String] = Env.current) throws -> (readings: JSON, errors: JSON) {
-    guard let fake = Env.get("HEADROOM_FAKE_READING", env) else { return Read.readAll(dir: dir, net: net) }
+  static func fakeReading(_ env: [String: String] = Env.current) throws -> (readings: JSON, errors: JSON)? {
+    guard let fake = Env.get("HEADROOM_FAKE_READING", env) else { return nil }
     guard let text = readText(fake) else { throw JSONError(message: "ENOENT: no such file or directory, open '\(fake)'") }
     let j = try JSON.parse(text)
     return (j.has("readings") ? j["readings"] : j, j.has("errors") ? j["errors"] : .emptyObject)
@@ -152,11 +152,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
 
   public static func sampleMemory(_ db: Database, _ t: Double, every: Double, env: [String: String] = Env.current) {
     guard let last = try? db.prepare("SELECT MAX(at) AS at FROM memhist").get()?["at"], last.isNull || t - last.jsNum >= every else { return }
-    var m = Native.memory()
-    if let fake = Env.get("HEADROOM_FAKE_READING", env) {
-      guard let text = readText(fake), let j = try? JSON.parse(text) else { return }
-      m = (j.has("readings") ? j["readings"] : j)["memory"]
-    }
+    guard let m = try? fakeReading(env)?.readings["memory"] ?? Native.memory() else { return }
     try? saveMemory(db, t, m)
   }
 
@@ -178,56 +174,9 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     return try JSON.parse(s)
   }
 
-  public static func latest(_ db: Database) throws -> JSON {
-    try parsedData(try db.prepare("SELECT at, data FROM latest WHERE id = 1").get())
-  }
-
   public static func latestRoom(_ db: Database) throws -> JSON {
     let parts = ["memory", "cpu", "disk", "battery"].map { "'\($0)', json_extract(data, '$.readings.\($0)')" }.joined(separator: ", ")
     return try parsedData(try db.prepare("SELECT json_object('at', json_extract(data, '$.at'), 'verdict', json_extract(data, '$.verdict'), 'readings', json_object(\(parts))) AS data FROM latest WHERE id = 1 AND data IS NOT NULL").get())
-  }
-
-  public static func reading(_ db: Database, _ limits: JSON, fresh: Bool = false, net: Bool = false, env: [String: String] = Env.current) throws -> JSON {
-    let q = limits["queue"]
-    let fits = { (d: JSON) -> Bool in !net || !d["readings"]["processes"].truthy || d["readings"]["processes"].has("byNet") }
-    if !fresh {
-      let hit: JSON = try db.tx {
-        let now = nowMs()
-        let row = try db.prepare("SELECT at, claimed, data FROM latest WHERE id = 1").get()
-        let data = try parsedData(row)
-        if data.truthy && fits(data) && now - (row?["at"].jsNum ?? .nan) < q["readingMaxAgeSeconds"].jsNum * 1000 { return data }
-        if data.truthy && fits(data) && (row?["claimed"].truthy ?? false) && now - row!["claimed"].jsNum < 10000 { return data }
-        try db.prepare("INSERT INTO latest (id, at, claimed, data) VALUES (1, 0, ?, NULL) ON CONFLICT (id) DO UPDATE SET claimed = excluded.claimed").run(.number(now))
-        return .null
-      }
-      if hit.truthy { return hit }
-    }
-    var (readings, errors) = try takeReading(db.dir, net, env)
-    let t = nowMs()
-    if readings["memory"].truthy, let m = try? memoryFacts(db, readings["memory"], limits, t) { readings["memory"] = m }
-    if let procs = readings["agentProcs"].asArray, let marked = try? Idle.idleRows(db, procs, t, limits) { readings["agentProcs"] = .array(marked) }
-    let history = try db.prepare("SELECT at, free_gb AS freeGB FROM readings WHERE at >= ?").all(.number(t - 600000))
-    var result: JSON = ["at": .string(isoString(t)), "readings": readings]
-    for (k, v) in Verdict.judge(readings, limits, history: history, now: t).entries { result[k] = v }
-    if !errors.keys.isEmpty { result["errors"] = errors }
-    try db.tx {
-      try db.prepare("INSERT INTO latest (id, at, claimed, data) VALUES (1, ?, NULL, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at, claimed = NULL, data = excluded.data")
-        .run(.number(t), .string(result.stringify()))
-      try keepReading(db, t, result, q)
-    }
-    _ = try? Notes.expire(db, t)
-    try? Notes.writeFile(db, t)
-    if let procs = readings["agentProcs"].asArray {
-      let agentPids = Set(procs.filter { Procs.AGENTS[$0["name"].jsText] != nil }.map { $0["pid"].jsNum })
-      _ = try? Sessions.pruneSessions(db.dir, { agentPids.contains($0) }, t)
-      if let all = try? queue(db) {
-        _ = try? Recent.recordPeaks(db, procs, t, nil, all["waiting"].array + all["running"].array + all["finishing"].array)
-      }
-      let live = Set(procs.map { $0["pid"].jsNum })
-      _ = try? Subwork.refreshSubwork(db, live: { live.contains($0) }, now: t)
-      tellIdle(db, procs, limits, t)
-    }
-    return result
   }
 
   static func keepReading(_ db: Database, _ t: Double, _ result: JSON, _ q: JSON) throws {
@@ -240,16 +189,6 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     try db.prepare("DELETE FROM readings WHERE at < ?").run(.number(t - q["historyKeepHours"].jsNum * 3600000))
     try? saveMemory(db, t, readings["memory"])
     try? writeLast(db.dir, result)
-  }
-
-  static func tellIdle(_ db: Database, _ procs: [JSON], _ limits: JSON, _ t: Double) {
-    let types = (try? Types.buildTypes(limits["types"])) ?? Types.defaultTypes
-    let all = try? queue(db)
-    let jobs = all.map { $0["waiting"].array + $0["running"].array + $0["finishing"].array } ?? []
-    let live = Set(procs.map { $0["pid"].jsNum })
-    _ = try? Idle.tellIdle(db, Idle.TellCtx(
-      rows: procs, jobs: jobs, sessions: { Sessions.sessionFacts(db.dir, live: { live.contains($0) }, now: t) },
-      estimates: { (try? loadEstimates(db, types, limits)) ?? .null }, types: types, limits: limits, at: t, dir: db.dir))
   }
 
   public static func alive(_ pid: JSON) -> Bool {
@@ -485,6 +424,8 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
           WHERE id > COALESCE((SELECT id FROM ledger WHERE ended_at < ? ORDER BY id DESC LIMIT 1), 0) AND instant_fail = 1 AND project IS ? AND ended_at >= ? ORDER BY id
       """).all(.string(isoString(since - 86400000)), project, .string(isoString(since)))
   }
+
+  static func ledgerStamp(_ db: Database) throws -> JSON { try db.prepare("SELECT id, status, ended_at FROM ledger ORDER BY id DESC LIMIT 1").get() ?? .emptyObject }
 
   public static func today(_ db: Database, _ now: Double = nowMs()) throws -> JSON {
     let day = startOfLocalDay(now)

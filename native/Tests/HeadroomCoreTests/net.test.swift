@@ -92,30 +92,32 @@ import Testing
     #expect(Read.netByProcess(["at": 0, "procs": many], now).array.map { $0["name"] } == ["p7", "p6", "p5", "p4", "p3"])
   }
 
-  @Test("samples persist in the state folder and the first one has no previous") func samples() throws {
-    let dir = tempDir()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    #expect(Read.swapSample(dir, "x.json", ["at": 1, "v": 1]) == nil)
-    #expect(Read.swapSample(dir, "x.json", ["at": 2, "v": 2]) == ["at": 1, "v": 1])
-    #expect(try JSON.parse(readText(joinPath(dir, "x.json"))!) == ["at": 2, "v": 2])
-    #expect(Read.swapSample(nil, "x.json", ["at": 3]) == nil)
-    _ = Read.procSample(dir, Read.parseNettop(NETTOP), 5)
-    #expect(readText(joinPath(dir, "nettop-sample.json")) == #"{"at":5,"procs":{"372":["apsd",23073,288351],"461":["airportd",0,0],"900":["com.apple.WebKit.Networking",5000000,100000],"901":["com.apple.WebKit.Networking",1000000,0],"1200":["node",400,200]}}"#)
+  @Test("samples are compared over at least a second, the first one has nothing before it") func samples() {
+    var s = Scan.Samples()
+    #expect(s.add(["at": 1000, "v": 1]) == nil)
+    #expect(s.add(["at": 1500, "v": 2]) == nil)
+    #expect(s.add(["at": 2000, "v": 3])["v"] == 1)
+    #expect(s.add(["at": 2400, "v": 4])["v"] == 1)
+    #expect(s.add(["at": 6000, "v": 5])["v"] == 3)
   }
 
-  @Test("a real reading has gpu and network rates without errors, and byNet only when asked") func realReading() throws {
-    let dir = tempDir()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let a = Read.readAll(dir: dir)
+  @Test("a real look has gpu and network rates without errors, and byNet only for the panel") func realLook() {
+    let scan = Scan()
+    let a = scan.take(.status)
     #expect(!a.readings["processes"].has("byNet"))
     #expect(!a.errors.has("gpu"))
     if a.readings["network"].truthy { #expect([a.readings["network"]["inBps"], a.readings["network"]["outBps"]] == [nil, nil]) }
-    Thread.sleep(forTimeInterval: 0.3)
-    let b = Read.readAll(dir: dir, net: true)
+    #expect(!scan.isPrimed)
+    scan.prime()
+    #expect(scan.isPrimed)
+    let b = scan.take(.panel)
     #expect(b.readings["gpu"].isNull || b.readings["gpu"]["utilPercent"].isNumber)
     if b.readings["processes"].truthy { #expect(b.readings["processes"].has("byNet")) }
     if b.readings["network"]["interface"].truthy { #expect(b.readings["network"]["inBps"].isNumber) }
     #expect(b.readings["agentProcs"].isArray)
+    #expect(b.readings["processes"]["apps"].array.contains { $0["w"].isNumber })
+    let c = scan.take(.icon)
+    #expect(!c.readings.has("processes") && !c.readings.has("gpu"))
   }
 
   @Test("a missing gpu reading does not count as unknown in the verdict") func gpuVerdict() {
@@ -128,9 +130,10 @@ import Testing
     let tool = Native.run("/sbin/route", ["-n", "get", "default"])
     #expect(route.ok)
     #expect(JSON(route.iface) == Read.parseRoute(tool.out)["interface"])
-    let rows = Native.allProcs(pcpu: false).rows
-    #expect(rows.first { $0["pid"] == 1 }?["rssMB"].jsNum ?? 0 > 0)
-    #expect(Native.merge([["pid": 5, "rssMB": 0, "name": "x"], ["pid": 6, "rssMB": 1, "name": "y"]], [5], [["pid": 5, "cpuS": 1, "pcpu": 2, "rssMB": 3, "name": "z"]])
-      == [["pid": 5, "rssMB": 3, "name": "z", "cpuS": 1, "pcpu": 2], ["pid": 6, "rssMB": 1, "name": "y"]])
+    let crowd = Crowd()
+    crowd.look(whole: true)
+    let first = crowd.rows.first { $0["pid"] == 1 }
+    #expect(first?["rssMB"].jsNum ?? 0 > 0)
+    #expect(first?["name"] == "launchd")
   }
 }

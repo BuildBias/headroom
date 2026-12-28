@@ -73,29 +73,6 @@ public enum Holders {
     return Array(sorted.prefix(max(0, top)))
   }
 
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var cache: (key: String, list: [JSON])? = nil
-
-  private static func text(_ v: JSON) -> String { v.isNull ? "undefined" : v.jsText }
-
-  public static func holdersFor(_ result: JSON, _ jobs: [JSON], _ dir: String) -> [JSON] {
-    let key = "\(text(result["at"]))\u{0}\(dir)\u{0}\(jobs.map { "\(text($0["pid"])):\(text($0["childPid"]))" }.joined(separator: ","))"
-    lock.lock()
-    let hit = cache
-    lock.unlock()
-    if let hit, hit.key == key { return hit.list }
-    let r = result["readings"]
-    let rows = r["agentProcs"].asArray ?? []
-    let live = Set(rows.map { $0["pid"].jsNum })
-    let at = result["at"].asString.flatMap(parseISO) ?? nowMs()
-    let sessions = rows.isEmpty ? [] : Sessions.sessionFacts(dir, live: { live.contains($0) }, now: at)
-    let list = memHolders(groups: r["processes"]["groups"]["memory"].asArray ?? [], rows: rows, jobs: jobs, sessions: sessions)
-    lock.lock()
-    cache = (key, list)
-    lock.unlock()
-    return list
-  }
-
   public static func memoryHeld(_ decision: JSON) -> Bool {
     decision["need"].entries.contains { $0.value["resource"].asString == "memory" }
   }

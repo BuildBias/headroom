@@ -93,7 +93,7 @@ public final class Link: @unchecked Sendable {
   @discardableResult
   func send(_ message: JSON) -> Bool {
     var m = message
-    m["v"] = .number(Wire.VERSION)
+    m["v"] = .number(Wire.SINCE[m["ask"].jsText] ?? 1)
     var rest = Wire.bytes(m)[...]
     while fd >= 0, !rest.isEmpty {
       let n = rest.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
@@ -119,7 +119,7 @@ public final class Link: @unchecked Sendable {
         calls += 1
         if calls > Wire.CALLS { throw Fail.silent }
         usleep(1000 << UInt32(calls))
-        take(try Link.reach(dir, env).get())
+        take(try Link.reach(dir, env, newer: Wire.SINCE[message["ask"].jsText] != nil).get())
         send(message)
       default:
         if stopped || nowMs() >= until { throw Fail.silent }
@@ -134,12 +134,35 @@ public final class Link: @unchecked Sendable {
     do { return try Link(env).ask(m, within: ms) } catch Fail.sandbox { return try Sight(try Store.open(Store.stateDir(env)), env: env).facts(m, nil) }
   }
 
-  static func reach(_ dir: String, _ env: [String: String]) -> Result<Int32, Fail> {
+  public static func look(_ ask: JSON, within ms: Double = .infinity, _ env: [String: String] = Env.current) throws -> JSON {
+    var m = ask
+    m["ask"] = "look"
+    do { return try Link(env).ask(m, within: ms)["v"] } catch Fail.sandbox { return try Watch(try Store.open(Store.stateDir(env)), env: env).answer(m, nil).v }
+  }
+
+  public static func address(_ env: [String: String] = Env.current) throws -> String {
+    let link = Link(env)
+    link.take(try reach(link.dir, env, newer: true).get())
+    return Wire.address(link.dir)
+  }
+
+  static func isNew(_ fd: Int32) -> Bool {
+    let hello = Wire.bytes(["ask": "hello", "v": .number(Wire.VERSION)])
+    var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0), one: UInt8 = 0
+    guard hello.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == hello.count, poll(&p, 1, Int32(Wire.START_MS)) > 0 else { return false }
+    while read(fd, &one, 1) == 1 { if one == 10 { return true } }
+    return false
+  }
+
+  static func reach(_ dir: String, _ env: [String: String], newer: Bool = false) -> Result<Int32, Fail> {
     let path = Wire.address(dir), until = nowMs() + Wire.START_MS
     func failed(_ e: Error) -> Result<Int32, Fail> { .failure(.broken("Headroom's state database could not be opened: \(Run.openError(e, dir))")) }
     func found() -> Result<Int32, Fail>? {
       switch Wire.connected(path) {
-      case .success(let fd): return .success(fd)
+      case .success(let fd):
+        if !newer || isNew(fd) { return .success(fd) }
+        close(fd)
+        return nil
       case .failure(let e): return [EPERM, EACCES].contains(e.code) ? .failure(.sandbox) : nil
       }
     }

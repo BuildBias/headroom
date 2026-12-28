@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 
 public enum Wire {
-  static let VERSION: Double = 1
+  static let VERSION: Double = 2
+  static let SINCE: [String: Double] = ["watch": 2, "look": 2, "hello": 2]
   static let ANSWER_MS: Double = 900
   static let START_MS: Double = 20000 - 2 * ANSWER_MS
   static let CALLS = 8
@@ -61,14 +62,22 @@ public enum Wire {
     }
   }
 
+  static func peer(_ fd: Int32) -> pid_t {
+    var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
+    return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 ? pid : 0
+  }
+
   static func stopped(_ fd: Int32) -> Bool {
-    var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size), info = proc_bsdinfo()
-    guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { return false }
+    let pid = peer(fd)
+    var info = proc_bsdinfo()
+    if pid == 0 { return false }
     let n = Int32(MemoryLayout<proc_bsdinfo>.size)
     return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, n) == n && info.pbi_status == UInt32(SSTOP)
   }
 
   static func bytes(_ m: JSON) -> [UInt8] { Array((m.stringify() + "\n").utf8) }
+
+  static func state(_ kind: String, _ s: JSON) -> [UInt8] { Array("{\"tell\":\"\(kind)\",\(s.stringify().dropFirst())\n".utf8) }
 }
 
 struct Inbox {

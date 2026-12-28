@@ -21,35 +21,51 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
     { name, project in idleLimit(name, project, estimates: estimates, types: types, queue: limits["queue"]) }
   }
 
-  public struct Info: Equatable {
-    public var start: Double
-    public var idleS: Double
-    public var listen: Double?
-  }
+  public struct Memory {
+    struct Kept: Equatable { var start: Double, cpuS: Double, since: Double, listen: Double? }
 
-  public static func track(_ db: Database, _ rows: [JSON], _ at: Double) throws -> [Double: Info] {
-    try ensure(db)
-    let atS = at / 1000
-    var old: [Double: JSON] = [:]
-    for r in try db.prepare("SELECT pid, start, cpu_s AS cpuS, since, listen FROM idle").all() { old[r["pid"].jsNum] = r }
-    var out: [Double: Info] = [:]
-    try db.tx {
-      try db.exec("DELETE FROM idle")
-      let put = try db.prepare("INSERT OR REPLACE INTO idle (pid, start, cpu_s, since, listen) VALUES (?, ?, ?, ?, ?)")
-      for r in rows {
-        guard let ageS = r["ageS"].asDouble, let cpuS = r["cpuS"].asDouble, Procs.AGENTS[Procs.cut(r["name"])] == nil else { continue }
-        let pid = r["pid"].jsNum
-        let seen = jsRound(atS - ageS)
-        let o = old[pid]
-        let same = o != nil && abs(o!["start"].jsNum - seen) <= 2
-        let start = same ? o!["start"].jsNum : seen
-        let since = same && o!["cpuS"].asDouble == cpuS ? o!["since"].jsNum : cpuS == 0 ? start * 1000 : at
-        let listen: JSON = same ? o!["listen"] : .null
-        try put.run(.number(pid), .number(start), .number(cpuS), .number(since), listen)
-        out[pid] = Info(start: start, idleS: max(0, jsRound((at - since) / 1000)), listen: listen.asDouble)
+    var known: [Double: Kept] = [:]
+    public init() {}
+
+    public init(_ db: Database) throws {
+      try ensure(db)
+      for r in try db.prepare("SELECT pid, start, cpu_s AS cpuS, since, listen FROM idle").all() {
+        known[r["pid"].jsNum] = Kept(start: r["start"].jsNum, cpuS: r["cpuS"].jsNum, since: r["since"].jsNum, listen: r["listen"].asDouble)
       }
     }
-    return out
+
+    mutating func track(_ rows: [JSON], _ at: Double) {
+      let old = known
+      known = [:]
+      for r in rows {
+        guard let ageS = r["ageS"].asDouble, let cpuS = r["cpuS"].asDouble, Procs.AGENTS[Procs.cut(r["name"])] == nil else { continue }
+        let pid = r["pid"].jsNum, seen = jsRound(at / 1000 - ageS)
+        let o = old[pid].flatMap { abs($0.start - seen) <= 2 ? $0 : nil }, start = o?.start ?? seen
+        known[pid] = Kept(start: start, cpuS: cpuS, since: o.flatMap { $0.cpuS == cpuS ? $0.since : nil } ?? (cpuS == 0 ? start * 1000 : at), listen: o?.listen)
+      }
+    }
+
+    mutating func mark(_ rows: [JSON], _ at: Double, _ limits: JSON, look: ([Double]) -> Set<Double>? = listening) -> [JSON] {
+      track(rows, at)
+      func idleS(_ k: Kept) -> Double { max(0, jsRound((at - k.since) / 1000)) }
+      let ask = known.filter { $0.value.listen == nil && idleS($0.value) >= limits["queue"]["overdueMinSeconds"].jsNum }.keys.sorted()
+      if !ask.isEmpty, let on = look(ask) { for pid in ask { known[pid]!.listen = on.contains(pid) ? 1 : 0 } }
+      return rows.map { r in
+        guard let k = known[r["pid"].jsNum] else { return r }
+        var o = r
+        (o["start"], o["idleS"], o["listen"]) = (.number(k.start), .number(idleS(k)), .bool(k.listen == 1))
+        return o
+      }
+    }
+
+    func save(_ db: Database) throws {
+      try ensure(db)
+      try db.tx {
+        try db.exec("DELETE FROM idle")
+        let put = try db.prepare("INSERT OR REPLACE INTO idle (pid, start, cpu_s, since, listen) VALUES (?, ?, ?, ?, ?)")
+        for (pid, k) in known { try put.run(.number(pid), .number(k.start), .number(k.cpuS), .number(k.since), JSON(k.listen)) }
+      }
+    }
   }
 
   public static func parseListen(_ text: String?) -> [Double] {
@@ -89,30 +105,21 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
   }
 
   public static func idleRows(_ db: Database, _ rows: [JSON], _ at: Double, _ limits: JSON, look: ([Double]) -> Set<Double>? = listening) throws -> [JSON] {
-    var info = try track(db, rows, at)
-    let ask = info.filter { $0.value.listen == nil && $0.value.idleS >= limits["queue"]["overdueMinSeconds"].jsNum }.keys.sorted()
-    if !ask.isEmpty, let on = look(ask) {
-      let set = try db.prepare("UPDATE idle SET listen = ? WHERE pid = ?")
-      for pid in ask {
-        let v: Double = on.contains(pid) ? 1 : 0
-        try set.run(.number(v), .number(pid))
-        info[pid]!.listen = v
-      }
-    }
-    return rows.map { r in
-      guard let x = info[r["pid"].jsNum] else { return r }
-      var o = r
-      o["start"] = .number(x.start)
-      o["idleS"] = .number(x.idleS)
-      o["listen"] = .bool(x.listen == 1)
-      return o
-    }
+    var m = try Memory(db)
+    defer { try? m.save(db) }
+    return m.mark(rows, at, limits, look: look)
   }
 
   static let unsafeName = re("[^\\w.+-]", "g")
 
   nonisolated(unsafe) static var daemonCache: [Double: Bool] = [:]
   static let daemonLock = NSLock()
+
+  static func forget(except pids: Set<Double>) {
+    daemonLock.lock()
+    defer { daemonLock.unlock() }
+    daemonCache = daemonCache.filter { pids.contains($0.key) }
+  }
 
   public static func argsText(_ pid: Double) -> String? {
     var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
@@ -154,23 +161,29 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
 
   public struct TellCtx {
     public var rows: [JSON]
-    public var jobs: [JSON]
     public var sessions: () -> [JSON]
-    public var estimates: () -> JSON
-    public var types: TypeSet
+    public var agents: ([JSON]) -> [JSON]
     public var limits: JSON
     public var at: Double
     public var dir: String
-    public init(rows: [JSON], jobs: [JSON] = [], sessions: @escaping () -> [JSON], estimates: @escaping () -> JSON, types: TypeSet, limits: JSON, at: Double, dir: String) {
+
+    public init(rows: [JSON], sessions: @escaping () -> [JSON], agents: @escaping ([JSON]) -> [JSON], limits: JSON, at: Double, dir: String) {
       self.rows = rows
-      self.jobs = jobs
       self.sessions = sessions
-      self.estimates = estimates
-      self.types = types
+      self.agents = agents
       self.limits = limits
       self.at = at
       self.dir = dir
     }
+
+    public init(rows: [JSON], jobs: [JSON] = [], sessions: @escaping () -> [JSON], estimates: @escaping () -> JSON, types: TypeSet, limits: JSON, at: Double, dir: String) {
+      self.init(rows: rows, sessions: sessions, agents: { Procs.agents(rows, jobs, at: at, sessions: $0, idleLimit: limitFn(limits, types, estimates())) }, limits: limits, at: at, dir: dir)
+    }
+  }
+
+  public struct Tells {
+    var gone: [JSON] = [], list: [(sid: String, pid: JSON, start: Double, line: String)] = [], at = 0.0
+    public var isEmpty: Bool { gone.isEmpty && list.isEmpty }
   }
 
   static let sidOfRe = re("^[A-Za-z0-9_-]+")
@@ -186,54 +199,48 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
     }
   }
 
-  public static func tellIdle(_ db: Database, _ c: TellCtx) throws -> [JSON] {
-    try ensure(db)
+  static func left(_ db: Database, _ c: TellCtx) throws -> Tells {
     let floor = c.limits["queue"]["overdueMinSeconds"].jsNum
     var toldAt: [Double: [Double]] = [:]
-    for r in try db.prepare("SELECT pid, start FROM told").all() { toldAt[r["pid"].jsNum, default: []].append(r["start"].jsNum) }
+    for r in (try? db.prepare("SELECT pid, start FROM told").all()) ?? [] { toldAt[r["pid"].jsNum, default: []].append(r["start"].jsNum) }
     let slack = c.limits["queue"]["pollSeconds"].jsNum
     func startOf(_ r: JSON) -> Double { r["start"].asDouble ?? jsRound(c.at / 1000 - r["ageS"].jsNum) }
     func wasTold(_ pid: JSON, _ start: Double) -> Bool { (toldAt[pid.jsNum] ?? []).contains { abs($0 - start) <= slack } }
-    let rooted = shellRooted(c.rows)
-    let fresh = c.rows.filter { r in
-      r["idleS"].jsNum >= floor && !r["listen"].truthy && !Procs.SHELLS.contains(Procs.cut(r["name"])) && !wasTold(r["pid"], startOf(r)) && !isDaemon(r["pid"].jsNum) && rooted(r)
+    let idle = c.rows.filter { r in
+      r["idleS"].jsNum >= floor && !r["listen"].truthy && !Procs.SHELLS.contains(Procs.cut(r["name"])) && !wasTold(r["pid"], startOf(r)) && !isDaemon(r["pid"].jsNum)
     }
+    let fresh = idle.isEmpty ? [] : idle.filter(shellRooted(c.rows))
     let live = Set(c.rows.map { $0["pid"].jsNum })
-    for r in try db.prepare("SELECT pid FROM told").all() where !live.contains(r["pid"].jsNum) {
-      try db.prepare("DELETE FROM told WHERE pid = ?").run(r["pid"])
-    }
+    var out = Tells(gone: toldAt.keys.filter { !live.contains($0) }.map { .number($0) }, at: c.at)
     let tellDir = joinPath(c.dir, TELL_DIR)
     let files = (try? FileManager.default.contentsOfDirectory(atPath: tellDir)) ?? []
-    if fresh.isEmpty && files.isEmpty { return [] }
+    if fresh.isEmpty && files.isEmpty { return out }
     let known = c.sessions()
     let sids = Set(known.map { $0["sid"].jsText })
     for f in files where !sids.contains(sidOfRe.exec(f)?[0] ?? "") { try? FileManager.default.removeItem(atPath: joinPath(tellDir, f)) }
     handBack(c.dir, files)
-    if fresh.isEmpty { return [] }
-    let list = Procs.agents(c.rows, c.jobs, at: c.at, sessions: known, idleLimit: limitFn(c.limits, c.types, c.estimates()))
-    var out: [JSON] = []
-    let add = try db.prepare("INSERT OR IGNORE INTO told (sid, pid, start, at) VALUES (?, ?, ?, ?)")
-    for a in list where !a["ended"].truthy {
+    if fresh.isEmpty { return out }
+    for a in c.agents(known) where !a["ended"].truthy {
       for x in a["idleLeft"].array {
-        guard let sid = x["sid"].asString, SID.test(sid) else { continue }
-        let start = startOf(x)
-        if wasTold(x["pid"], start) { continue }
-        if try add.run(.string(sid), x["pid"], .number(start), .number(c.at)).changes == 0 { continue }
+        guard let sid = x["sid"].asString, SID.test(sid), case let start = startOf(x), !wasTold(x["pid"], start) else { continue }
         toldAt[x["pid"].jsNum, default: []].append(start)
-        try mkdirp(tellDir)
-        let line = tellLine(x)
-        let path = joinPath(tellDir, sid)
-        if let h = FileHandle(forWritingAtPath: path) {
-          h.seekToEndOfFile()
-          h.write(Data((line + "\n").utf8))
-          h.closeFile()
-        } else {
-          try writeText(path, line + "\n")
-        }
-        out.append(["sid": .string(sid), "line": .string(line)])
+        out.list.append((sid, x["pid"], start, tellLine(x)))
       }
     }
     return out
+  }
+
+  @discardableResult
+  static func say(_ db: Database, _ t: Tells) throws -> [JSON] {
+    try ensure(db)
+    for pid in t.gone { try db.prepare("DELETE FROM told WHERE pid = ?").run(pid) }
+    let add = try db.prepare("INSERT OR IGNORE INTO told (sid, pid, start, at) VALUES (?, ?, ?, ?)")
+    return try t.list.compactMap { x in
+      if try add.run(.string(x.sid), x.pid, .number(x.start), .number(t.at)).changes == 0 { return nil }
+      try mkdirp(joinPath(db.dir, TELL_DIR))
+      try Tell.append(joinPath(db.dir, TELL_DIR, x.sid), x.line)
+      return ["sid": .string(x.sid), "line": .string(x.line)]
+    }
   }
 
   public static func idleText(_ list: [JSON], _ q: JSON) -> [String] {

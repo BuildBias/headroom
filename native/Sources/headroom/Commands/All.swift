@@ -5,7 +5,10 @@ let commands: [String: (CLI) throws -> Void] = [
   "check": CheckCommand.run,
   "reading": ReadingCommand.run,
   "run": RunCommand.run,
-  "keep": { _ in Serve.main() },
+  "keep": { c in
+    guard c.flags.contains("--address") else { Serve.main() }
+    c.out(try Link.address())
+  },
   "board": BoardCommand.run,
   "room": RoomCommand.run,
   "ledger": LedgerCommand.run,

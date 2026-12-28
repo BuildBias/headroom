@@ -1,10 +1,6 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 
 public enum Apps {
-  public static let ICON_PX = 32
-  static let SAMPLE = "energy-sample.json"
   public static let MEM_NOISE_MB = 20.0
   public static let SHOWN_W = 0.005
   static let lock = NSLock()
@@ -27,37 +23,10 @@ public enum Apps {
     return o
   }
 
-  public static func ownerOf(_ pid: Double) -> JSON? { Native.exePath(pid_t(pid)).map(owner) }
-
-  public static func power(_ prev: JSON, _ rows: [JSON], _ at: Double) -> [Double: Double] {
-    let dt = (at - prev["at"].jsNum) / 1000
-    guard prev["procs"].truthy, dt > 0, dt.isFinite else { return [:] }
-    var out: [Double: Double] = [:]
-    for r in rows where r["nj"].isNumber {
-      let was = prev["procs"][r["pid"].jsText]
-      guard was.truthy, was[0] == r["name"] else { continue }
-      let d = r["nj"].jsNum - was[1].jsNum
-      if d >= 0 { out[r["pid"].jsNum] = d / 1e9 / dt }
-    }
-    return out
-  }
-
-  public static func sample(_ dir: String?, _ rows: [JSON], _ at: Double) -> [Double: Double] {
-    guard let dir else { return [:] }
-    let f = joinPath(dir, SAMPLE)
-    let prev = readText(f).flatMap { try? JSON.parse($0) } ?? .null
-    let w = power(prev, rows, at)
-    let procs = JSONObject(rows.filter { $0["nj"].isNumber }.map { r in
-      (r["pid"].jsText, [r["name"], r["nj"], w[r["pid"].jsNum].map { .number(roundTo($0, 4)) } ?? .null] as JSON)
-    })
-    try? mkdirp(dir)
-    try? writeAtomic(f, (["at": .number(at), "procs": .object(procs)] as JSON).stringify())
-    return w
-  }
-
-  public static func lastWatts(_ dir: String?) -> (procs: JSON, ok: Bool) {
-    guard let dir, let s = readText(joinPath(dir, SAMPLE)).flatMap({ try? JSON.parse($0) }) else { return (.null, false) }
-    return (s["procs"], true)
+  static func forget(except paths: Set<String>) {
+    lock.lock()
+    defer { lock.unlock() }
+    if owners.count > paths.count { owners = owners.filter { paths.contains($0.key) } }
   }
 
   static func watt(_ w: Double?) -> JSON { w.map { .number(roundTo($0, 3)) } ?? .null }
@@ -127,51 +96,12 @@ public enum Apps {
     return ["key": .string(key), "name": o["name"], "app": o["app"], "procs": .array(roots.map(node))]
   }
 
-  public static func treeNow(_ dir: String?, key: String) -> JSON? {
-    let (procs, _) = lastWatts(dir)
-    let rows = key.hasPrefix("-") ? Native.allProcs(pcpu: false).rows : Native.procList(pcpu: false).rows
-    var watts: [Double: Double] = [:]
-    for r in rows {
-      let was = procs[r["pid"].jsText]
-      if was.truthy, was[0] == r["name"], was[2].isNumber { watts[r["pid"].jsNum] = was[2].jsNum }
-    }
-    return tree(rows, watts, key: key, owner: ownerOf)
-  }
-
-  public static func icon(_ app: String, px: Int = ICON_PX) -> [UInt8]? {
-    guard app.hasPrefix("/"), app.hasSuffix(".app"), !app.components(separatedBy: "/").contains("..") else { return nil }
-    var dir: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: app, isDirectory: &dir), dir.boolValue else { return nil }
+  public static func icon(_ app: String) -> [UInt8]? {
     lock.lock()
     defer { lock.unlock() }
     if let b = icons[app] { return b }
-    guard let b = AppKitIcon.png(app, px) else { return nil }
+    guard let b = AppIcon.png(app) else { return nil }
     icons[app] = b
     return b
-  }
-}
-
-@objc private protocol AppKitCalls {
-  @objc(sharedWorkspace) static func shared() -> AnyObject
-  @objc(iconForFile:) func icon(_ path: String) -> AnyObject
-  @objc(graphicsContextWithCGContext:flipped:) static func context(_ c: CGContext, flipped: Bool) -> AnyObject
-  @objc(setCurrentContext:) static func use(_ c: AnyObject?)
-  @objc(drawInRect:) func draw(_ r: CGRect)
-}
-
-enum AppKitIcon {
-  private static func type(_ name: String) -> AppKitCalls.Type? { NSClassFromString(name).map { unsafeBitCast($0, to: AppKitCalls.Type.self) } }
-  private static func calls(_ o: AnyObject) -> AppKitCalls { unsafeBitCast(o, to: AppKitCalls.self) }
-
-  static func png(_ app: String, _ px: Int) -> [UInt8]? {
-    guard dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY) != nil, let workspace = type("NSWorkspace"), let context = type("NSGraphicsContext"),
-      let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    context.use(context.context(ctx, flipped: false))
-    calls(calls(workspace.shared()).icon(app)).draw(CGRect(x: 0, y: 0, width: px, height: px))
-    context.use(nil)
-    let out = NSMutableData()
-    guard let img = ctx.makeImage(), let to = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(to, img, nil)
-    return CGImageDestinationFinalize(to) ? [UInt8](out as Data) : nil
   }
 }

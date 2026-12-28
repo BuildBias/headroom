@@ -984,11 +984,12 @@ window.headroomOpen = on => {
   held = null
   if (on) tick()
 }
+window.headroomPush = () => tick()
 function schedule() {
   if (document.visibilityState !== 'visible') painted = false
   clearInterval(timer)
   clearInterval(ticker)
-  if (document.visibilityState === 'visible') { tick(); timer = setInterval(tick, POLL_MS); ticker = setInterval(advance, 1000) }
+  if (document.visibilityState === 'visible') { tick(); if (!window.headroomPushed) timer = setInterval(tick, POLL_MS); ticker = setInterval(advance, 1000) }
 }
 const tipEl = el('div', 'tip')
 document.body.append(tipEl)

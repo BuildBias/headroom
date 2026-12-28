@@ -1,4 +1,5 @@
 import Foundation
+@testable import HeadroomCore
 
 private final class Marker {}
 
@@ -12,6 +13,33 @@ let builtBinary: String = {
   guard url.pathExtension == "xctest", FileManager.default.isExecutableFile(atPath: exe) else { fatalError("headroom binary not built next to \(url.path)") }
   return exe
 }()
+
+func looked(_ db: Database, _ env: [String: String], _ depth: Scan.Depth = .status) throws -> JSON {
+  let w = Watch(db, env: ["HEADROOM_CONFIG": "/none"].merging(env) { $1 })
+  _ = try Book.apply(db, try w.look(depth, nil))
+  return w.seen.result
+}
+
+extension Idle {
+  static func tellIdle(_ db: Database, _ c: TellCtx) throws -> [JSON] { try say(db, try left(db, c)) }
+}
+
+extension Recent {
+  static func recordPeaks(_ db: Database, _ rows: [JSON], _ at: Double, _ sessions: JSON) throws -> Int {
+    var seen: [JSON] = []
+    _ = Procs.agents(rows, [], at: at, sessions: sessions.array, recent: { f, now in
+      seen += running(f, now)
+      return .null
+    })
+    try save(db, seen, at)
+    return seen.count
+  }
+
+  static func recentFn(_ db: Database, _ now: Double) throws -> (JSON, JSON) -> JSON {
+    let look = Lookup(peaks: try peaks(db, now), runs: try runs(db, now), names: names(db, now))
+    return { f, running in recentOf(f, running, look, now) }
+  }
+}
 
 let HOOK_LIMIT_S: Double = 120
 

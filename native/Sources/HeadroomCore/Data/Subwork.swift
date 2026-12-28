@@ -165,8 +165,20 @@ public enum Subwork {
     }
   }
 
-  public static func collect(_ db: Database, _ sessions: [LoadedSession], _ now: Double = nowMs()) throws -> [JSON] {
+  public final class Memory {
+    var seen: [String: (mtime: JSON, checkedAt: Double, isEnded: Bool, note: JSON, count: JSON)] = [:]
+    public init() {}
+
+    static func brief(_ notes: [String]) -> (note: JSON, count: JSON) { (JSON(notes.last), JSON(notes.count)) }
+
+    public func note(_ id: String) -> JSON { ["note": seen[id]?.note ?? .null, "notesCount": seen[id]?.count ?? 0] }
+  }
+
+  public static func collect(_ db: Database, _ sessions: [LoadedSession], _ now: Double = nowMs(), memory: Memory = Memory()) throws -> [JSON] {
+    let ids = Set(sessions.flatMap { $0.subs.map(\.0) })
+    memory.seen = memory.seen.filter { ids.contains($0.key) }
     let get = try db.prepare("SELECT brief, notes, report, handed, started_at AS startedAt, ended_at AS endedAt, updated_at AS updatedAt, checked_at AS checkedAt, byte_offset AS offset, ino, mtime FROM subwork WHERE agent_id = ?")
+    lazy var isFull = ((try? db.prepare("SELECT COUNT(*) AS n FROM subwork").get()?["n"].jsNum) ?? 0) >= Double(KEEP_ROWS)
     var out: [JSON] = []
     for s in sessions where !s.subs.isEmpty {
       var stops: [String: Double] = [:], starts: [String: Double] = [:]
@@ -177,21 +189,31 @@ public enum Subwork {
       }
       for (id, f) in s.subs {
         guard SUB_ID.test(id), f["file"].truthy else { continue }
+        let stopAt: Double? = stops[id] ?? (f["finished"].truthy ? f["mtimeMs"].jsNum : nil)
+        func isEnded(_ done: Bool) -> Bool { stopAt != nil || done || now - f["mtimeMs"].jsNum >= QUIET_MS }
+        if let k = memory.seen[id], now - k.checkedAt < EVERY_MS || k.mtime == f["mtimeMs"] && (k.isEnded || !isEnded(false)) { continue }
         let p = try get.get(.string(id)).flatMap { $0.isNull ? JSON?.none : $0 }
-        if let p, now - p["checkedAt"].or(0).jsNum < EVERY_MS { continue }
+        func keep(_ mtime: JSON, _ ended: Bool, _ notes: [String]) {
+          let b = Memory.brief(notes)
+          memory.seen[id] = (mtime, now, ended, b.note, b.count)
+        }
+        if let p, now - p["checkedAt"].or(0).jsNum < EVERY_MS || p["mtime"] == f["mtimeMs"] && !p["endedAt"].isNull == isEnded(p["handed"].truthy) {
+          keep(p["mtime"], !p["endedAt"].isNull, safeList(p["notes"]))
+          continue
+        }
+        if p == nil, isEnded(false), isFull { keep(f["mtimeMs"], true, []); continue }
         var prev: JSON = .null
         if var x = p {
           x["notes"] = JSON(safeList(p!["notes"]))
           x["done"] = .bool(p!["handed"].truthy)
           prev = x
         }
-        let stopAt: Double? = stops[id] ?? (f["finished"].truthy ? f["mtimeMs"].jsNum : nil)
         let changed = p == nil || p!["mtime"] != f["mtimeMs"]
         let w = changed ? readWork(f["file"].jsText, prev) : .null
         if changed && w.isNull { continue }
         let v = w.isNull ? prev : w
-        let ended = stopAt != nil || v["done"].truthy || now - f["mtimeMs"].jsNum >= QUIET_MS
-        if let p, !changed, !p["endedAt"].isNull == ended { continue }
+        let ended = isEnded(v["done"].truthy)
+        keep(f["mtimeMs"], ended, v["notes"].array.compactMap(\.asString))
         let endedAt: JSON = !ended ? .null : (!changed && p != nil && !p!["endedAt"].isNull) ? p!["endedAt"] : .number(stopAt ?? f["mtimeMs"].jsNum)
         out.append([
           "id": .string(id), "session": .string(s.sid), "description": f["description"], "agentType": f["agentType"], "model": f["model"], "effort": f["effort"],
@@ -211,36 +233,20 @@ public enum Subwork {
   }
 
   @discardableResult
-  public static func refreshSubwork(_ db: Database, live: (Double) -> Bool = { _ in true }, now: Double = nowMs(), root: String? = nil) throws -> Int {
+  public static func refreshSubwork(_ db: Database, live: (Double) -> Bool = { _ in true }, now: Double = nowMs(), root: String? = nil, memory: Memory = Memory()) throws -> Int {
     let sessions = Sessions.loadSessions(db.dir, live: live, root: root, now: now)
-    let rows = try collect(db, sessions, now)
+    let rows = try collect(db, sessions, now, memory: memory)
     try saveWork(db, rows, now)
     return rows.count
   }
 
-  public static func notesFor(_ db: Database, _ ids: [String]) -> [String: JSON] {
-    var out: [String: JSON] = [:]
-    var list: [String] = []
-    for id in ids where !list.contains(id) && SUB_ID.test(id) { list.append(id) }
-    if list.isEmpty { return out }
-    guard let rows = try? db.prepare("SELECT agent_id AS id, notes FROM subwork WHERE agent_id IN (\(list.map { _ in "?" }.joined(separator: ", ")))").all(list.map { .string($0) }) else { return out }
-    for r in rows {
-      let n = safeList(r["notes"])
-      out[r["id"].jsText] = ["note": JSON(n.last), "notesCount": JSON(n.count)]
-    }
-    return out
-  }
-
-  public static func attachNotes(_ db: Database?, _ agentsList: [JSON]) -> [JSON] {
-    let ids = agentsList.flatMap { $0["subagents"].array }.map { $0["id"].jsText }
-    let m = db.map { notesFor($0, ids) } ?? [:]
-    return agentsList.map { a in
+  public static func attachNotes(_ agentsList: [JSON], _ note: (String) -> JSON) -> [JSON] {
+    agentsList.map { a in
       guard let subs = a["subagents"].asArray else { return a }
       var x = a
       x["subagents"] = .array(subs.map { s in
         var y = s
-        let add = m[s["id"].jsText] ?? ["note": .null, "notesCount": 0]
-        for (k, v) in add.entries { y[k] = v }
+        for (k, v) in note(s["id"].jsText).entries { y[k] = v }
         return y
       })
       return x

@@ -102,10 +102,11 @@ public enum Sessions {
     cutText(text.isNull ? "" : text.jsText, max)
   }
 
-  public static func parseEvents(_ text: String?) -> [JSON] {
+  public static func parseEvents(_ text: String?, from: Int = 0) -> [JSON] {
     var out: [JSON] = []
-    for (i, l) in (text ?? "").jsSplit("\n").enumerated() {
+    for (k, l) in (text ?? "").jsSplit("\n").enumerated() {
       guard let m = EVENT.exec(l) else { continue }
+      let i = from + k
       var e: JSON = ["t": .number(Double(m[1]!)!), "ppid": .number(Double(m[2]!)!), "event": .string(m[3]!), "i": JSON(i)]
       for kv in m[4]!.jsTrim.split(separator: " ", omittingEmptySubsequences: true) {
         guard let first = kv.first, let k = KEYS[first] else { continue }
@@ -155,91 +156,143 @@ public enum Sessions {
     return JSON(cutText(s, max))
   }
 
-  public final class FolderCache {
-    var projects: [String]?
-    var tried = false
+  public final class Memory {
+    struct Mark: Equatable {
+      let size: Int64, ino: UInt64, sec: Int, nsec: Int
+      var mtimeMs: Double { Double(sec) * 1000 + Double(nsec) / 1e6 }
+
+      init?(_ p: String) {
+        var st = stat()
+        guard stat(p, &st) == 0 else { return nil }
+        (size, ino, sec, nsec) = (st.st_size, st.st_ino, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec)
+      }
+    }
+
+    struct Lines { var mark: Mark, list: [JSON] = [], end: [JSON] = [], count = 0, used = 0 }
+
+    var lines: [String: Lines] = [:], infos: [String: (mark: Mark, v: JSON)] = [:], lists: [String: (mark: Mark, ids: [(id: String, file: String)])] = [:]
+    var folders: [String: String] = [:], round: Set<String> = []
+
     public init() {}
+
+    func read(_ dir: String, _ name: String, grows: Bool, _ parse: (String, Int) -> [JSON]) -> (list: [JSON], mtimeMs: Double)? {
+      let file = joinPath(dir, name)
+      guard !Sessions.isDir(file), let mark = Mark(file) else { return nil }
+      round.insert(file)
+      var k = lines[file] ?? Lines(mark: mark)
+      if lines[file] == nil || k.mark != mark {
+        if !grows || k.mark.ino != mark.ino || mark.size < k.used { k = Lines(mark: mark) }
+        guard let h = FileHandle(forReadingAtPath: file) else { return nil }
+        defer { try? h.close() }
+        try? h.seek(toOffset: UInt64(k.used))
+        let part = [UInt8]((try? h.readToEnd()) ?? Data()), whole = part.lastIndex(of: 10).map { $0 + 1 } ?? 0
+        func named(_ bytes: ArraySlice<UInt8>) -> [JSON] {
+          parse(String(decoding: bytes, as: UTF8.self), k.count).map { r in
+            var x = r
+            x["sid"] = .string(name)
+            return x
+          }
+        }
+        k.list += named(part[..<whole])
+        k.count += part[..<whole].count { $0 == 10 }
+        k.end = named(part[whole...])
+        k.used += whole
+        k.mark = mark
+        lines[file] = k
+      }
+      return (k.end.isEmpty ? k.list : k.list + k.end, mark.mtimeMs)
+    }
+
+    func info(_ file: String) -> JSON? {
+      guard let mark = Mark(file) else { return nil }
+      round.insert(file)
+      if let hit = infos[file], hit.mark == mark { return hit.v }
+      let v = Sessions.json(file) ?? .null
+      infos[file] = (mark, v)
+      return v
+    }
+
+    func agentFiles(_ dir: String) -> [(id: String, file: String)] {
+      guard let mark = Mark(dir) else { return [] }
+      round.insert(dir)
+      if let hit = lists[dir], hit.mark == mark { return hit.ids }
+      let ids = (Sessions.listDir(dir) ?? []).compactMap { n in AGENT_FILE.exec(n)?[1].map { (id: $0, file: joinPath(dir, n)) } }
+      lists[dir] = (mark, ids)
+      return ids
+    }
+
+    func folder(_ sid: String, _ transcript: JSON, _ root: String) -> String? {
+      if let known = folders[sid], Sessions.isDir(known) { return known }
+      folders[sid] = Sessions.folderOf(sid, transcript, root)
+      return folders[sid]
+    }
+
+    func forget() {
+      lines = lines.filter { round.contains($0.key) }
+      infos = infos.filter { round.contains($0.key) }
+      lists = lists.filter { round.contains($0.key) }
+      let sids = Set(lines.keys.map(basename))
+      folders = folders.filter { sids.contains($0.key) }
+      round = []
+    }
   }
 
-  public static func folderOf(_ sid: String, _ transcript: JSON, _ root: String, _ cache: FolderCache = FolderCache()) -> String? {
-    var tries: [String] = []
-    if let t = transcript.asString, !t.isEmpty, basename(t) == "\(sid).jsonl" {
-      let f = t.jsSlice(0, -6)
-      if f.hasPrefix(root + "/") { tries.append(f) }
-    }
-    if !cache.tried {
-      cache.tried = true
-      cache.projects = listDir(root)
-    }
-    for p in cache.projects ?? [] { tries.append(joinPath(root, p, sid)) }
-    return tries.first(where: isDir)
+  public static func folderOf(_ sid: String, _ transcript: JSON, _ root: String) -> String? {
+    if let t = transcript.asString, basename(t) == "\(sid).jsonl", t.hasPrefix(root + "/"), case let f = t.jsSlice(0, -6), isDir(f) { return f }
+    return listDir(root)?.lazy.map { joinPath(root, $0, sid) }.first(where: isDir)
   }
 
-  public static func readFiles(_ folder: String?, _ wanted: Set<String>, _ now: Double = nowMs()) -> (title: JSON, subs: [(String, JSON)]) {
+  static func readFiles(_ folder: String?, _ wanted: Set<String>, _ now: Double, _ memory: Memory) -> (title: JSON, subs: [(String, JSON)]) {
     guard let folder else { return (.null, []) }
-    let title = str(json(joinPath(folder, "custom-title.json"))?["customTitle"] ?? .null, TITLE_LEN)
+    let title = str(memory.info(joinPath(folder, "custom-title.json"))?["customTitle"] ?? .null, TITLE_LEN)
     let sub = joinPath(folder, "subagents")
     var subs: [(String, JSON)] = []
-    for n in listDir(sub) ?? [] {
-      guard let id = AGENT_FILE.exec(n)?[1] else { continue }
-      guard let m = mtime(joinPath(sub, n)), !(now - m > SUB_RECENT_MS && !wanted.contains(id)) else { continue }
-      let metaFile = joinPath(sub, "agent-\(id).meta.json")
-      let meta = json(metaFile) ?? .emptyObject
-      let info: JSON = [
-        "mtimeMs": .number(m), "startMs": JSON(mtime(metaFile)), "file": .string(joinPath(sub, n)), "finished": .bool(meta["finished"] == .bool(true)),
+    for (id, file) in memory.agentFiles(sub) {
+      guard let m = mtime(file), !(now - m > SUB_RECENT_MS && !wanted.contains(id)) else { continue }
+      let metaFile = joinPath(sub, "agent-\(id).meta.json"), meta = memory.info(metaFile) ?? .null
+      subs.append((id, [
+        "mtimeMs": .number(m), "startMs": JSON(memory.infos[metaFile]?.mark.mtimeMs), "file": .string(file), "finished": .bool(meta["finished"] == .bool(true)),
         "description": str(meta["description"], 80), "agentType": str(meta["agentType"], 40), "model": str(meta["model"], 40), "effort": str(meta["effort"], 20),
-      ]
-      if let i = subs.firstIndex(where: { $0.0 == id }) { subs[i].1 = info } else { subs.append((id, info)) }
+      ]))
     }
     return (title, subs)
   }
 
-  static func readDir(_ dir: String, _ parse: (String) -> JSON) -> [(String, JSON)] {
-    var out: [(String, JSON)] = []
-    for f in listDir(dir) ?? [] where FILE.test(f) {
-      let file = joinPath(dir, f)
-      guard let text = readUTF8(file), let m = mtime(file) else { continue }
-      out.append((f, ["list": parse(text), "mtimeMs": .number(m)]))
+  struct Told {
+    var records: [JSON] = [], events: [JSON] = [], file: JSON = .null, files: [(path: String, mtimeMs: Double)] = []
+    var ppids: [Double] {
+      var out: [Double] = [], seen = Set<Double>()
+      for p in records.map({ $0["ppid"].jsNum }) + events.map({ $0["ppid"].jsNum }) + (file.isNull ? [] : [file["ppid"].jsNum]) where seen.insert(p).inserted { out.append(p) }
+      return out
     }
+  }
+
+  static func told(_ stateDir: String, _ memory: Memory) -> [(sid: String, told: Told)] {
+    var out: [(sid: String, told: Told)] = [], at: [String: Int] = [:]
+    func each(_ dir: String, _ parse: (String, Int) -> [JSON], _ put: (inout Told, [JSON]) -> Void) {
+      for f in listDir(joinPath(stateDir, dir)) ?? [] where FILE.test(f) {
+        guard let r = memory.read(joinPath(stateDir, dir), f, grows: dir != SESSIONS_DIR, parse) else { continue }
+        if at[f] == nil { at[f] = out.count; out.append((f, Told())) }
+        put(&out[at[f]!].told, r.list)
+        out[at[f]!].told.files.append((joinPath(stateDir, dir, f), r.mtimeMs))
+      }
+    }
+    each(Now.NOW_DIR, { Now.parseNames($0, from: $1) }) { $0.records = $1 }
+    each(EVENTS_DIR, { parseEvents($0, from: $1) }) { $0.events = $1 }
+    each(SESSIONS_DIR, { t, n in n > 0 || t.isEmpty ? [] : [parseSession(t)].filter { !$0.isNull } }) { $0.file = $1.first ?? .null }
     return out
   }
 
-  public static func loadSessions(_ stateDir: String, live: (Double) -> Bool = { _ in true }, root: String? = nil, now: Double = nowMs()) -> [LoadedSession] {
+  public static func loadSessions(_ stateDir: String, live: (Double) -> Bool = { _ in true }, root: String? = nil, now: Double = nowMs(), memory: Memory = Memory()) -> [LoadedSession] {
     let root = root ?? projectsRoot()
-    let recs = readDir(joinPath(stateDir, Now.NOW_DIR)) { .array(Now.parseNames($0)) }
-    let evs = readDir(joinPath(stateDir, EVENTS_DIR)) { .array(parseEvents($0)) }
-    let files = readDir(joinPath(stateDir, SESSIONS_DIR)) { parseSession($0) }
-    func get(_ list: [(String, JSON)], _ k: String) -> JSON? { list.first { $0.0 == k }?.1["list"] }
-    var sids: [String] = []
-    var seen = Set<String>()
-    for k in recs.map(\.0) + evs.map(\.0) + files.map(\.0) where !seen.contains(k) {
-      seen.insert(k)
-      sids.append(k)
+    return told(stateDir, memory).map { sid, t in
+      var s = LoadedSession(sid: sid, records: t.records, events: t.events, file: t.file, ppids: t.ppids)
+      if s.ppids.contains(where: live) {
+        let wanted = Set((t.records.map { $0["agentId"] } + t.events.map { $0["agentId"] }).filter(\.truthy).map(\.jsText))
+        (s.title, s.subs) = readFiles(memory.folder(sid, t.file["transcript"], root), wanted, now, memory)
+      }
+      return s
     }
-    let cache = FolderCache()
-    var out: [LoadedSession] = []
-    for sid in sids {
-      let records = (get(recs, sid)?.array ?? []).map { r -> JSON in
-        var x = r
-        x["sid"] = .string(sid)
-        return x
-      }
-      let events = get(evs, sid)?.array ?? []
-      let file = get(files, sid) ?? .null
-      var ppids: [Double] = []
-      for p in records.map({ $0["ppid"].jsNum }) + events.map({ $0["ppid"].jsNum }) + (file.isNull ? [] : [file["ppid"].jsNum]) where !ppids.contains(p) {
-        ppids.append(p)
-      }
-      var s = LoadedSession(sid: sid, records: records, events: events, file: file, ppids: ppids)
-      if ppids.contains(where: live) {
-        let wanted = Set((records.map { $0["agentId"] } + events.map { $0["agentId"] }).filter(\.truthy).map(\.jsText))
-        let r = readFiles(folderOf(sid, file["transcript"], root, cache), wanted, now)
-        s.title = r.title
-        s.subs = r.subs
-      }
-      out.append(s)
-    }
-    return out
   }
 
   static func after(_ x: JSON, _ y: JSON) -> Bool {
@@ -330,33 +383,14 @@ public enum Sessions {
   }
 
   @discardableResult
-  public static func pruneSessions(_ stateDir: String, _ live: (Double) -> Bool, _ now: Double = nowMs()) throws -> Int {
-    let dirs = [Now.NOW_DIR, EVENTS_DIR, SESSIONS_DIR].map { joinPath(stateDir, $0) }
-    var by: [(String, [(dir: Int, path: String)])] = []
-    for (di, d) in dirs.enumerated() {
-      for f in listDir(d) ?? [] where FILE.test(f) {
-        if let i = by.firstIndex(where: { $0.0 == f }) { by[i].1.append((di, joinPath(d, f))) } else { by.append((f, [(di, joinPath(d, f))])) }
-      }
-    }
+  public static func pruneSessions(_ stateDir: String, _ live: (Double) -> Bool, _ now: Double = nowMs(), memory: Memory = Memory()) throws -> Int {
     var removed = 0
-    for (_, list) in by {
-      var texts: [(dir: Int, path: String, text: String, m: Double)] = []
-      var ok = true
-      for x in list {
-        guard let t = readUTF8(x.path), let m = mtime(x.path) else { ok = false; break }
-        texts.append((x.dir, x.path, t, m))
-      }
-      if !ok { continue }
-      let recs = texts.filter { $0.dir == 0 }.flatMap { Now.parseNames($0.text) }
-      let evs = texts.filter { $0.dir == 1 }.flatMap { parseEvents($0.text) }
-      let file = texts.filter { $0.dir == 2 }.map { parseSession($0.text) }.first { !$0.isNull }
-      let last = evs.last
-      let ended = last?["event"].asString == "SessionEnd" && !recs.contains { $0["t"].jsNum > last!["t"].jsNum } && now - last!["t"].jsNum * 1000 > ENDED_GRACE_MS
-      let old = texts.allSatisfy { now - $0.m >= KEEP_MS }
-      let alive = (recs.map { $0["ppid"].jsNum } + evs.map { $0["ppid"].jsNum } + (file.map { [$0["ppid"].jsNum] } ?? [])).contains(where: live)
-      if !ended && !(old && !alive) { continue }
-      for x in texts { unlink(x.path) }
-      removed += texts.count
+    for (_, t) in told(stateDir, memory) {
+      let last = t.events.last
+      let ended = last?["event"].asString == "SessionEnd" && !t.records.contains { $0["t"].jsNum > last!["t"].jsNum } && now - last!["t"].jsNum * 1000 > ENDED_GRACE_MS
+      if !ended && (!t.files.allSatisfy { now - $0.mtimeMs >= KEEP_MS } || t.ppids.contains(where: live)) { continue }
+      for f in t.files { unlink(f.path) }
+      removed += t.files.count
     }
     return removed
   }

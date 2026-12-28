@@ -10,13 +10,13 @@ enum ProcsCommand {
     let sessions = Sessions.sessionFacts(Store.stateDir(), live: { live.contains($0) }, now: at)
     var jobs: [JSON] = []
     var estimates: JSON = .null
-    var db: Database? = nil
+    let work = Subwork.Memory()
     do {
       let d = try Store.open()
-      db = d
+      defer { d.close() }
       let all = try Store.queue(d)
       jobs = all["waiting"].array + all["running"].array + all["finishing"].array
-      _ = try Subwork.refreshSubwork(d, live: { live.contains($0) }, now: at)
+      _ = try Subwork.refreshSubwork(d, live: { live.contains($0) }, now: at, memory: work)
       estimates = try Store.loadEstimates(d, c.types, c.limits)
       var marked: [Double: JSON] = [:]
       for r in try Idle.idleRows(d, Procs.agentProcs(rows), at, c.limits) { marked[r["pid"].jsNum] = r }
@@ -28,9 +28,8 @@ enum ProcsCommand {
       }
     } catch {}
     var data = Procs.leftovers(rows)
-    let agents = Subwork.attachNotes(db, Procs.agents(rows, jobs, at: at, sessions: sessions, idleLimit: Idle.limitFn(c.limits, c.types, estimates)))
+    let agents = Subwork.attachNotes(Procs.agents(rows, jobs, at: at, sessions: sessions, idleLimit: Idle.limitFn(c.limits, c.types, estimates)), work.note)
     data["agents"] = .array(agents)
-    db?.close()
     c.say(data, ([Procs.procsText(data)] + Idle.idleText(agents, c.limits["queue"])).joined(separator: "\n"))
   }
 }

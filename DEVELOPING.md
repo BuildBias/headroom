@@ -66,13 +66,14 @@ Fail open: any Headroom error before start runs the command directly.
 
 ## The keeper
 
-`headroom keep`: one process per state folder. It owns the queue, the running jobs, notes and hints.
+`headroom keep`: one process per state folder. It owns the queue, the running jobs, notes and hints, and it is the one that looks at the Mac.
 
 | File in `native/Sources/HeadroomCore/Run/` | Role |
 | --- | --- |
 | `Keeper.swift` | the queue without clock, files or locks: `on(event, now)` gives effects; `Promises` holds an answer until its change is saved |
 | `Book.swift` | `Book` saves changes in one transaction; `Sight` reads the Mac, estimates and older versions' jobs |
-| `Serve.swift` | the process: one kqueue loop, one storing and one reading thread |
+| `Watch.swift` | `Watchers`: who watches and when the next look is due; `Watch`: one look, what it remembers for the next, and the answers built from it |
+| `Serve.swift` | the process: one kqueue loop, one thread each for storing, deciding and watching |
 | `Wire.swift` | socket, messages (one JSON object per line), events |
 | `Link.swift` | the client's end: finds or starts the keeper |
 
@@ -83,6 +84,11 @@ Fail open: any Headroom error before start runs the command directly.
 - `beat_gap` 0 on a running row: started by the keeper. Without it, an older version gave the place, and the keeper starts the job.
 - Nothing is told before it is saved. A start is refused when older versions changed the queue since the look it is based on.
 - SQLite in WAL with `synchronous = NORMAL`: a commit syncs only when it is the first after a checkpoint emptied the log. The keeper makes checkpoints itself, when nothing runs, and that first commit right after.
+- `watch` (`panel` true or false) sends states until the connection closes: `icon` every `pollSeconds`, `panel` every 4 s, both within 0.25 s of a queue change. Nobody watching: no looks.
+- A reader that does not keep up gets the newest state; older unsent ones are dropped.
+- `look` is one question (`status`, `reading`, `board`, `room`, `holders`, `panel`, `app`, `subagent`). A sandbox without network builds the same answer itself with its own `Watch`.
+- A look remembers: processes by pid and start (`Crowd.swift`), energy and network samples (`Scan.swift`), session files by size, time and inode, peaks, idle times. Tables get idle times, peaks and history every `historyEverySeconds`.
+- `watch`, `look` and `hello` carry `v` 2: a keeper of 0.3.23 or older leaves. Who asked then starts the new one under `keeper.turn`, so waiting older commands cannot start an old one first. All other messages stay `v` 1.
 - Everything that shows a decision stays `JSON`, as in `Admit`; the keeper's events, effects and changes are typed.
 - `HEADROOM_WALKS=1500 swift test --filter KeeperTests`: 12,000 random queues.
 
@@ -108,9 +114,11 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 - Bundle: `Contents/Helpers/headroom`, `Contents/Resources/hooks`, `Contents/Resources/bin/headroom` (link).
 - Finds the CLI: bundled, `~/.headroom/bin/headroom`, then `PATH`.
 - First launch turns on Open at Login once; the menu toggle keeps working.
-- Finds the tool folder: `HEADROOM_DIR`, up from the app, newest Claude plugin cache, `~/.headroom/headroom`.
-- Finds node: `HEADROOM_NODE`, login shell `PATH`, Homebrew, `/usr/local`, newest nvm.
-- Runs `headroom view --port 0` and shows the page in a panel.
+- Finds the config beside the tool: `HEADROOM_DIR`, up from the app, newest Claude plugin cache, `~/.headroom/headroom`.
+- `Feed.swift`: runs `headroom keep --address` (makes sure a keeper runs, prints its socket), connects and watches; waits 1, 2, 4 … 60 s between attempts; three missed states mean not connected.
+- `Page.swift`: serves `lib/view.html`, the last state and icons under `headroom://panel/`; a new state tells the page to draw (`headroomPush`). The page polls only in the browser.
+- Watches as panel until the page has drawn once and while the panel is open, as icon otherwise.
+- Open in Browser starts `headroom view --port 0`, which leaves after 15 minutes without a request.
 - Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.
 - Energy list: an app group shows while it uses something now: power of at least `SHOWN_W` (0.005 W: the smallest value the panel prints as non-zero, two decimals), %CPU (other users' processes), or memory ≥ `MEM_NOISE_MB` (`Apps.swift`, 20 MB: the largest sample-to-sample memory rise of a job at rest, measured 17–18 Dec).
 - Uninstall Headroom…: bundled `headroom uninstall --all --yes`, then `--unregister`, Trash, quit.

@@ -53,12 +53,20 @@ public enum Book {
         case .reading(let r, let q): try Store.keepReading(db, now, r, q)
         case .sweep: try Store.sweep(db, now, old: true)
         case .sample(let every): Store.sampleMemory(db, now, every: every)
+        case .learned(let l): try db.part { try l.save(db) }
         }
       }
       try Notes.touch(db, now)
       if !out.refused.isEmpty { out.top = try db.prepare("SELECT MAX(id) AS top FROM jobs").get()!["top"].or(0).jsNum }
     }
     if queue { Store.wake(db.dir) }
+    return out
+  }
+
+  static func queue(_ db: Database, _ mine: [JSON]?) throws -> JSON {
+    let rows = try db.prepare("SELECT * FROM jobs\(mine == nil ? "" : " WHERE heartbeat != 0") ORDER BY id").all().map(Store.asJob), living = rows.filter(Store.supervised)
+    var out = Keeper.queue(jsSort((mine ?? []) + living) { $0["id"].jsNum - $1["id"].jsNum })
+    out["dead"] = .bool(living.count < rows.count)
     return out
   }
 
@@ -102,19 +110,16 @@ extension Book {
   }
 }
 
-public final class Sight {
-  public let db: Database
+public final class Settings {
   let env: [String: String]
-  var limits = Limits.defaults, types = Types.defaultTypes
-  var stamp = "", taken: (at: Double, result: JSON) = (0, .null), kept = 0.0, onsets: [(at: Double, mb: Double)] = [], seen = 0.0
+  public private(set) var limits = Limits.defaults, types = Types.defaultTypes, stamp = ""
 
-  public init(_ db: Database, env: [String: String] = Env.current) {
-    self.db = db
+  public init(_ env: [String: String]) {
     self.env = env
-    settings()
+    refresh()
   }
 
-  func settings() {
+  func refresh() {
     let file = Paths.configFile(env)
     var st = stat()
     let now = stat(file, &st) == 0 ? "\(file) \(st.st_size) \(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)" : "none"
@@ -124,21 +129,39 @@ public final class Sight {
     if let s = Env.get("HEADROOM_POLL_SECONDS", env).map({ JSON.string($0).jsNum }), s > 0 { limits["queue"]["pollSeconds"] = .number(s) }
     types = (try? Types.buildTypes(limits["types"])) ?? Types.defaultTypes
   }
+}
 
-  func onsets(_ now: Double) throws -> [JSON] {
-    let keep = now - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000
-    onsets = (onsets.filter { $0.at >= keep && $0.at < seen } + (try Store.onsets(db, now, after: seen)).map { ($0["at"].jsNum, $0["onset_mb"].jsNum) }).sorted { $0.mb < $1.mb }
+struct Onsets {
+  var list: [(at: Double, mb: Double)] = [], seen = 0.0
+
+  mutating func read(_ db: Database, _ now: Double) throws -> [JSON] {
+    let keep = now - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000, from = seen
+    list = (list.filter { $0.at >= keep && $0.at < from } + (try Store.onsets(db, now, after: from)).map { ($0["at"].jsNum, $0["onset_mb"].jsNum) }).sorted { $0.mb < $1.mb }
     seen = now - Limits.MEMORY_HISTORY["gapSeconds"].jsNum * 1000
-    return onsets.map { .number($0.mb) }
+    return list.map { .number($0.mb) }
+  }
+}
+
+public final class Sight {
+  public let db: Database
+  let env: [String: String], settings: Settings
+  var taken: (at: Double, result: JSON) = (0, .null), kept = 0.0, onsets = Onsets()
+  var limits: JSON { settings.limits }
+  var types: TypeSet { settings.types }
+
+  public init(_ db: Database, env: [String: String] = Env.current) {
+    self.db = db
+    self.env = env
+    settings = Settings(env)
   }
 
   func reading(_ now: Double, maxAge: Double) throws -> JSON {
     if now - taken.at < maxAge { return taken.result }
     var readings: JSON
-    if Env.get("HEADROOM_FAKE_READING", env) != nil { readings = try Store.takeReading(db.dir, false, env).readings } else {
+    if let fake = try Store.fakeReading(env) { readings = fake.readings } else {
       readings = ["memory": Native.memory(), "cpu": Native.cpu(), "disk": Read.readDisk() ?? .null, "battery": Native.battery() ?? .null, "thermal": Native.thermal()]
     }
-    if readings["memory"].truthy, let m = try? Store.memoryFacts(db, readings["memory"], limits, now, onsets: onsets(now)) { readings["memory"] = m }
+    if readings["memory"].truthy, let m = try? Store.memoryFacts(db, readings["memory"], limits, now, onsets: onsets.read(db, now)) { readings["memory"] = m }
     let history = try db.prepare("SELECT at, free_gb AS freeGB FROM readings WHERE at >= ?").all(.number(now - 600000))
     var result: JSON = ["at": .string(isoString(now)), "readings": readings]
     for (k, v) in Verdict.judge(readings, limits, history: history, now: now).entries { result[k] = v }
@@ -146,8 +169,10 @@ public final class Sight {
     return result
   }
 
+  func take(_ at: Double, _ result: JSON) { if at > taken.at { taken = (at, result) } }
+
   public func look(_ jobs: [JSON], seats: Set<Int> = [], fresh: Bool, _ now: Double = nowMs()) throws -> (look: Look, changes: [Change]) {
-    settings()
+    settings.refresh()
     var look = Look(), changes: [Change] = []
     look.seats = seats
     look.limits = limits
@@ -175,11 +200,9 @@ public final class Sight {
   }
 
   public func facts(_ ask: JSON, _ mine: [JSON]?, _ now: Double = nowMs()) throws -> JSON {
-    settings()
-    let rows = try db.prepare("SELECT * FROM jobs\(mine == nil ? "" : " WHERE heartbeat != 0") ORDER BY id").all().map(Store.asJob), living = rows.filter(Store.supervised)
-    var out = Keeper.queue(jsSort((mine ?? []) + living) { $0["id"].jsNum - $1["id"].jsNum })
+    settings.refresh()
+    var out = try Book.queue(db, mine)
     out["now"] = .number(now)
-    out["dead"] = .bool(living.count < rows.count)
     if ask["notes"].truthy { out["notes"] = .array(try Notes.active(db, project: ask["project"], everything: ask["everything"].truthy, notSession: ask["session"], now: now)) }
     let me = ask["me"], others = out["waiting"].array + out["running"].array
     if !me.truthy { return out }
@@ -191,7 +214,8 @@ public final class Sight {
     out["instant"] = JSON(try Store.instantFails(db, me["project"], now - limits["queue"]["instantFailWindowMinutes"].jsNum * 60000).count)
     if ask["counted"].truthy { return out }
     let known = try Store.latestRoom(db)
-    out["reading"] = known.truthy && now - (parseISO(known["at"].jsText) ?? .nan) < 120000 ? known : try reading(now, maxAge: 120000)
+    let at = known.truthy ? parseISO(known["at"].jsText) ?? .nan : .nan
+    out["reading"] = now - at < 120000 && at > taken.at ? known : try reading(now, maxAge: 120000)
     return out
   }
 }
