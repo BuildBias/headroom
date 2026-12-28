@@ -144,12 +144,12 @@ public enum Hook {
 
   static func undef(_ v: JSON) -> String { v.isNull ? "undefined" : v.jsText }
 
-  public static func answer(_ input: String, _ limits: JSON, _ types: TypeSet, tell: [String] = [], env: [String: String] = Env.current) throws -> JSON? {
+  public static func answer(_ input: String, _ limits: JSON, _ types: TypeSet, tell: [String] = [], env: [String: String] = Env.current, facts: ((JSON) throws -> JSON)? = nil) throws -> JSON? {
     let event = try JSON.parse(input)
     guard let command = event["tool_input"]["command"].asString else { return context(tell) }
     let isHeadroom = callsHeadroom(command)
     let run = isHeadroom ? headroomRunOf(command, types) : nil
-    if isHeadroom { rememberRun(event, command, env) }
+    if isHeadroom && facts == nil { hint(event, Hints.headroomRunKey(command), env) }
     if let run, let m = missingEnv(command, run) {
       let reason = "Headroom: name the variables set in front of this run, so its times are kept apart from other settings. Run exactly this instead: \(m.fixed)"
       return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
@@ -157,55 +157,39 @@ public enum Hook {
     guard let hit = run ?? (isHeadroom ? nil : Types.locate(command, types)) else { return context(tell) }
     let timeout = timeoutOf(event, env)
     if run != nil && timeout == nil { return context(tell) }
-    let db = try Store.open(Paths.stateDir(env), busyMs: 2000)
-    defer { db.close() }
-    let q = try Store.queue(db)
-    let waiting = q["waiting"].array, running = q["running"].array, quiet = run != nil || (!hit.type.heavy && waiting.isEmpty && running.isEmpty)
-    if quiet && timeout == nil { return context(tell) }
-    let now = nowMs()
     let cwd = event["cwd"].asString.flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
-    let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at)))
-    let cmdKey = seenKey(command, cwd, hit)
-    let me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "arrivedAt": .number(now), "key": JSON(cmdKey)]
-    let estimates = try Store.estimates(db, types, limits, for: [me] + (quiet ? [] : waiting + running), counted: false)
-    let e = Store.withCommand(Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey), Store.commandId(db, cmdKey))
+    let project = projectOf(cwd, command.jsSlice(0, max(0, hit.at))), cmdKey = seenKey(command, cwd, hit)
+    var me: JSON = ["id": -1, "type": .string(hit.type.name), "heavy": .bool(hit.type.heavy), "project": .string(project), "priority": 0, "key": JSON(cmdKey)]
+    let ask: JSON = ["me": me, "quiet": .bool(run != nil), "notes": .bool(run == nil), "project": .string(project), "session": event["session_id"].isString ? event["session_id"] : .null]
+    let f = try facts?(ask) ?? Link.facts(ask, within: Wire.ANSWER_MS, env)
+    let waiting = f["waiting"].array, running = f["running"].array, estimates = f["estimates"], now = f["now"].jsNum, r = f["reading"]
+    me["arrivedAt"] = .number(now)
+    let e = Store.withCommand(Estimate.estimateOf(estimates, hit.type.name, .string(project), key: cmdKey), f["command"].asInt)
     let cutoff = cutoffLine(e, timeout)
-    if quiet { return context(tell + [cutoff].compactMap { $0 }) }
-    let r = try Store.latestRoom(db)
-    let fresh = r.truthy && now - (parseISO(r["at"].jsText) ?? .nan) < 120000
-    var freeGB: Double? = fresh ? r["readings"]["disk"]["freeGB"].asDouble : nil
-    if freeGB == nil { freeGB = Read.readDisk()?["freeGB"].asDouble }
+    if f["quiet"].truthy { return context(tell + [cutoff].compactMap { $0 }) }
+    let freeGB = r["readings"]["disk"]["freeGB"].asDouble
     let d = Report.diskEffect(freeGB, e["diskMB"].asDouble, limits)
     let all = waiting + [me]
     let decision = Admit.decide(waiting: all, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
-    var wait = !waiting.isEmpty || !running.isEmpty ? "unknown" : "none from other jobs"
-    if fresh {
-      let w = Admit.expectedWait(me, waiting: all, running: running, estimates: estimates, decision: decision, now: now)
-      let n = decision["need"]["-1"]
-      let blocked = decision["blocked"]["-1"].asString
-      wait = w == 0 ? "none, it would start now"
-        : blocked == "stuck" && n.truthy ? stuckText(n)
-        : w == nil ? "unknown (\(blocked == "mac" ? "held by the Mac's state: " : "")\(undef(decision["because"]["-1"])))"
-        : "about \(Format.span(w))"
-    }
+    let w = Admit.expectedWait(me, waiting: all, running: running, estimates: estimates, decision: decision, now: now)
+    let n = decision["need"]["-1"], blocked = decision["blocked"]["-1"].asString
+    let wait = w == 0 ? "none, it would start now"
+      : blocked == "stuck" && n.truthy ? stuckText(n)
+      : w == nil ? "unknown (\(blocked == "mac" ? "held by the Mac's state: " : "")\(undef(decision["because"]["-1"])))"
+      : "about \(Format.span(w))"
     let standing = decision["running"]
     let busy = running.map { Format.who($0, Admit.standingText(standing[$0["id"].jsText])) }.joined(separator: ", ")
     let queued = waiting.isEmpty ? "" : " (\(waiting.prefix(3).map { Format.who($0) }.joined(separator: ", "))\(waiting.count > 3 ? " and more" : ""))"
-    var notes: [String] = [], instant: [JSON] = []
-    do {
-      let all = try Notes.active(db, project: .string(project), notSession: event["session_id"].isString ? event["session_id"] : .null, now: now)
-      notes = Notes.noteLines(all, all.count > 2 ? 1 : 2, now)
-      instant = try Store.instantFails(db, .string(project), now - limits["queue"]["instantFailWindowMinutes"].jsNum * 60000)
-    } catch {}
+    let notes = Notes.noteLines(f["notes"].array, f["notes"].array.count > 2 ? 1 : 2, now), instant = f["instant"].jsNum
     let head = hit.type.heavy
       ? "Headroom: this is a heavy \(hit.type.name) command (\(usual(e))); agents on this Mac take turns for heavy work."
       : "Headroom: other jobs are running or queued on this Mac, so this \(hit.type.name) command (\(usual(e))) takes its turn too."
     var lines: [String?] = [
       head,
       "Run exactly this instead (keep any cd ... && in front, as shown): \(redirect(command, hit, event["session_id"]))",
-      "Other Headroom jobs now running: \(busy.isEmpty ? "nothing" : busy); \(waiting.count) waiting\(queued); estimated wait \(wait)\(fresh ? "" : " (no recent reading)").",
+      "Other Headroom jobs now running: \(busy.isEmpty ? "nothing" : busy); \(waiting.count) waiting\(queued); estimated wait \(wait).",
       d["crosses"].truthy ? "Disk (the Mac's state): \(d["nowGB"]) GB free now, about \(d["atPeakGB"]) GB at its peak (\(Format.size(e["diskMB"]))), under the \(d["limitGB"]) GB \(d["crosses"]) limit." : nil,
-      instant.count >= 2 ? "\(Report.instantHereText(JSON(instant.count), limits["queue"]["instantFailWindowMinutes"]))." : nil,
+      instant >= 2 ? "\(Report.instantHereText(.number(instant), limits["queue"]["instantFailWindowMinutes"]))." : nil,
     ]
     lines += notes.map { $0 }
     lines.append(cutoff)
@@ -217,15 +201,13 @@ public enum Hook {
     ]
     let reason = lines.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
     let key = wrapped(command, hit).map { Hints.keyOf(["sh", "-c", $0.body]) } ?? Hints.commandKey(command, hit.at)
-    _ = try? Hints.saveHint(db, session: event["session_id"], key: JSON(key), description: event["tool_input"]["description"], now: now)
+    if facts == nil { hint(event, key, env) }
     return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": .string(reason)]]
   }
 
-  static func rememberRun(_ event: JSON, _ command: String, _ env: [String: String]) {
-    guard event["tool_input"]["description"].isString, event["session_id"].isString, let key = Hints.headroomRunKey(command) else { return }
-    guard let db = try? Store.open(Paths.stateDir(env), busyMs: 200) else { return }
-    defer { db.close() }
-    _ = try? Hints.saveHint(db, session: event["session_id"], key: .string(key), description: event["tool_input"]["description"])
+  static func hint(_ event: JSON, _ key: String?, _ env: [String: String]) {
+    guard let key, event["tool_input"]["description"].isString, event["session_id"].isString else { return }
+    _ = try? Link(env).ask(["ask": "hint", "session": event["session_id"], "key": .string(key), "description": event["tool_input"]["description"]], within: Wire.ANSWER_MS)
   }
 
   static let EVENTS: [String: [String]] = [

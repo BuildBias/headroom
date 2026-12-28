@@ -194,12 +194,11 @@ public enum Shadow {
     }
   }
 
-  @discardableResult
-  public static func shadowStep(_ db: Database, _ ctx: Ctx) throws -> Int {
-    if memoryHeld(ctx.decision).isEmpty { return 0 }
+  public static func shadowStep(_ db: Database, _ ctx: Ctx) throws -> [JSON] {
+    if memoryHeld(ctx.decision).isEmpty { return [] }
     var c = ctx
     c.look = try lookupFor(db, ctx.limits, ctx.now)
-    return try saveShadow(db, shadowFor(c), ctx.now)
+    return shadowFor(c)
   }
 
   public static func windowState(_ rows: [JSON]) -> JSON {

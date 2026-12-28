@@ -68,7 +68,6 @@ public enum Hints {
   public static func saveHint(_ db: Database, session: JSON, key: JSON, description: JSON, now: Double = nowMs()) throws -> Bool {
     guard let name = cleanName(description), key.truthy, let s = session.asString, !s.isEmpty else { return false }
     let sid = s.jsSlice(0, 64)
-    try db.exec("PRAGMA busy_timeout = 200")
     try db.tx {
       try db.prepare("DELETE FROM hints WHERE at < ? OR (session = ? AND key = ?)").run(.number(now - HINT_MS), .string(sid), key)
       try db.prepare("INSERT INTO hints (session, key, description, at) VALUES (?, ?, ?, ?)").run(.string(sid), key, .string(name), .number(now))

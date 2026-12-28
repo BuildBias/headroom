@@ -68,7 +68,7 @@ enum RunCommand {
         type: type ?? fallback, argv: o.argv, label: o.label, priority: priority, maxWait: maxWait, force: o.force, session: o.session,
         keepTmp: o.keepTmp, ownTmp: o.ownTmp ?? (c.limits["queue"]["ownTmp"] != .bool(false)), quiet: o.quiet, broken: broken)
       options.env = o.env
-      c.exitCode = Run.run(c.limits, c.types, options)
+      c.exitCode = Run.run(c.limits, options)
     }
   }
 }

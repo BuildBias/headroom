@@ -264,151 +264,21 @@ public enum Run {
     return "\(d["blocked"][id].asString ?? "") \(numRe.replace(d["because"][id].asString ?? "", "#"))"
   }
 
-  static func stuckLines(_ job: JSON, _ ctx: JSON, _ n: JSON, _ held: [String] = []) -> [String] {
+  static func stuckLines(_ job: JSON, _ ctx: JSON, _ n: JSON) -> [String] {
     let basis = Admit.estOf(ctx["estimates"], job)["basis"].or("guess")
     let disk = n["resource"].asString == "disk"
-    return ["headroom: stuck: needs \(Format.gb(n["needMB"]))\(disk ? " disk" : "") (\(basis)), \(disk ? "free above the floor" : "room") \(Format.gb(n["afterMB"])) even after Headroom jobs end"]
-      + held
-      + ["headroom: options: stop this, rerun with --force after \"run\"; \(disk ? "free disk space" : "use fewer workers; stop your own leftovers")"]
+    return [
+      "headroom: stuck: needs \(Format.gb(n["needMB"]))\(disk ? " disk" : "") (\(basis)), \(disk ? "free above the floor" : "room") \(Format.gb(n["afterMB"])) even after Headroom jobs end",
+      "headroom: options: stop this, rerun with --force after \"run\"; \(disk ? "free disk space" : "use fewer workers; stop your own leftovers")",
+    ]
   }
 
-  public static func waitLines(_ job: JSON, _ ctx: JSON, _ holders: [JSON] = []) -> [String] {
+  public static func waitLines(_ job: JSON, _ ctx: JSON) -> [String] {
     let n = ctx["decision"]["need"][idText(job)]
-    let held = n["resource"].asString == "memory" && !holders.isEmpty ? ["headroom: held by: \(holders.map(holderText).joined(separator: ", "))"] : []
-    if ctx["decision"]["blocked"][idText(job)].asString != "stuck" || !n.truthy { return [waitLine(job, ctx)] + held }
-    return stuckLines(job, ctx, n, held)
-  }
-
-  public static func step(_ db: Database, _ limits: JSON, _ types: TypeSet, _ me: Double?, asked: [JSON] = [], admit: Bool = true, fresh: Bool = false, every: Double = 0) throws -> JSON {
-    let r = try Store.reading(db, limits, fresh: fresh)
-    var seen: Shadow.Ctx? = nil
-    let st: JSON = try db.tx {
-      let now = nowMs()
-      if let me { try Store.beat(db, me, now, every: every) }
-      try Store.sweep(db, now)
-      let q = try Store.queue(db)
-      let waiting = q["waiting"].array, running = q["running"].array
-      let estimates = try Store.estimates(db, types, limits, for: waiting + running + asked, counted: !asked.isEmpty)
-      let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
-      seen = Shadow.Ctx(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now, decision: decision)
-      if admit {
-        for jid in decision["admit"].array {
-          try db.prepare("UPDATE jobs SET state = 'running', started_at = ? WHERE id = ? AND state = 'waiting'").run(.number(now), jid)
-        }
-      }
-      let mine = try me.flatMap { try db.prepare("SELECT state FROM jobs WHERE id = ?").get(.number($0)) }
-      var out: JSON = ["now": .number(now)]
-      if admit && !decision["admit"].array.isEmpty {
-        for (k, v) in try Store.queue(db).entries { out[k] = v }
-      } else {
-        out["waiting"] = .array(waiting)
-        out["running"] = .array(running)
-      }
-      out["estimates"] = estimates
-      out["decision"] = decision
-      out["reading"] = r
-      out["state"] = mine?["state"] ?? .null
-      return out
-    }
-    if admit && !st["decision"]["admit"].array.isEmpty { Store.wake(db.dir) }
-    if admit, let seen { _ = try? Shadow.shadowStep(db, seen) }
-    return st
-  }
-
-  final class SignalBox: @unchecked Sendable {
-    static let shared = SignalBox()
-    private let lock = NSLock()
-    private var pending: [Int32] = []
-    private var sources: [DispatchSourceSignal] = []
-    private var installed = false
-
-    func install() {
-      lock.lock()
-      defer { lock.unlock() }
-      if installed { return }
-      installed = true
-      signal(SIGPIPE, SIG_IGN)
-      for (_, s) in SIGNALS {
-        signal(s, SIG_IGN)
-        let src = DispatchSource.makeSignalSource(signal: s, queue: .global())
-        src.setEventHandler { [unowned src] in self.push(s, Int(src.data)) }
-        src.resume()
-        sources.append(src)
-      }
-    }
-
-    private func push(_ s: Int32, _ n: Int) {
-      lock.lock()
-      for _ in 0..<Swift.max(1, n) { pending.append(s) }
-      lock.unlock()
-    }
-
-    func take() -> [Int32] {
-      lock.lock()
-      defer { lock.unlock() }
-      let p = pending
-      pending = []
-      return p
-    }
+    return ctx["decision"]["blocked"][idText(job)].asString != "stuck" || !n.truthy ? [waitLine(job, ctx)] : stuckLines(job, ctx, n)
   }
 
   static func name(_ sig: Int32) -> String { SIGNAL_NAMES[sig] ?? "SIG\(sig)" }
-
-  final class Waker: @unchecked Sendable {
-    private let lock = NSLock()
-    private var hit = false, moved = false
-    private var src: DispatchSourceFileSystemObject? = nil
-    let file: String
-
-    init(_ dir: String) {
-      file = Store.wakeFile(dir)
-      watch()
-    }
-
-    deinit { src?.cancel() }
-
-    private func watch() {
-      src?.cancel()
-      src = nil
-      let made = open(file, O_WRONLY | O_CREAT, 0o644)
-      if made >= 0 { close(made) }
-      let fd = open(file, O_EVTONLY)
-      guard fd >= 0 else { return }
-      let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .attrib, .extend, .delete, .rename], queue: .global())
-      s.setEventHandler { [weak self, unowned s] in
-        guard let self else { return }
-        let gone = !s.data.isDisjoint(with: [.delete, .rename])
-        self.lock.lock()
-        self.hit = true
-        if gone { self.moved = true }
-        self.lock.unlock()
-      }
-      s.setCancelHandler { close(fd) }
-      s.resume()
-      src = s
-    }
-
-    func take() -> Bool {
-      lock.lock()
-      let h = hit, m = moved
-      hit = false
-      moved = false
-      lock.unlock()
-      if m { watch() }
-      return h
-    }
-  }
-
-  static func pause(_ ms: Double, _ woke: () -> Bool = { false }) -> Int32? {
-    let until = nowMs() + ms
-    while true {
-      if let s = SignalBox.shared.take().first { return s }
-      if woke() { return nil }
-      let left = until - nowMs()
-      if left <= 0 { return nil }
-      usleep(useconds_t(Swift.min(left, 20) * 1000))
-    }
-  }
 
   struct Child {
     var pid: pid_t
@@ -419,15 +289,18 @@ public enum Run {
     [Int32(0), 1, 2].contains { isatty($0) != 0 && tcgetpgrp($0) == getpgrp() }
   }
 
-  static func spawn(_ argv: [String], _ env: [String: String]) -> Result<Child, SysError> {
-    let group = !ownsTerminal()
+  static func spawn(_ argv: [String], _ env: [String: String], keeper: Int32? = nil) -> Result<Child, SysError> {
+    let group = keeper == nil && !ownsTerminal()
     var attr: posix_spawnattr_t? = nil
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
     var fa: posix_spawn_file_actions_t? = nil
     posix_spawn_file_actions_init(&fa)
     defer { posix_spawn_file_actions_destroy(&fa) }
-    for fd in Int32(0)...2 { posix_spawn_file_actions_addinherit_np(&fa, fd) }
+    for fd in Int32(0)...2 {
+      if keeper == nil { posix_spawn_file_actions_addinherit_np(&fa, fd) } else { posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", O_RDWR, 0) }
+    }
+    if let keeper { posix_spawn_file_actions_adddup2(&fa, keeper, 3) }
     var def = sigset_t(), mask = sigset_t()
     sigemptyset(&def)
     sigemptyset(&mask)
@@ -435,6 +308,7 @@ public enum Run {
     posix_spawnattr_setsigdefault(&attr, &def)
     posix_spawnattr_setsigmask(&attr, &mask)
     var flags = Int32(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)
+    if keeper != nil { flags |= Int32(POSIX_SPAWN_SETSID) }
     if group {
       flags |= Int32(POSIX_SPAWN_SETPGROUP)
       posix_spawnattr_setpgroup(&attr, 0)
@@ -472,8 +346,7 @@ public enum Run {
     "could not start \(cmd): \(errnoName(e.code)) (check the command name and PATH"
   }
 
-  static func direct(_ argv: [String]) -> Int32 {
-    SignalBox.shared.install()
+  static func direct(_ argv: [String], _ link: Link) -> Int32 {
     let child: Child
     switch spawn(argv, Env.current) {
     case .failure(let e):
@@ -481,23 +354,21 @@ public enum Run {
       return 127
     case .success(let c): child = c
     }
+    link.hang()
+    _ = link.events.add(UInt(child.pid), EVFILT_PROC, EV_ONESHOT, NOTE_EXIT)
     var hits = 0
     while true {
-      for s in SignalBox.shared.take() {
+      if let r = reap(child.pid) { return r.code }
+      if case .signal(let s) = link.wait(nowMs() + 1000) {
         hits += 1
         send(child, hits > 1 ? SIGKILL : s)
       }
-      if let r = reap(child.pid) { return r.code }
-      usleep(20000)
     }
   }
 
-  static func failOpen(_ reason: String, _ argv: [String], _ leave: () -> Void) -> Int32 {
-    leave()
+  static func failOpen(_ reason: String, _ argv: [String], _ link: Link) -> Int32 {
     warn("headroom: not measuring this run (\(reason)); running the command anyway")
-    let code = direct(argv)
-    leave()
-    return code
+    return direct(argv, link)
   }
 
   public struct Options {
@@ -531,74 +402,104 @@ public enum Run {
     }
   }
 
-  enum Queued {
-    case admitted(Double, JSON)
-    case code(Int32)
-    case failOpen(String)
-  }
-
   static func openError(_ e: Error, _ dir: String) -> String {
     guard let c = posixCode(e) else { return brief(e) }
     return "\(errnoName(c)): \(errnoText(c)), mkdir '\(dir)'"
   }
 
-  public static func run(_ limits: JSON, _ types: TypeSet, _ o0: Options) -> Int32 {
+  static func quit(_ sig: Int32) -> Never {
+    warn("headroom: stopped by \(name(sig)) sent to headroom run while it waited (for example a command timeout); the command never started")
+    exit(128 + sig)
+  }
+
+  public static func run(_ limits: JSON, _ o0: Options) -> Int32 {
     var o = o0
-    SignalBox.shared.install()
-    let note: (String) -> Void = o.quiet ? { _ in } : warn
-    var db: Database? = nil
-    var jobId: Double? = nil
-    let leave = {
-      if let db, let jobId {
-        _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(jobId))
-        Tell.disown(db.dir, ["id": .number(jobId), "session": JSON(o.session)])
-        Store.wake(db.dir)
-      }
+    let link = Link()
+    link.signals()
+    if let b = o.broken { return failOpen("Headroom failed while queueing: \(brief(b))", o.argv, link) }
+    let owner = Tell.find(o.session, dir: link.dir)
+    o.session = owner.sid
+    let cwd = FileManager.default.currentDirectoryPath, exact = identity(o), dir = Hook.dirOf(cwd, Types.script(o.argv) ?? ""), key = Hook.key(dir, exact)
+    var row: JSON = [
+      "type": .string(o.type.name), "heavy": .number(o.type.heavy ? 1 : 0), "label": JSON(o.label), "project": .string(basename(cwd)), "session": JSON(o.session), "agent": JSON(owner.agent),
+      "bg": owner.bg.map { .number($0 ? 1 : 0) } ?? .null, "cmd": .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), "priority": .number(o.priority), "forced": .number(o.force ? 1 : 0),
+      "pid": .number(Double(getpid())), "pid_start": JSON(Native.startTime(getpid())), "arrived_at": .number(nowMs()), "cmd_key": JSON(key),
+    ]
+    var ask: JSON = ["ask": "run", "hint": JSON(Hints.keyOf(o.argv)), "mine": JSON(Env.get("CLAUDE_CODE_SESSION_ID")), "quiet": .bool(o.quiet), "maxWait": o.maxWait.map { .number($0) } ?? .null]
+    if let key, let exact { ask["command"] = ["key": .string(key), "dir": .string(dir), "command": .string(exact.jsSlice(0, Store.CMD_LEN))] }
+    var why: JSON = .null, isShown = false, isHeard = true, asked = 0.0, look = Wire.ANSWER_MS / 2, calls = 0
+    link.call()
+    func queued(_ t: JSON) {
+      let first = row["id"].isNull
+      if !first && row["id"] != t["id"] { Tell.disown(link.dir, row) }
+      row["id"] = t["id"]
+      if first || t["tell"] == "start" { Tell.own(link.dir, row) }
     }
-    let quit = { (sig: Int32) -> Never in
-      leave()
-      warn("headroom: stopped by \(name(sig)) sent to headroom run while it waited (for example a command timeout); the command never started")
-      exit(128 + sig)
-    }
-    let cwd = FileManager.default.currentDirectoryPath
-    var res: Queued? = nil
-    do {
-      if let b = o.broken { throw b }
-      do {
-        db = try Store.open()
-      } catch {
-        res = .failOpen("Headroom's state database could not be opened: \(openError(error, Store.stateDir()))")
-      }
-      if let db {
-        let owner = Tell.find(o.session, dir: db.dir)
-        o.session = owner.sid
-        o.agent = owner.agent
-        o.bg = owner.bg
-        _ = try? Residue.expire(db, limits)
-        if o.label == nil, let key = Hints.keyOf(o.argv) {
-          if let name = try? Hints.findHint(db, .string(key), session: JSON(o.session), mine: JSON(Env.get("CLAUDE_CODE_SESSION_ID"))), name.truthy { o.label = name.jsText }
+    while true {
+      switch link.wait(nowMs() + look) {
+      case .signal(let s):
+        Tell.disown(link.dir, row)
+        quit(s)
+      case .reached:
+        ask["row"] = row
+        link.send(ask)
+        (isHeard, asked, look) = (false, nowMs(), 1)
+      case .failed(let e): return failOpen("\(e)", o.argv, link)
+      case .closed:
+        calls += 1
+        if calls > Wire.CALLS { return failOpen("\(Link.Fail.silent)", o.argv, link) }
+        link.call(after: pow(2, Double(calls)))
+        (isHeard, look) = (true, Wire.ANSWER_MS / 2)
+      case .line(let t):
+        isHeard = true
+        switch t["tell"].asString {
+        case "notes": for l in t["lines"].array { warn("headroom: \(l.jsText)") }
+        case "hold":
+          queued(t)
+          calls = 0
+          ask["quiet"] = true
+          var lines = t["lines"].array.map(\.jsText)
+          if t["jobs"].truthy, let held = holders(limits, t["jobs"].array, link.dir) { lines.insert(held, at: 1) }
+          lines.forEach(warn)
+          (isShown, why) = (true, t["why"])
+        case "gaveup":
+          let waited = Format.span(t["waited"]), most = jsNumber(o.maxWait ?? 0)
+          tell(link.dir, row, "gaveup", "headroom: \(Tell.who(row)) gave up after \(waited) waiting (--max-wait \(most)) without running: \(roundSizes(t["why"]))")
+          Tell.disown(link.dir, row)
+          warn("headroom: gave up after \(waited) (--max-wait \(most)) without running the command, \(t["held"].jsText): \(t["why"].jsText); exit 75: try again later, raise --max-wait, or add --force after \"run\"")
+          return 75
+        case "start":
+          queued(t)
+          let w = (nowMs() - row["arrived_at"].jsNum) / 1000
+          if isShown && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(why.truthy ? " (was held: \(why))" : "")") }
+          if row["label"].isNull { row["label"] = t["label"] }
+          return supervise(link, limits, o, row, Store.withCommand(t["estimate"], t["command"].asInt))
+        case "fail":
+          Tell.disown(link.dir, row)
+          return failOpen("Headroom failed while queueing: \(t["error"].jsText)", o.argv, link)
+        default: break
         }
-        if !o.quiet {
-          do {
-            try Notes.touch(db)
-            for l in Notes.noteLines(try Notes.active(db, project: .string(basename(cwd)), notSession: JSON(o.session)), 3) { warn("headroom: \(l)") }
-          } catch {}
+      default:
+        if link.stopped || !isHeard && nowMs() - asked >= Wire.ANSWER_MS {
+          Tell.disown(link.dir, row)
+          return failOpen("\(Link.Fail.silent)", o.argv, link)
         }
-        res = try queueUp(db, limits, types, o, quit) { jobId = $0 }
+        look = min(look * 2, Wire.ANSWER_MS / 2)
       }
-    } catch {
-      res = .failOpen("Headroom failed while queueing: \(brief(error))")
     }
-    switch res ?? .failOpen("Headroom failed while queueing") {
-    case .code(let c): return c
-    case .failOpen(let reason):
-      if let s = SignalBox.shared.take().first { quit(s) }
-      return failOpen(reason, o.argv, leave)
-    case .admitted(let id, let st):
-      let key = commandKey(o, cwd)
-      let estimate = Store.withCommand(Estimate.estimateOf(st["estimates"], o.type.name, .string(basename(cwd)), key: key), Store.commandId(db!, key))
-      return supervise(db!, limits, id, o, estimate, note, leave, quit)
-    }
+  }
+
+  static func holders(_ limits: JSON, _ jobs: [JSON], _ dir: String) -> String? {
+    guard let db = try? Store.open(dir), let r = try? Store.reading(db, limits) else { return nil }
+    defer { db.close() }
+    let all = Holders.holdersFor(r, jobs, dir)
+    return all.isEmpty ? nil : "headroom: held by: \(all.map(holderText).joined(separator: ", "))"
+  }
+
+  static func tell(_ dir: String, _ job: JSON, _ kind: String, _ line: String) {
+    guard Tell.told(job), let db = try? Store.open(dir) else { return }
+    Tell.job(db, job, kind, line)
+    db.close()
   }
 
   static func identity(_ o: Options) -> String? {
@@ -606,98 +507,22 @@ public enum Run {
     return Types.identity(argv: o.argv, settings: Dictionary(o.env.map { ($0, env[$0] ?? "") }) { $1 })
   }
 
-  static func commandKey(_ o: Options, _ cwd: String) -> String? {
-    Hook.key(Hook.dirOf(cwd, Types.script(o.argv) ?? ""), identity(o))
-  }
-
-  static func queueUp(_ db: Database, _ limits: JSON, _ types: TypeSet, _ o: Options, _ quit: (Int32) -> Never, _ setId: (Double) -> Void) throws -> Queued {
-    let q = limits["queue"]
-    let arrived = nowMs()
-    let cwd = FileManager.default.currentDirectoryPath
-    let cmdKey = commandKey(o, cwd)
-    if let cmdKey, let exact = identity(o) {
-      try db.prepare("INSERT OR IGNORE INTO commands (key, dir, command) VALUES (?, ?, ?)")
-        .run(.string(cmdKey), .string(Hook.dirOf(cwd, Types.script(o.argv) ?? "")), .string(exact.jsSlice(0, Store.CMD_LEN)))
-    }
-    let id = Double(try db.prepare("""
-      INSERT INTO jobs (state, type, heavy, label, project, session, agent, bg, cmd, priority, forced, pid, pid_start, arrived_at, heartbeat, cmd_key)
-          VALUES ('waiting', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      """).run(.string(o.type.name), .number(o.type.heavy ? 1 : 0), JSON(o.label), .string(basename(cwd)), JSON(o.session), JSON(o.agent), o.bg.map { .number($0 ? 1 : 0) } ?? .null,
-               .string(o.argv.joined(separator: " ").jsSlice(0, Store.CMD_LEN)), .number(o.priority), .number(o.force ? 1 : 0), .number(Double(getpid())),
-               JSON(Native.startTime(getpid())), .number(arrived), .number(arrived), JSON(cmdKey)).lastInsertRowid)
-    setId(id)
-    Tell.own(db.dir, ["id": .number(id), "session": JSON(o.session), "bg": o.bg.map { .number($0 ? 1 : 0) } ?? .null])
-    let key = jsNumber(id)
-    var shown = 0.0, polled = arrived
-    var lastWhy: JSON = .null
-    var lastKey: String? = nil
-    let waker = Waker(db.dir)
-    var woke = false
-    let pollEnv = Env.get("HEADROOM_POLL_SECONDS").map { JSON.string($0).jsNum } ?? 0
-    let pollMs = (pollEnv.isNaN || pollEnv == 0 ? q["pollSeconds"].jsNum : pollEnv) * 1000
-    while true {
-      if let s = SignalBox.shared.take().first { quit(s) }
-      let st = try step(db, limits, types, id, fresh: woke, every: pollMs)
-      if st["state"].asString == "running" {
-        let w = (nowMs() - arrived) / 1000
-        if shown != 0 && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(lastWhy.truthy ? " (was held: \(lastWhy))" : "")") }
-        return .admitted(id, st)
-      }
-      if st["state"].isNull { return .failOpen("its place in the queue disappeared, removed by another Headroom process") }
-      if st["decision"]["blocked"][key].asString == "queue" {
-        _ = try? db.prepare("UPDATE jobs SET queue_wait_s = COALESCE(queue_wait_s, 0) + ? WHERE id = ?").run(.number((st["now"].jsNum - polled) / 1000), .number(id))
-      }
-      polled = st["now"].jsNum
-      guard let me = st["waiting"].array.first(where: { $0["id"].asDouble == id }) else { throw JSONError(message: "Cannot read properties of undefined (reading 'id')") }
-      let waited = (nowMs() - arrived) / 1000
-      if let maxWait = o.maxWait, waited >= maxWait {
-        let row = try? db.prepare("SELECT * FROM jobs WHERE id = ?").get(.number(id))
-        _ = try? db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(id))
-        Store.wake(db.dir)
-        if let row {
-          Tell.job(db, row, "gaveup", "headroom: \(Tell.who(row)) gave up after \(Format.span(waited)) waiting (--max-wait \(jsNumber(maxWait))) without running: \(roundSizes(st["decision"]["because"][key].or("not admitted")))")
-          Tell.disown(db.dir, row)
-        }
-        warn("headroom: gave up after \(Format.span(waited)) (--max-wait \(jsNumber(maxWait))) without running the command, \(heldBy(me, st)): \(st["decision"]["because"][key].or("not admitted")); exit 75: try again later, raise --max-wait, or add --force after \"run\"")
-        return .code(75)
-      }
-      let why = st["decision"]["because"][key]
-      let shownNow = shownKey(me, st)
-      if shown == 0 || shownNow != lastKey || st["now"].jsNum - shown >= q["statusEverySeconds"].jsNum * 1000 {
-        var holders: [JSON] = []
-        if st["decision"]["need"][key]["resource"].asString == "memory" {
-          holders = Holders.holdersFor(st["reading"], st["waiting"].array + st["running"].array, db.dir)
-        }
-        for l in waitLines(me, st, holders) { warn(l) }
-        shown = st["now"].jsNum
-        lastWhy = why
-        lastKey = shownNow
-      }
-      let ms = o.maxWait.map { Swift.max(10, Swift.min(pollMs, $0 * 1000 - (nowMs() - arrived))) } ?? pollMs
-      if let s = pause(ms, { woke = waker.take(); return woke }) { quit(s) }
-    }
-  }
-
   static let B36 = Array("0123456789abcdefghijklmnopqrstuvwxyz")
 
-  static func makeTmp(_ db: Database, _ id: Double) -> String? {
+  static func makeTmp(_ id: JSON) -> String? {
     let root = Store.tmpRoot()
     do {
       try mkdirp(root)
       var i = 0
       while true {
-        let dir = joinPath(root, "j\(jsNumber(id))-\(String((0..<3).map { _ in B36.randomElement()! }))")
-        if mkdir(dir, 0o777) != 0 {
-          let e = errno
-          if e == EEXIST && i < 5 { i += 1; continue }
-          throw SysError(code: e, message: "\(errnoName(e)): \(errnoText(e)), mkdir '\(dir)'")
-        }
-        try db.prepare("UPDATE jobs SET tmp_dir = ? WHERE id = ?").run(.string(dir), .number(id))
-        return dir
+        let dir = joinPath(root, "j\(id)-\(String((0..<3).map { _ in B36.randomElement()! }))")
+        if mkdir(dir, 0o777) == 0 { return dir }
+        let e = errno
+        if e == EEXIST && i < 5 { i += 1; continue }
+        throw SysError(code: e, message: "\(errnoName(e)): \(errnoText(e)), mkdir '\(dir)'")
       }
     } catch {
       warn("headroom: could not make a temp folder for this run (Headroom's own problem), so TMPDIR is left as it was: \(brief(error))")
-      _ = try? db.prepare("UPDATE jobs SET tmp_dir = NULL WHERE id = ?").run(.number(id))
       return nil
     }
   }
@@ -717,41 +542,19 @@ public enum Run {
     URL(fileURLWithPath: p, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).standardizedFileURL.path
   }
 
-  static func supervise(_ db: Database, _ limits: JSON, _ id: Double, _ o: Options, _ estimate: JSON, _ note: (String) -> Void, _ leave: () -> Void, _ quit: (Int32) -> Never) -> Int32 {
-    let q = limits["queue"]
-    let argv = o.argv
-    let cwd = FileManager.default.currentDirectoryPath
-    var job: JSON = .null
-    var tmp: String? = nil
-    var watch: [(name: String, dir: String)] = []
-    var before: [JSON] = []
-    do {
-      watch = limits["watch"].array.map { ($0.jsText, resolve(cwd, $0.jsText)) }
-      guard let j = try db.prepare("SELECT * FROM jobs WHERE id = ?").get(.number(id)) else {
-        throw JSONError(message: "its place in the queue disappeared, removed by another Headroom process")
-      }
-      job = j
-      tmp = o.ownTmp ? makeTmp(db, id) : nil
-      _ = try? Store.beat(db, id, nowMs(), every: q["duSeconds"].jsNum * 1000 * Double(1 + watch.count))
-      before = [Measure.du(cwd, q["duSeconds"].jsNum)] + watch.map { Measure.du($0.dir, q["duSeconds"].jsNum) }
-    } catch {
-      if let tmp { try? FileManager.default.removeItem(atPath: tmp) }
-      if let s = SignalBox.shared.take().first { quit(s) }
-      return failOpen("Headroom failed before starting the command: \(brief(error))", argv, leave)
-    }
-    if let s = SignalBox.shared.take().first {
-      if let tmp { try? FileManager.default.removeItem(atPath: tmp) }
+  static func supervise(_ link: Link, _ limits: JSON, _ o: Options, _ job0: JSON, _ estimate: JSON) -> Int32 {
+    let q = limits["queue"], argv = o.argv, cwd = FileManager.default.currentDirectoryPath, note: (String) -> Void = o.quiet ? { _ in } : warn
+    var job = job0
+    let watch = limits["watch"].array.map { (name: $0.jsText, dir: resolve(cwd, $0.jsText)) }
+    let before = [Measure.du(cwd, q["duSeconds"].jsNum)] + watch.map { Measure.du($0.dir, q["duSeconds"].jsNum) }
+    if case .signal(let s) = link.wait(0) {
+      Tell.disown(link.dir, job)
       quit(s)
     }
-    var recordError: Error? = nil
-    func guarded<T>(_ fn: () throws -> T) -> T? {
-      do { return try fn() } catch { if recordError == nil { recordError = error }; return nil }
-    }
+    let tmp = o.ownTmp ? makeTmp(job["id"]) : nil
+    var recordError: String? = nil
     let cores = Double(Swift.max(1, ProcessInfo.processInfo.processorCount))
-    let free0: Double? = guarded { () throws -> Double in
-      guard let d = Read.readDisk() else { throw SysError(code: EIO, message: "could not read free disk space") }
-      return d["freeBytes"].jsNum
-    }
+    let free0 = Read.readDisk()?["freeBytes"].asDouble
     let swap0 = Measure.swapMB()
     let loadStart = loadAvg() / cores
     let start = nowMs()
@@ -773,8 +576,11 @@ public enum Run {
     }
     let childPid: Double? = child.map { Double($0.pid) }
     let sampleMs = q["sampleSeconds"].jsNum * 1000
-    func beat(_ every: Double, _ set: String = "", _ args: [JSON] = []) { _ = try? Store.beat(db, id, nowMs(), every: every, set, args) }
-    beat(sampleMs + 250, ", child_pid = ?, child_start = ?, free_before = ?", [JSON(childPid), JSON(child.flatMap { Native.startTime($0.pid) }), JSON(free0)])
+    func update(_ fields: JSON) {
+      for (k, v) in fields.entries { job[k] = v }
+      link.send(["ask": "fields", "fields": fields])
+    }
+    update(["child_pid": JSON(childPid), "child_start": JSON(child.flatMap { Native.startTime($0.pid) }), "free_before": JSON(free0), "tmp_dir": JSON(tmp), "started_at": .number(start)])
     func disk() {
       guard let f = Read.readDisk()?["freeBytes"].asDouble else { return }
       if minFree == nil || f < minFree! {
@@ -796,7 +602,6 @@ public enum Run {
         while samples.count > 2 && cpuS - samples[1]["cpuS"].jsNum >= 1 { samples.removeFirst() }
       }
       disk()
-      Store.sampleMemory(db, now, every: sampleMs)
       let load = loadAvg() / cores
       loadSum += load
       loadN += 1
@@ -806,17 +611,17 @@ public enum Run {
       if stalled && !warned {
         stalls += 1
         warn("headroom: this command used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled or waiting on something; Headroom leaves it running")
-        Tell.job(db, job, "stalled\(stalls)", "headroom: \(Tell.who(job)) used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled; slot freed, Headroom leaves it running")
+        tell(link.dir, job, "stalled\(stalls)", "headroom: \(Tell.who(job)) used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled; slot freed, Headroom leaves it running")
       }
-      if !stalled && warned { Tell.job(db, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
+      if !stalled && warned { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
       warned = stalled
       let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
       if ov["overdue"].truthy && !late {
         warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running")
-        Tell.job(db, job, "overdue", "headroom: \(Tell.who(job)) is \(Report.overdueText(ov)); slot freed, Headroom leaves it running")
+        tell(link.dir, job, "overdue", "headroom: \(Tell.who(job)) is \(Report.overdueText(ov)); slot freed, Headroom leaves it running")
       }
       late = late || ov["overdue"].truthy
-      beat(sampleMs, ", peak_mb = ?, cpu_s = ?, quiet_s = ?, foot_mb = ?", [.number(peak), .number(cpuS), stalled ? .number(jsRound(quiet)) : .null, foot])
+      update(["peak_mb": .number(peak), "cpu_s": .number(cpuS), "quiet_s": stalled ? .number(jsRound(quiet)) : .null, "foot_mb": foot])
     }
     func treeNow() -> Set<Double> {
       guard let p = childPid else { return [] }
@@ -844,14 +649,26 @@ public enum Run {
     var signal: String? = nil
     var why: String? = nil
     if let c = child {
-      var next = start + 250
+      _ = link.events.add(UInt(c.pid), EVFILT_PROC, EV_ONESHOT, NOTE_EXIT)
+      var next = start + 250, rejoin = 1.0
       while true {
-        for s in SignalBox.shared.take() { onSignal(s) }
         if let r = reap(c.pid) {
           code = r.code
           signal = r.signal
           exited = true
           break
+        }
+        switch link.wait(min(next, stopUntil ?? .infinity)) {
+        case .signal(let s): onSignal(s)
+        case .closed: link.call(after: rejoin)
+        case .reached:
+          rejoin = 1
+          job["state"] = "running"
+          link.send(["ask": "back", "row": job])
+        case .failed:
+          link.call(after: rejoin)
+          rejoin = min(rejoin * 2, 60000)
+        default: break
         }
         if let u = stopUntil, nowMs() >= u {
           killTree()
@@ -861,7 +678,6 @@ public enum Run {
           sample()
           next = nowMs() + sampleMs
         }
-        usleep(20000)
       }
     } else if let e = spawnError {
       why = "\(startError(argv[0], e)); nothing ran)"
@@ -869,25 +685,19 @@ public enum Run {
     let durationS = (nowMs() - start) / 1000
     if stopUntil != nil {
       while true {
-        usleep(300000)
-        beat(300)
-        if !SignalBox.shared.take().isEmpty { killTree() }
+        if case .signal = link.wait(nowMs() + 300) { killTree() }
         if treeNow().isEmpty { break }
         if let u = stopUntil, nowMs() >= u { killTree(); break }
       }
     }
     if let stopSig { warn("headroom: stopped by \(stopSig) sent to headroom run (for example a command timeout); the command was stopped too") }
     if let why { warn("headroom: \(why)") }
-    let stepMs = Swift.max(q["duSeconds"].jsNum * Double(1 + watch.count), q["walkSeconds"].jsNum) * 1000
-    _ = guarded { try db.prepare("UPDATE jobs SET state = 'finishing' WHERE id = ?").run(.number(id)) }
-    beat(stepMs)
-    Store.wake(db.dir)
+    link.send(["ask": "over"])
     let finalRows = childPid != nil ? liveRows(names: true) : nil
     let left: [JSON]
     if let finalRows { left = stillAlive(finalRows, childPid, members) }
     else { left = members.keys.filter { $0 != childPid && Store.alive(.number($0)) }.map { ["pid": .number($0), "name": "?"] } }
     disk()
-    beat(stepMs)
     let swapEnd = Measure.swapMB()
     var stats: JSON = [
       "status": "done", "durationS": .number(durationS), "peakMB": .number(peak), "memBasis": childPid != nil ? "footprint" : .null, "cpuS": .number(cpuS), "exitCode": .number(Double(code)), "signal": JSON(signal),
@@ -900,11 +710,12 @@ public enum Run {
       "leftAlive": JSON(left.count), "leftProcs": left.isEmpty ? .null : .array(left), "overdue": .bool(late),
     ]
     stats["instantFail"] = .bool(Report.isInstant(stats, q))
+    stats["endedAt"] = .number(nowMs())
+    stats["instantMinutes"] = q["instantFailWindowMinutes"]
     var measured: JSON = ["duBefore": before[0]["ms"]]
     if let tmp {
       let w = Measure.walk(tmp, maxEntries: q["walkMaxEntries"].jsNum, maxMs: q["walkSeconds"].jsNum * 1000)
-      beat(stepMs)
-      measured["walk"] = w["ms"]
+        measured["walk"] = w["ms"]
       var state = !left.isEmpty ? "kept, still in use" : o.keepTmp ? "kept (--keep-tmp)" : w["files"].truthy || w["atLeast"].truthy ? "kept" : "removed"
       if state == "removed" {
         do { try FileManager.default.removeItem(atPath: tmp) } catch { state = "kept, could not remove (\(codeOf(error) ?? brief(error)))" }
@@ -912,7 +723,6 @@ public enum Run {
       for (k, v) in [("tmpLeftMB", w["mb"]), ("tmpFiles", w["files"]), ("tmpAtLeast", w["atLeast"]), ("tmpState", JSON.string(state)), ("tmpPath", JSON.string(tmp))] { stats[k] = v }
     }
     let after = [Measure.du(cwd, q["duSeconds"].jsNum)] + watch.map { Measure.du($0.dir, q["duSeconds"].jsNum) }
-    beat(stepMs)
     measured["duAfter"] = after[0]["ms"]
     func grew(_ i: Int) -> JSON {
       before[i]["mb"].isNull || after[i]["mb"].isNull ? .null : .number(jsRound((after[i]["mb"].jsNum - before[i]["mb"].jsNum) * 10) / 10)
@@ -921,31 +731,55 @@ public enum Run {
     if !watch.isEmpty { stats["watchGrew"] = JSON(watch.enumerated().map { ($0.element.name, grew($0.offset + 1)) }) }
     stats["measureMs"] = measured
     job["started_at"] = .number(start)
-    let runId = guarded { () throws -> Int in
-      try db.tx {
-        let n = try Store.record(db, job, stats)
-        try db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(id))
-        return n
-      }
-    }
-    Store.wake(db.dir)
+    job["state"] = "finishing"
+    let saved = finish(link, ["ask": "done", "row": job, "stats": stats], &recordError)
     var freeGB: JSON = .null
     if let f = Env.get("HEADROOM_FAKE_READING") { freeGB = (try? fakeFreeGB(f)) ?? .null } else { freeGB = Read.readDisk()?["freeGB"] ?? .null }
     var instantOthers: JSON = .null
-    if stats["instantFail"].truthy, let list = try? Store.instantFails(db, job["project"], nowMs() - q["instantFailWindowMinutes"].jsNum * 60000) {
-      instantOthers = .array(list.filter { x in x["id"].asInt != runId && !(job["session"].truthy && x["session"] == job["session"]) })
+    if saved["instant"].isArray {
+      instantOthers = .array(saved["instant"].array.filter { x in x["id"] != saved["run"] && !(job["session"].truthy && x["session"] == job["session"]) })
     }
     var row = stats
     row["type"] = .string(o.type.name)
     row["waitedS"] = .number((start - job["arrived_at"].jsNum) / 1000)
     row["instantOthers"] = instantOthers
     for l in Report.endLines(row, ["freeGB": freeGB, "limits": limits]) { (l.hasPrefix("headroom: attention") ? warn : note)(l) }
-    Tell.job(db, job, "finished", Tell.finishedLine(job, row))
-    Tell.disown(db.dir, job)
+    tell(link.dir, job, "finished", Tell.finishedLine(job, row))
+    Tell.disown(link.dir, job)
     if let e = recordError {
-      leave()
-      warn("headroom: could not record the run: \(brief(e)) (Headroom's own problem; the command's output and exit code are unaffected)")
+      warn("headroom: could not record the run: \(e) (Headroom's own problem; the command's output and exit code are unaffected)")
     }
     return code
+  }
+
+  static func finish(_ link: Link, _ done: JSON, _ error: inout String?) -> JSON {
+    if link.fd < 0 { link.call() }
+    link.send(done)
+    var step = 1.0, until = nowMs() + (link.fd < 0 ? Wire.START_MS : Wire.ANSWER_MS), calls = 0
+    while nowMs() < until {
+      switch link.wait(min(until, nowMs() + step)) {
+      case .line(let t):
+        if t["tell"] == "fail" { error = t["error"].jsText }
+        if ["noted", "fail"].contains(t["tell"].asString) { return t }
+      case .closed:
+        calls += 1
+        if calls > Wire.CALLS {
+          error = "\(Link.Fail.silent)"
+          return .null
+        }
+        link.call(after: pow(2, Double(calls)))
+        until = nowMs() + Wire.START_MS
+      case .reached:
+        link.send(done)
+        until = nowMs() + Wire.ANSWER_MS
+      case .failed(let e):
+        error = "\(e)"
+        return .null
+      default:
+        if link.stopped { return .null }
+        step = min(step * 2, Wire.ANSWER_MS / 2)
+      }
+    }
+    return .null
   }
 }

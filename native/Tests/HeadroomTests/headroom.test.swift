@@ -756,6 +756,8 @@ extension HeadroomTests {
     try db.prepare("UPDATE ledger SET ended_at = ? WHERE id = ?").run(.string(isoString(nowMs() - 25 * 3600e3)), row["id"])
     db.close()
     #expect(try r0.run(["run", "--", "true"]).code == 0)
+    let until = nowMs() + 5000
+    while FileManager.default.fileExists(atPath: tmpPath) && nowMs() < until { usleep(20_000) }
     #expect(!FileManager.default.fileExists(atPath: tmpPath))
     let empty = try r0.ledger().last!
     #expect(empty["tmp_state"] == "removed")
@@ -819,7 +821,7 @@ extension HeadroomTests {
     #expect(try r0.run(["run", "--", "no-such-command-headroom"], bad).code == 127)
   }
 
-  @Test("fail open: a job row deleted while waiting runs the command") func failOpenDeleted() throws {
+  @Test("a job row deleted while waiting keeps its place in line") func failOpenDeleted() throws {
     let r0 = try Self.runEnv()
     defer { try? FileManager.default.removeItem(atPath: r0.dir) }
     let db = try Store.open(r0.state)
@@ -833,11 +835,11 @@ extension HeadroomTests {
       gone = try db.prepare("DELETE FROM jobs WHERE state = 'waiting' AND type = 'bench'").run().changes
     }
     #expect(gone == 1)
-    let err = s.finish()
     try db.prepare("DELETE FROM jobs WHERE id = ?").run(.number(Double(blocker)))
     db.close()
+    let err = s.finish()
     #expect(s.p.terminationStatus == 4, "\(err)")
-    #expect(re("headroom: not measuring this run \\(its place in the queue disappeared, removed by another Headroom process\\); running the command anyway\\n$").test(err), "\(err)")
+    #expect(try r0.ledger().map { $0["exit_code"] } == [4])
   }
 
   @Test("SIGTERM to headroom run stops the command too, records the run and exits 143") func sigterm() throws {

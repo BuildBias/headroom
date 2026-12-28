@@ -12,7 +12,11 @@ fileprivate func ask(_ command: String, _ dir: String, session: String = "s1", m
   var tool: JSON = ["command": .string(command), "description": "Do it"]
   for (k, v) in more { tool[k] = v }
   let event: JSON = ["tool_name": "Bash", "session_id": .string(session), "cwd": "/no/where/shop", "tool_input": tool]
-  let out = try Hook.answer(event.stringify(), Limits.defaults, Types.defaultTypes, env: ["HEADROOM_STATE": dir, "HOME": "/no/where"])
+  let out = try Hook.answer(event.stringify(), Limits.defaults, Types.defaultTypes, env: ["HEADROOM_STATE": dir, "HOME": "/no/where"], facts: {
+    let db = try Store.open(dir)
+    defer { db.close() }
+    return try Sight(db, env: ["HEADROOM_STATE": dir]).facts($0, nil)
+  })
   return out?["hookSpecificOutput"]["permissionDecisionReason"].asString ?? out?["hookSpecificOutput"]["additionalContext"].asString
 }
 
@@ -93,7 +97,6 @@ fileprivate func ask(_ command: String, _ dir: String, session: String = "s1", m
       let again = try Store.open(dir)
       defer { again.close() }
       #expect(Store.isReady(again))
-      #expect(try again.prepare("SELECT COUNT(*) AS n FROM hints").get()?["n"] == 1)
     }
   }
 

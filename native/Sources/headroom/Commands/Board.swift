@@ -3,15 +3,11 @@ import HeadroomCore
 enum BoardCommand {
   static func step(_ db: Database, _ c: CLI) throws -> JSON {
     let r = try Store.reading(db, c.limits)
-    return try db.tx {
-      let now = nowMs()
-      try Store.sweep(db, now)
-      let q = try Store.queue(db)
-      let waiting = q["waiting"].array, running = q["running"].array
-      let estimates = Estimate.adjust(try Store.loadEstimates(db, c.types, c.limits), Estimate.slowdown(r["readings"], cap: c.limits["queue"]["maxSlowdown"].jsNum))
-      let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: c.limits, now: now)
-      return ["now": .number(now), "waiting": .array(waiting), "running": .array(running), "estimates": estimates, "decision": decision, "reading": r, "state": nil]
-    }
+    var st = try Link.facts(["notes": true, "everything": true])
+    st["reading"] = r
+    st["estimates"] = Estimate.adjust(try Store.loadEstimates(db, c.types, c.limits), Estimate.slowdown(r["readings"], cap: c.limits["queue"]["maxSlowdown"].jsNum))
+    st["decision"] = Admit.decide(waiting: st["waiting"].array, running: st["running"].array, reading: r["readings"], verdict: r["verdict"], estimates: st["estimates"], limits: c.limits, now: st["now"].jsNum)
+    return st
   }
 
   static func text(_ b: JSON, _ notes: [String]) -> String {
@@ -47,12 +43,7 @@ enum BoardCommand {
     let st = try step(db, c)
     var b = try Board.boardData(st, db, c.limits)
     b["sessions"] = .array(Board.sessionRows(Board.agentList(st["reading"], db.dir, st["waiting"].array + st["running"].array)))
-    var list: [JSON] = []
-    do {
-      try Notes.touch(db)
-      list = try Notes.active(db, everything: true)
-    } catch {}
-    let now = nowMs()
+    let list = st["notes"].array, now = st["now"].jsNum
     b["notes"] = .array(list.map { Notes.noteJson($0, now) })
     let lines = Notes.noteLines(list, 5, now).enumerated().map { i, l in i < list.count && i < 5 ? "\(Notes.scope(list[i])): \(l)" : l }
     c.say(b, text(b, lines))

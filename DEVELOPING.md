@@ -57,12 +57,33 @@
 1. Agent calls a shell command; `hooks/pretool.sh` gets the hook JSON.
 2. No keyword from `HOOK_KEYWORDS`: exit 0, silent.
 3. Keyword: `headroom hook` classifies (`types.mjs`); heavy or busy: deny with a `headroom run` line.
-4. `headroom run` joins the queue (`store.mjs`), polls `admit.decide` until admitted.
+4. `headroom run` joins the queue of the keeper, which decides with `Admit.decide` and tells it to wait or start.
 5. Runs the command without a shell, own `TMPDIR`, samples every 2 s.
-6. Records time, peaks, disk, leftovers in the ledger; prints at most 4 `headroom:` lines.
+6. The keeper records time, peaks, disk, leftovers in the ledger; the run prints at most 4 `headroom:` lines.
 7. Next estimates (`estimate.mjs`) use the ledger.
 
 Fail open: any Headroom error before start runs the command directly.
+
+## The keeper
+
+`headroom keep`: one process per state folder. It owns the queue, the running jobs, notes and hints.
+
+| File in `native/Sources/HeadroomCore/Run/` | Role |
+| --- | --- |
+| `Keeper.swift` | the queue without clock, files or locks: `on(event, now)` gives effects; `Promises` holds an answer until its change is saved |
+| `Book.swift` | `Book` saves changes in one transaction; `Sight` reads the Mac, estimates and older versions' jobs |
+| `Serve.swift` | the process: one kqueue loop, one storing and one reading thread |
+| `Wire.swift` | socket, messages (one JSON object per line), events |
+| `Link.swift` | the client's end: finds or starts the keeper |
+
+- The first client starts it under `keeper.turn`; `keeper.lock` holds its pid; the socket is `keeper.sock`, or in the user's temp folder when the path is too long.
+- It leaves when its program or state folder is replaced or gone and nobody waits. Running jobs join the next one.
+- A row in `jobs` with `heartbeat` 0 belongs to the keeper: older versions see it as alive and leave it.
+- `beat_gap` 0 on a running row: started by the keeper. Without it, an older version gave the place, and the keeper starts the job.
+- Nothing is told before it is saved. A start is refused when older versions changed the queue since the look it is based on.
+- SQLite in WAL with `synchronous = NORMAL`: a commit syncs only when it is the first after a checkpoint emptied the log. The keeper makes checkpoints itself, when nothing runs, and that first commit right after.
+- Everything that shows a decision stays `JSON`, as in `Admit`; the keeper's events, effects and changes are typed.
+- `HEADROOM_WALKS=1500 swift test --filter KeeperTests`: 12,000 random queues.
 
 ## Adding a job type
 

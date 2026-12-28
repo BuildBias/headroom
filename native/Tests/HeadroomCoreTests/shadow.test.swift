@@ -116,7 +116,7 @@ fileprivate func memRow(_ at: Double, _ m: JSON) -> JSON {
     defer { d.close() }
     var ctx = Shadow.Ctx(waiting: [job(1, "light")], reading: reading(60), verdict: "go", estimates: EST, limits: LIM, now: NOW)
     ctx.decision = decide(ctx)
-    #expect(try Shadow.shadowStep(d, ctx) == 0)
+    #expect(try Shadow.shadowStep(d, ctx).isEmpty)
   }
 
   @Test("memory history keeps 14 days and prunes older rows")

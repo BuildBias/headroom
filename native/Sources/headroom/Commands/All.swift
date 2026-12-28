@@ -5,6 +5,7 @@ let commands: [String: (CLI) throws -> Void] = [
   "check": CheckCommand.run,
   "reading": ReadingCommand.run,
   "run": RunCommand.run,
+  "keep": { _ in Serve.main() },
   "board": BoardCommand.run,
   "room": RoomCommand.run,
   "ledger": LedgerCommand.run,

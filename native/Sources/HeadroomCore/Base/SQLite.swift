@@ -72,6 +72,7 @@ public final class Database {
   }
 
   public func tx<T>(_ fn: () throws -> T) throws -> T {
+    if let h = handle, sqlite3_get_autocommit(h) == 0 { return try fn() }
     try exec("BEGIN IMMEDIATE")
     do {
       let r = try fn()

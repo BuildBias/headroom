@@ -210,29 +210,33 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     try db.tx {
       try db.prepare("INSERT INTO latest (id, at, claimed, data) VALUES (1, ?, NULL, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at, claimed = NULL, data = excluded.data")
         .run(.number(t), .string(result.stringify()))
-      let last = try db.prepare("SELECT MAX(at) AS at FROM readings").get()?["at"] ?? .null
-      if last.isNull || t - last.jsNum >= q["historyEverySeconds"].jsNum * 1000 {
-        try db.prepare("INSERT OR REPLACE INTO readings (at, free_gb, memory_free, load_per_core, verdict, reasons) VALUES (?, ?, ?, ?, ?, ?)")
-          .run(.number(t), readings["disk"]["freeGB"], readings["memory"]["freePercent"], readings["cpu"]["perCore"], result["verdict"],
-               .string(result["reasons"].array.map(\.jsText).joined(separator: "; ")))
-      }
-      try db.prepare("DELETE FROM readings WHERE at < ?").run(.number(t - q["historyKeepHours"].jsNum * 3600000))
+      try keepReading(db, t, result, q)
     }
-    try? saveMemory(db, t, readings["memory"])
-    try writeLast(db.dir, result)
     _ = try? Notes.expire(db, t)
     try? Notes.writeFile(db, t)
     if let procs = readings["agentProcs"].asArray {
       let agentPids = Set(procs.filter { Procs.AGENTS[$0["name"].jsText] != nil }.map { $0["pid"].jsNum })
-      try? Sessions.pruneSessions(db.dir, { agentPids.contains($0) }, t)
+      _ = try? Sessions.pruneSessions(db.dir, { agentPids.contains($0) }, t)
       if let all = try? queue(db) {
-        try? Recent.recordPeaks(db, procs, t, nil, all["waiting"].array + all["running"].array + all["finishing"].array)
+        _ = try? Recent.recordPeaks(db, procs, t, nil, all["waiting"].array + all["running"].array + all["finishing"].array)
       }
       let live = Set(procs.map { $0["pid"].jsNum })
-      try? Subwork.refreshSubwork(db, live: { live.contains($0) }, now: t)
+      _ = try? Subwork.refreshSubwork(db, live: { live.contains($0) }, now: t)
       tellIdle(db, procs, limits, t)
     }
     return result
+  }
+
+  static func keepReading(_ db: Database, _ t: Double, _ result: JSON, _ q: JSON) throws {
+    let readings = result["readings"], last = try db.prepare("SELECT MAX(at) AS at FROM readings").get()?["at"] ?? .null
+    if last.isNull || t - last.jsNum >= q["historyEverySeconds"].jsNum * 1000 {
+      try db.prepare("INSERT OR REPLACE INTO readings (at, free_gb, memory_free, load_per_core, verdict, reasons) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(.number(t), readings["disk"]["freeGB"], readings["memory"]["freePercent"], readings["cpu"]["perCore"], result["verdict"],
+             .string(result["reasons"].array.map(\.jsText).joined(separator: "; ")))
+    }
+    try db.prepare("DELETE FROM readings WHERE at < ?").run(.number(t - q["historyKeepHours"].jsNum * 3600000))
+    try? saveMemory(db, t, readings["memory"])
+    try? writeLast(db.dir, result)
   }
 
   static func tellIdle(_ db: Database, _ procs: [JSON], _ limits: JSON, _ t: Double) {
@@ -272,14 +276,6 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     return (now - hb) / 1000
   }
 
-  public static func beat(_ db: Database, _ id: Double, _ now: Double, every: Double, _ set: String = "", _ args: [JSON] = []) throws {
-    try db.prepare("""
-      UPDATE jobs SET beat_gap = CASE WHEN ? - heartbeat <= ? * MAX(COALESCE(beat_gap, 0), COALESCE(beat_every, ?) + ?) THEN MAX(COALESCE(beat_gap, 0), ? - heartbeat) ELSE beat_gap END,
-          heartbeat = ?, beat_every = ?\(set) WHERE id = ?
-      """).run([.number(now), .number(BEAT_K), .number(every), .number(BUSY_MS), .number(now), .number(now), .number(every)] + args + [.number(id)])
-  }
-
-
   @discardableResult
   public static func record(_ db: Database, _ job: JSON, _ o: JSON) throws -> Int {
     var more = JSONObject([("jobId", job["id"]), ("jobArrivedAt", job["arrived_at"]), ("cmdKey", job["cmd_key"])])
@@ -306,21 +302,30 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     return Int(try db.prepare(sql).run(args).lastInsertRowid)
   }
 
+  public static func lost(_ j: JSON, _ now: Double) -> JSON {
+    [
+      "status": "lost", "endedAt": .number(now), "durationS": j["started_at"].truthy ? .number((now - j["started_at"].jsNum) / 1000) : .null,
+      "peakMB": j["peak_mb"], "cpuS": j["cpu_s"], "pgid": j["child_pid"], "tmpPath": j["tmp_dir"], "tmpState": j["tmp_dir"].truthy ? "kept (run lost)" : .null,
+    ]
+  }
+
   @discardableResult
-  public static func sweep(_ db: Database, _ now: Double = nowMs()) throws -> [Int] {
+  static func recordLost(_ db: Database, _ j: JSON, _ o: JSON) throws -> Int {
+    defer { Tell.job(db, j, "lost", "headroom: \(Tell.who(j)) was lost: its headroom run ended without recording it; its processes may still run (headroom board)") }
+    return try record(db, j, o)
+  }
+
+  @discardableResult
+  public static func sweep(_ db: Database, _ now: Double = nowMs(), old: Bool = false) throws -> [Int] {
     var gone: [Int] = []
     let all = try db.prepare("SELECT * FROM jobs").all()
     let ids = Set(all.map { jsNumber($0["id"].jsNum) })
     let owned = joinPath(db.dir, Tell.OWNED_DIR)
     for f in Sessions.listDir(owned) ?? [] where !ids.contains(String(f.split(separator: ".").last ?? "")) { unlink(joinPath(owned, f)) }
     for j in all {
-      if supervised(asJob(j)) { continue }
+      if old && j["heartbeat"] == 0 || supervised(asJob(j)) { continue }
       if ["running", "finishing"].contains(j["state"].asString) {
-        try record(db, j, [
-          "status": "lost", "endedAt": .number(now), "durationS": j["started_at"].truthy ? .number((now - j["started_at"].jsNum) / 1000) : .null,
-          "peakMB": j["peak_mb"], "cpuS": j["cpu_s"], "pgid": j["child_pid"], "tmpPath": j["tmp_dir"], "tmpState": j["tmp_dir"].truthy ? "kept (run lost)" : .null,
-        ])
-        Tell.job(db, j, "lost", "headroom: \(Tell.who(j)) was lost: its headroom run ended without recording it; its processes may still run (headroom board)")
+        try recordLost(db, j, lost(j, now))
       }
       Tell.disown(db.dir, j)
       try db.prepare("DELETE FROM jobs WHERE id = ?").run(j["id"])
@@ -330,11 +335,13 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     return gone
   }
 
-  public static func asJob(_ j: JSON) -> JSON {
+  public static func asJob(_ j: JSON) -> JSON { asJob(j, orphan: j["pid_start"].isNull ? !alive(j["pid"]) : !owns(j["pid"], j["pid_start"])) }
+
+  public static func asJob(_ j: JSON, orphan: Bool) -> JSON {
     var x: JSON = [
       "id": j["id"], "state": j["state"], "type": j["type"], "heavy": .bool(j["heavy"].truthy), "label": j["label"], "project": j["project"], "session": j["session"],
       "priority": j["priority"], "force": .bool(j["forced"].truthy), "pid": j["pid"], "arrivedAt": j["arrived_at"], "startedAt": j["started_at"], "heartbeat": j["heartbeat"],
-      "orphan": .bool(j["pid_start"].isNull ? !alive(j["pid"]) : !owns(j["pid"], j["pid_start"])), "quietS": j["quiet_s"], "queueWaitedS": j["queue_wait_s"].or(0),
+      "orphan": .bool(orphan), "quietS": j["quiet_s"], "queueWaitedS": j["queue_wait_s"].or(0),
       "tmpDir": j["tmp_dir"], "childPid": j["child_pid"], "peakMB": j["peak_mb"], "footMB": j["foot_mb"], "pidStart": j["pid_start"], "childStart": j["child_start"],
       "beatEvery": j["beat_every"], "beatGap": j["beat_gap"],
     ]

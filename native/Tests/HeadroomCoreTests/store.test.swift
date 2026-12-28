@@ -1094,23 +1094,15 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     #expect(Native.memory()["availableMB"].jsNum > 0 && Native.memory()["compressedMB"].isNumber)
   }
 
-  @Test("beats: the job's gap between beats is measured; a beat after it went stale does not widen it") func beats() throws {
-    let dir = try tempDir()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let db = try Store.open(dir)
+  @Test("beats of an older version: a row is stale after twice its measured gap and its own pace; a keeper's row never is") func beats() throws {
     let T = 1800000000000.0
-    try db.prepare("INSERT INTO jobs (id, state, type, heavy, pid, arrived_at, heartbeat) VALUES (1, 'running', 'x', 1, 1, ?, ?)").run(.number(T), .number(T))
-    func row() throws -> JSON { Store.asJob(try db.prepare("SELECT * FROM jobs").get()!) }
-    #expect(Store.beatAge(try row(), T + 1_000_000) == nil)
-    try Store.beat(db, 1, T + 2100, every: 2000)
-    #expect([try row()["beatGap"], try row()["beatEvery"]] == [2100, 2000])
-    try Store.beat(db, 1, T + 4000, every: 2000)
-    #expect(try row()["beatGap"] == 2100)
-    try Store.beat(db, 1, T + 60000, every: 2000, ", peak_mb = ?", [7])
-    #expect([try row()["beatGap"], try row()["peakMB"]] == [2100, 7])
-    #expect(Store.beatLimit(try row()) == 14000)
-    #expect(Store.beatAge(try row(), T + 73000) == nil)
-    #expect(Store.beatAge(try row(), T + 75000) == 15)
+    func row(_ at: Double, _ gap: JSON, _ every: JSON) -> JSON { ["heartbeat": .number(at), "beatGap": gap, "beatEvery": every] }
+    #expect(Store.beatAge(row(T, .null, .null), T + 1_000_000) == nil)
+    let old = row(T, 2100, 2000)
+    #expect(Store.beatLimit(old) == 14000)
+    #expect(Store.beatAge(old, T + 13000) == nil)
+    #expect(Store.beatAge(old, T + 15000) == 15)
+    #expect(Store.beatAge(row(0, 0, .null), T) == nil)
   }
 
   @Test("memory history: onsets mark where swapouts started rising; the floor is their p90, else 17% of memory; swapouts in the window mean swapping") func memoryFloor() throws {

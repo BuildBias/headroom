@@ -45,23 +45,18 @@ enum PlanCommand {
     let db = try Store.open()
     let key = Hook.seenKey(command, FileManager.default.currentDirectoryPath, hit)
     var me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "key": JSON(key)]
-    let st = try Run.step(db, limits, types, nil, asked: [me], admit: false)
-    let now = st["now"].jsNum
-    var notes: [JSON] = []
-    var instant = 0
+    let r = try Store.reading(db, limits)
+    var st = try Link.facts(["me": me, "counted": true, "notes": true, "project": .string(here)])
+    st["reading"] = r
+    let now = st["now"].jsNum, notes = st["notes"].array, instant = st["instant"].jsNum
     let minutes = limits["queue"]["instantFailWindowMinutes"]
-    do {
-      try Notes.touch(db, now)
-      notes = try Notes.active(db, project: .string(here), now: now)
-      instant = try Store.instantFails(db, .string(here), now - minutes.jsNum * 60000).count
-    } catch {}
     me["arrivedAt"] = .number(now)
     let all = st["waiting"].array + [me]
     let running = st["running"].array
     let decision = Admit.decide(waiting: all, running: running, reading: st["reading"]["readings"], verdict: st["reading"]["verdict"], estimates: st["estimates"], limits: limits, now: now)
     let admitted = decision["admit"].array.contains(-1)
     let w = Admit.expectedWait(me, waiting: all, running: running, estimates: st["estimates"], decision: decision, now: now)
-    let e = Store.withCommand(Estimate.estimateOf(st["estimates"], type.name, .string(here), key: key), Store.commandId(db, key))
+    let e = Store.withCommand(Estimate.estimateOf(st["estimates"], type.name, .string(here), key: key), st["command"].asInt)
     let effect = planEffect(st, e, limits, decision["free"])
     let sees = Hook.hookSees(command)
     var data: JSON = ["command": .string(command.jsSlice(0, 60))]
@@ -76,7 +71,7 @@ enum PlanCommand {
     data["effect"] = effect
     data["verdict"] = st["reading"]["verdict"]
     data["reasons"] = st["reading"]["reasons"]
-    data["instantFailures"] = ["count": JSON(instant), "minutes": minutes]
+    data["instantFailures"] = ["count": .number(instant), "minutes": minutes]
     data["notes"] = .array(notes.map { Notes.noteJson($0, now) })
     let why = data.has("why") ? data["why"].jsText : "undefined"
     func mem(_ v: JSON) -> String { v.isNull ? "unknown" : Format.size(v) }
@@ -91,7 +86,7 @@ enum PlanCommand {
     ]
     if hit != nil && !sees { lines.append(row("hook", "does not see this command (no built-in keyword in it): run it through headroom run yourself")) }
     lines.append(row("queue", "\(running.count) running, \(st["waiting"].array.count) waiting"))
-    if instant >= 2 { lines.append(row("failures", Report.instantHereText(JSON(instant), minutes))) }
+    if instant >= 2 { lines.append(row("failures", Report.instantHereText(.number(instant), minutes))) }
     lines += Notes.noteLines(notes, 3, now).map { row("note", $0) }
     lines.append(row("verdict", Store.verdictLine(data)))
     c.say(data, lines.joined(separator: "\n"))

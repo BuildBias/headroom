@@ -59,10 +59,7 @@ enum StatusCommand {
     do {
       let db = try Store.open()
       result = try Store.reading(db, c.limits, fresh: true)
-      let st = try db.tx { () throws -> JSON in
-        try Store.sweep(db)
-        return try Store.queue(db)
-      }
+      let st = try Link.facts()
       result["headroom"] = ["running": JSON(st["running"].array.count), "waiting": JSON(st["waiting"].array.count)]
     } catch {
       let (readings, errors) = Read.readAll(dir: Store.stateDir())
