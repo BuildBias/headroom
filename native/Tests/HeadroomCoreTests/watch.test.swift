@@ -188,19 +188,26 @@ fileprivate final class Reader {
     #expect(kill(pid, 0) == 0)
   }
 
-  @Test("an older keeper leaves when it is asked to watch; older questions keep their version") func older() throws {
-    #expect(Wire.SINCE["watch"] == Wire.VERSION && Wire.SINCE["look"] == Wire.VERSION)
-    #expect(Wire.SINCE["run"] == nil && Wire.SINCE["facts"] == nil)
-    let p = try Place(), first = try p.connect(), pid = p.keeper
-    first.send(["ask": "watch", "panel": false])
-    #expect(first.first("icon") != nil)
-    kill(pid, SIGKILL)
-    _ = first.lines(3000)
-    #expect(first.isClosed)
-    let second = try p.connect()
-    #expect(p.keeper != pid)
-    second.send(["ask": "watch", "panel": false])
-    #expect(second.first("icon") != nil)
+  @Test("an older keeper is let go under the turn, and the new one starts at once; older questions keep their version") func older() throws {
+    for ask in ["watch", "look", "hello"] { #expect(Wire.SINCE[ask] == Wire.VERSION) }
+    for ask in ["run", "facts", "back"] { #expect(Wire.SINCE[ask] == nil) }
+    let p = try Place(), path = Wire.address(p.state), old = try Wire.listening(path).get()
+    let left = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+      var l = pollfd(fd: old, events: Int16(POLLIN), revents: 0), asked = false
+      while !asked, poll(&l, 1, 10000) > 0 {
+        let c = accept(old, nil, nil)
+        var r = pollfd(fd: c, events: Int16(POLLIN), revents: 0), inbox = Inbox()
+        if c >= 0, poll(&r, 1, 10000) > 0 { asked = inbox.read(c).lines.contains { $0["v"] == 2 } }
+        if asked { close(old); unlink(path) }
+        close(c)
+      }
+      left.signal()
+    }
+    let r = try p.connect()
+    #expect(left.wait(timeout: .now() + 10) == .success)
+    r.send(["ask": "watch", "panel": false])
+    #expect(r.first("icon") != nil && p.keeper > 0)
   }
 
   @Test("what a look learned and cannot be saved does not hold up the jobs") func learns() throws {

@@ -337,6 +337,7 @@ public final class Serve: @unchecked Sendable {
         if $0["dead"].truthy { promises.add(.sweep) }
         tell(id, $0)
       }
+    case "hello": tell(id, ["tell": "hello"])
     case "watch": watchers.watch(id, panel: m["panel"].truthy, nowMs())
     case "look":
       let mine = keeper.jobs

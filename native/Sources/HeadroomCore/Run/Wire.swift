@@ -3,7 +3,7 @@ import Foundation
 
 public enum Wire {
   static let VERSION: Double = 2
-  static let SINCE: [String: Double] = ["watch": 2, "look": 2]
+  static let SINCE: [String: Double] = ["watch": 2, "look": 2, "hello": 2]
   static let ANSWER_MS: Double = 900
   static let START_MS: Double = 20000 - 2 * ANSWER_MS
   static let CALLS = 8

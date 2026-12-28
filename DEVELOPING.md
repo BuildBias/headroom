@@ -88,7 +88,7 @@ Fail open: any Headroom error before start runs the command directly.
 - A reader that does not keep up gets the newest state; older unsent ones are dropped.
 - `look` is one question (`status`, `reading`, `board`, `room`, `holders`, `panel`, `app`, `subagent`). A sandbox without network builds the same answer itself with its own `Watch`.
 - A look remembers: processes by pid and start (`Crowd.swift`), energy and network samples (`Scan.swift`), session files by size, time and inode, peaks, idle times. Tables get idle times, peaks and history every `historyEverySeconds`.
-- `watch` and `look` carry `v` 2: a keeper of 0.3.23 or older leaves and the next connection starts a new one. All other messages stay `v` 1.
+- `watch`, `look` and `hello` carry `v` 2: a keeper of 0.3.23 or older leaves. Who asked then starts the new one under `keeper.turn`, so waiting older commands cannot start an old one first. All other messages stay `v` 1.
 - Everything that shows a decision stays `JSON`, as in `Admit`; the keeper's events, effects and changes are typed.
 - `HEADROOM_WALKS=1500 swift test --filter KeeperTests`: 12,000 random queues.
 
