@@ -83,7 +83,6 @@ enum PlaceCommand {
   static func swap(_ to: String) throws {
     let new = to + NEW
     if renamex_np(new, to, UInt32(RENAME_SWAP)) == 0 { return }
-    if errno == ENOTSUP { rename(to, to + ".old") }
     guard rename(new, to) == 0 else { throw JSONError(message: "cannot replace \(to): \(String(cString: strerror(errno)))") }
   }
 
