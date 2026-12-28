@@ -1,6 +1,6 @@
 cask "headroom" do
-  version "0.3.24"
-  sha256 "ae46b5eaa9beebda6c9a819ae2017183e2a85183e5d8791fa37de1db6bff7176"
+  version "0.3.25"
+  sha256 "0221366862a55b8068b56e54672056c9997da4e5f80e9137ed2fd0f471099fff"
 
   url "https://github.com/BuildBias/headroom/releases/download/v#{version}/headroom-#{version}-macos.tar.gz"
   name "Headroom"
