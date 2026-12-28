@@ -3,15 +3,16 @@ import Foundation
 public final class Serve: @unchecked Sendable {
   struct Conn {
     let fd: Int32
-    var inbox = Inbox(), out: [UInt8] = []
+    var inbox = Inbox(), out: [UInt8] = [], state: [UInt8] = []
   }
 
   let dir: String, path: String, listener: Int32, program: String, events = Events()
   let db: Database, sight: Sight
-  let storing = DispatchQueue(label: "store"), looking = DispatchQueue(label: "look"), tidying = DispatchQueue(label: "tidy")
+  let storing = DispatchQueue(label: "store"), looking = DispatchQueue(label: "look"), watching = DispatchQueue(label: "watch"), tidying = DispatchQueue(label: "tidy")
   let lock = NSLock()
   var done: [() -> Void] = []
-  var keeper: Keeper, promises = Promises(), conns: [Int: Conn] = [:], count = 0
+  var watch: Watch?
+  var keeper: Keeper, promises = Promises(), watchers = Watchers(), conns: [Int: Conn] = [:], count = 0
   var wants = false, fresh = false, isLooking = false, isTidying = false, isOld = false, asked = 0
   var lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
   let isSlow = Serve.priority() < Serve.NORMAL, programWas: String, databaseWas: String
@@ -132,7 +133,7 @@ public final class Serve: @unchecked Sendable {
     if keeper.isWaiting && !isLooking { at = min(lookedAt + poll, keeper.deadline ?? at) }
     if keeper.isRunning || !keeper.dirty.isEmpty { at = min(at, tickAt) }
     if promises.isRetry { at = min(at, retry.at) }
-    return at
+    return min(at, watchers.next)
   }
 
   var poll: Double { max(10, keeper.limits["queue"]["pollSeconds"].jsNum * 1000) }
@@ -140,6 +141,7 @@ public final class Serve: @unchecked Sendable {
   func work(_ now: Double) {
     if keeper.isWaiting && !isLooking && now >= min(lookedAt + poll, keeper.deadline ?? .infinity) { wants = true }
     if wants && !isLooking && keeper.isWaiting { look() }
+    if watchers.begin(now) { see(now) }
     if keeper.isRunning || !keeper.dirty.isEmpty, now >= tickAt {
       tickAt = now + keeper.pace
       feed(.tick)
@@ -149,7 +151,7 @@ public final class Serve: @unchecked Sendable {
       saved(Saved())
     }
     if isOld && (promises.isEmpty || promises.isRetry) { leave() }
-    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isSlow && conns.isEmpty && count > 0 || Serve.mark(program) != programWas) { leave() }
+    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isSlow && conns.allSatisfy { watchers.who[$0.key] != nil && Serve.priority(Wire.peer($0.value.fd)) >= Serve.NORMAL } && count > 0 || Serve.mark(program) != programWas) { leave() }
   }
 
   func store(_ batch: [Change]) {
@@ -197,11 +199,44 @@ public final class Serve: @unchecked Sendable {
     }
   }
 
+  func eyes() throws -> Watch {
+    if watch == nil { watch = Watch(try Store.open(dir)) }
+    return watch!
+  }
+
+  func see(_ now: Double) {
+    let jobs = keeper.jobs, isPanel = watchers.isPanel
+    watching.async { [self] in
+      let r = Result { () -> (icon: [UInt8], panel: [UInt8], changes: [Change], result: (Double, JSON)) in
+        let (icon, panel, changes) = try eyes().see(panel: isPanel, jobs)
+        return (Wire.state("icon", icon), panel.map { Wire.state("panel", $0) } ?? [], changes, try eyes().quick)
+      }
+      post { [self] in
+        watchers.end(now, every: poll, nowMs())
+        guard case .success(let s) = r else { return }
+        learn(s.changes, s.result)
+        for (id, isPanel) in watchers.who where !isPanel || !s.panel.isEmpty {
+          conns[id]?.state = isPanel ? s.panel : s.icon
+          flush(id)
+        }
+      }
+    }
+  }
+
+  func learn(_ changes: [Change], _ result: (Double, JSON)) {
+    if !promises.isRetry { changes.forEach { promises.add($0) } }
+    looking.async { [self] in sight.take(result.0, result.1) }
+  }
+
   func feed(_ event: Keeper.Event) {
-    for x in keeper.on(event, nowMs()) {
+    let now = nowMs()
+    for x in keeper.on(event, now) {
       switch x {
       case .tell(let conn, let tell): promises.hold(conn, tell)
-      case .change(let c): promises.add(c)
+      case .change(let c):
+        promises.add(c)
+        if case .tick = event { continue }
+        if c.moves { watchers.changed(now) }
       case .look(let f): (wants, fresh) = (true, fresh || f)
       case .shadow(let ctx): looking.async { [self] in
         if let list = try? Shadow.shadowStep(sight.db, ctx), !list.isEmpty { post { [self] in promises.add(.shadow(list)) } }
@@ -212,7 +247,10 @@ public final class Serve: @unchecked Sendable {
 
   func moved() {
     if !fileExists(dir) || Serve.inode(joinPath(dir, "headroom.db")) != databaseWas { leave() }
-    if Serve.changed(Store.wakeFile(dir)) != wokeAt { wants = true }
+    if Serve.changed(Store.wakeFile(dir)) != wokeAt {
+      wants = true
+      watchers.changed(nowMs())
+    }
   }
 
   func accept() {
@@ -236,27 +274,36 @@ public final class Serve: @unchecked Sendable {
     if !closed { return }
     close(conns[id]!.fd)
     conns[id] = nil
+    watchers.leave(id)
     promises.forget(id)
     feed(.left(id))
   }
 
   func tell(_ id: Int, _ m: JSON) {
+    send(id, Wire.bytes(m))
+  }
+
+  func send(_ id: Int, _ bytes: [UInt8]) {
     if conns[id] == nil { return }
-    conns[id]!.out += Wire.bytes(m)
+    conns[id]!.out += bytes
     flush(id)
   }
 
   func flush(_ id: Int?) {
-    guard let id, let c = conns[id], !c.out.isEmpty else { return }
+    guard let id, var c = conns[id] else { return }
+    if c.out.isEmpty { (c.out, c.state) = (c.state, []) }
+    if c.out.isEmpty { return }
+    conns[id] = c
     let n = c.out.withUnsafeBytes { write(c.fd, $0.baseAddress, $0.count) }
     if n > 0 { conns[id]!.out.removeFirst(n) }
+    if conns[id]!.out.isEmpty && !conns[id]!.state.isEmpty { return flush(id) }
     if !conns[id]!.out.isEmpty { _ = events.add(UInt(c.fd), EVFILT_WRITE, EV_ONESHOT) }
   }
 
-  func aside<T>(_ id: Int, _ fn: @escaping () throws -> T, _ then: @escaping (T) -> Void) {
+  func aside<T>(_ id: Int, on queue: DispatchQueue? = nil, _ fn: @escaping () throws -> T, _ then: @escaping (T) -> Void) {
     asked += 1
     tell(id, ["tell": "heard"])
-    looking.async { [self] in
+    (queue ?? looking).async { [self] in
       let r = Result { try fn() }
       post { [self] in
         asked -= 1
@@ -290,6 +337,16 @@ public final class Serve: @unchecked Sendable {
         if $0["dead"].truthy { promises.add(.sweep) }
         tell(id, $0)
       }
+    case "watch": watchers.watch(id, panel: m["panel"].truthy, nowMs())
+    case "look":
+      let mine = keeper.jobs
+      aside(id, on: watching) { [self] in
+        do {
+          let (v, changes) = try eyes().answer(m, mine), result = try eyes().quick
+          if !changes.isEmpty { post { [self] in learn(changes, result) } }
+          return Wire.bytes(m["to"].isNull ? ["v": v] : ["tell": v.isNull ? "none" : "answer", "to": m["to"], "v": v])
+        } catch { return Wire.bytes(["tell": "fail", "to": m["to"], "error": .string(Run.brief(error))]) }
+      } _: { [self] in send(id, $0) }
     case "hint": keep(id, .hint(m))
     case "note": keep(id, .note(id, m))
     case "unnote": keep(id, .unnote(id, m["id"]))

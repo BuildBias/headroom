@@ -29,7 +29,7 @@ enum RoomCommand {
   }
 
   static func run(_ c: CLI) throws {
-    let st = try BoardCommand.step(try Store.open(), c)
+    let st = try Link.look(["want": "room", "project": .string(c.here)])
     let types = roomData(st, c.types, c.limits, c.here)
     let f = st["decision"]["free"]
     let data: JSON = [

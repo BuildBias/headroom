@@ -1,16 +1,6 @@
 import Foundation
 
 public enum Board {
-  public static func agentList(_ r: JSON, _ dir: String, _ jobs: [JSON], _ db: Database? = nil) -> [JSON] {
-    let list = r["readings"]["agentProcs"].array
-    let at = r["at"].asString.flatMap(parseISO) ?? .nan
-    let live = Set(list.map { $0["pid"].jsNum })
-    var recent: ((JSON, JSON) -> JSON)? = nil
-    if let db { recent = try? Recent.recentFn(db, nowMs()) }
-    let sessions = Sessions.sessionFacts(dir, live: { live.contains($0) }, now: at)
-    return Subwork.attachNotes(db, Procs.agents(list, jobs, at: at, sessions: sessions, recent: recent))
-  }
-
   public static func sessionRows(_ list: [JSON]) -> [JSON] {
     list.map { a in
       [
@@ -22,9 +12,9 @@ public enum Board {
     }
   }
 
-  public static func leftAlive(_ db: Database, _ now: Double) throws -> [JSON] {
+  public static func stillAlive(_ rows: [JSON], _ now: Double) -> [JSON] {
     let since = isoString(now - 86400000)
-    return try Store.rows(db, "WHERE left_alive > 0 AND ended_at >= ?", [.string(since)]).map { r -> JSON in
+    return rows.filter { $0["endedAt"].jsText >= since }.map { r -> JSON in
       [
         "id": r["id"], "type": r["type"], "label": r["label"], "project": r["project"], "session": r["session"], "endedAt": r["endedAt"],
         "procs": .array(r["leftProcs"].array.filter { Store.alive($0["pid"]) }),
@@ -59,19 +49,14 @@ public enum Board {
     }
   }
 
-  public static func memoryHolders(_ st: JSON, _ dir: String, _ jobs: [JSON]? = nil) -> [JSON] {
-    if !Holders.memoryHeld(st["decision"]) { return [] }
-    return Holders.holdersFor(st["reading"], jobs ?? (st["waiting"].array + st["running"].array), dir)
-  }
-
-  public static func boardData(_ st: JSON, _ db: Database, _ limits: JSON) throws -> JSON {
+  public static func boardData(_ st: JSON, holders: [JSON], left: [JSON], _ limits: JSON) -> JSON {
     let r = st["reading"]
     return [
-      "holders": .array(memoryHolders(st, db.dir)),
+      "holders": .array(holders),
       "verdict": r["verdict"],
       "reasons": r["reasons"],
       "running": .array(st["running"].array.map { runningRow($0, st, limits["queue"]) }),
-      "leftBehind": .array(try leftAlive(db, st["now"].jsNum)),
+      "leftBehind": .array(left),
       "waiting": .array(waitingRows(st)),
       "timesScaled": st["estimates"].entries.first?.value["factor"].or(1) ?? 1,
     ]

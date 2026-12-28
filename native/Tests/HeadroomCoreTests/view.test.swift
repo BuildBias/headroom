@@ -157,11 +157,7 @@ fileprivate struct Fixture {
     #expect(abs(s["now"].jsNum - nowMs()) < 60000)
     let again = try JSON.parse(try get(v.port, "/api/state").body)
     #expect(again["at"] == s["at"])
-    #expect(again["now"] == s["now"])
-    usleep(20000)
-    Store.wake(f.dir + "/state")
-    let woken = try JSON.parse(try get(v.port, "/api/state").body)
-    #expect(woken["now"].jsNum > s["now"].jsNum)
+    #expect(again["now"].jsNum >= s["now"].jsNum)
   }
 
   @Test("view: refuses a wrong Host, other methods and unknown paths") func refuses() throws {
@@ -214,7 +210,9 @@ fileprivate struct Fixture {
     defer { v.stop() }
     #expect(try get(v.port, "/api/app").status == 400)
     #expect(try get(v.port, "/api/app?key=%2Fnone%2FNope.app").status == 404)
-    let mine = Apps.ownerOf(Double(Native.responsible(getpid()) ?? getpid()))!
+    let crowd = Crowd()
+    crowd.look(whole: false)
+    let mine = crowd.owner(Double(Native.responsible(getpid()) ?? getpid()))!
     let r = try get(v.port, "/api/app?key=" + mine["key"].jsText.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
     #expect(r.status == 200)
     let t = try JSON.parse(r.body)

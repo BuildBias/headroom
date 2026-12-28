@@ -24,6 +24,14 @@ public enum Change {
   case reading(JSON, JSON)
   case sweep
   case sample(every: Double)
+  case learned(Watch.Learned)
+
+  var moves: Bool {
+    switch self {
+    case .put, .drop, .end: return true
+    default: return false
+    }
+  }
 }
 
 public struct Keeper {

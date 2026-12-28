@@ -14,8 +14,10 @@ public enum Procs {
 
   static func spins(_ r: JSON, _ after: Double = 600, _ share: Double = 0.8) -> Bool {
     guard let age = r["ageS"].asDouble, let cpu = r["cpuS"].asDouble else { return false }
-    return age > after && cpu >= share * age
+    return spins(age, cpu, after, share)
   }
+
+  static func spins(_ ageS: Double, _ cpuS: Double, _ after: Double = 600, _ share: Double = 0.8) -> Bool { ageS > after && cpuS >= share * ageS }
 
   static let clockRe = rx("^(?:\\d+-)?[\\d:.]*\\d$")
 

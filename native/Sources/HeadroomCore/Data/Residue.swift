@@ -18,15 +18,13 @@ public enum Residue {
 
   public static func keptFolders(_ db: Database, _ limits: JSON, _ now: Double = nowMs(), sized: Bool = true, env: [String: String] = Env.current) throws -> [JSON] {
     let active = Set(try db.prepare("SELECT tmp_dir FROM jobs WHERE tmp_dir IS NOT NULL").all().map { $0["tmp_dir"].jsText })
-    var byPath: [String: JSON] = [:], order: [String] = []
-    for r in try db.prepare("""
-      SELECT id, type, project, session, cmd, status, ended_at, tmp_path, pgid, left_procs FROM ledger
-          WHERE tmp_path IS NOT NULL AND tmp_state IS NOT NULL AND tmp_state != 'removed' ORDER BY id DESC
-      """).all() where byPath[r["tmp_path"].jsText] == nil {
-      byPath[r["tmp_path"].jsText] = r
-      order.append(r["tmp_path"].jsText)
+    var byPath: [String: JSON] = [:], paths: [String] = []
+    let all = try db.prepare("SELECT tmp_path AS path, MAX(id) AS id FROM ledger WHERE tmp_path IS NOT NULL AND tmp_state IS NOT NULL AND tmp_state != 'removed' GROUP BY tmp_path ORDER BY id DESC").all()
+    let full = try db.prepare("SELECT id, type, project, session, cmd, status, ended_at, tmp_path, pgid, left_procs FROM ledger WHERE id = ?")
+    for r in all where fileExists(r["path"].jsText) {
+      byPath[r["path"].jsText] = try full.get(r["id"])
+      paths.append(r["path"].jsText)
     }
-    var paths: [String] = order.filter(fileExists)
     for root in [Store.tmpRoot(env), Store.legacyTmpRoot(db.dir)] {
       for e in Measure.entries(root) ?? [] where e.type == UInt8(DT_DIR) && NAME.test(e.name) {
         let p = joinPath(root, e.name)

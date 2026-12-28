@@ -22,26 +22,18 @@ fileprivate let ROWS: [JSON] = [
 ]
 
 @Suite struct AppsTests {
-  @Test("apps: billed per second from two energy readings") func power() {
-    let prev: JSON = ["at": 1000, "procs": ["10": ["Claude", 1e9], "11": ["Claude Helper", 5e9], "12": ["other", 0], "13": ["node /x/y.js --secret", 9e9]]]
-    let rows: [JSON] = [
-      ["pid": 10, "name": "Claude", "nj": 5e9], ["pid": 11, "name": "Claude Helper", "nj": 6e9], ["pid": 12, "name": "Claude Helper (GPU)", "nj": 1e9],
-      ["pid": 13, "name": "node /x/y.js --secret", "nj": 1e9], ["pid": 14, "name": "new", "nj": 1e9], ["pid": 15, "name": "ps row"],
-    ]
-    #expect(Apps.power(prev, rows, 3000) == [10: 2, 11: 0.5])
-    #expect(Apps.power(.null, rows, 3000) == [:])
-    #expect(Apps.power(prev, rows, 1000) == [:])
-  }
-
-  @Test("apps: the energy sample is kept between readings") func sample() throws {
-    let dir = NSTemporaryDirectory() + "headroom-apps-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    #expect(Apps.sample(dir, [["pid": 10, "name": "Claude", "nj": 1e9], ["pid": 50, "name": "kernel_task"]], 1000) == [:])
-    #expect(Apps.sample(dir, [["pid": 10, "name": "Claude", "nj": 4e9]], 2000) == [10: 3])
-    let (procs, ok) = Apps.lastWatts(dir)
-    #expect(ok)
-    #expect(procs == ["10": ["Claude", 4e9, 3]])
-    #expect(Apps.sample(nil, [["pid": 10, "name": "Claude", "nj": 1e9]], 3000) == [:])
+  @Test("apps: a process that works has power from the second look on, remembered by pid and start") func power() {
+    let crowd = Crowd(), me = Double(getpid())
+    crowd.look(whole: true)
+    #expect(crowd.watts.isEmpty && !crowd.watts.keys.contains(me))
+    let from = nowMs()
+    var x = 0.0
+    while nowMs() < from + Crowd.GAP_MS + 100 { x += 1 }
+    crowd.look(whole: true)
+    #expect(x > 0 && crowd.watts[me] ?? 0 > 0)
+    let row = crowd.rows.first { $0["pid"].jsNum == me }!
+    #expect(row["footMB"].jsNum > 0 && row["cpuS"].jsNum > 0.5 && row["pcpu"].isNumber)
+    #expect(crowd.owner(me)?["key"].truthy == true)
   }
 
   @Test("apps: processes group under the app responsible for them") func group() {

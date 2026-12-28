@@ -93,7 +93,7 @@ public final class Link: @unchecked Sendable {
   @discardableResult
   func send(_ message: JSON) -> Bool {
     var m = message
-    m["v"] = .number(Wire.VERSION)
+    m["v"] = .number(Wire.SINCE[m["ask"].jsText] ?? 1)
     var rest = Wire.bytes(m)[...]
     while fd >= 0, !rest.isEmpty {
       let n = rest.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
@@ -132,6 +132,18 @@ public final class Link: @unchecked Sendable {
     var m = ask
     m["ask"] = "facts"
     do { return try Link(env).ask(m, within: ms) } catch Fail.sandbox { return try Sight(try Store.open(Store.stateDir(env)), env: env).facts(m, nil) }
+  }
+
+  public static func look(_ ask: JSON, within ms: Double = .infinity, _ env: [String: String] = Env.current) throws -> JSON {
+    var m = ask
+    m["ask"] = "look"
+    do { return try Link(env).ask(m, within: ms)["v"] } catch Fail.sandbox { return try Watch(try Store.open(Store.stateDir(env)), env: env).answer(m, nil).v }
+  }
+
+  public static func address(_ env: [String: String] = Env.current) throws -> String {
+    let link = Link(env)
+    link.take(try reach(link.dir, env).get())
+    return Wire.address(link.dir)
   }
 
   static func reach(_ dir: String, _ env: [String: String]) -> Result<Int32, Fail> {

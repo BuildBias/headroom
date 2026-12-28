@@ -1,15 +1,6 @@
 import HeadroomCore
 
 enum BoardCommand {
-  static func step(_ db: Database, _ c: CLI) throws -> JSON {
-    let r = try Store.reading(db, c.limits)
-    var st = try Link.facts(["notes": true, "everything": true])
-    st["reading"] = r
-    st["estimates"] = Estimate.adjust(try Store.loadEstimates(db, c.types, c.limits), Estimate.slowdown(r["readings"], cap: c.limits["queue"]["maxSlowdown"].jsNum))
-    st["decision"] = Admit.decide(waiting: st["waiting"].array, running: st["running"].array, reading: r["readings"], verdict: r["verdict"], estimates: st["estimates"], limits: c.limits, now: st["now"].jsNum)
-    return st
-  }
-
   static func text(_ b: JSON, _ notes: [String]) -> String {
     var lines: [String] = []
     func label(_ j: JSON) -> String { j["label"].truthy ? "\(j["label"])  " : "" }
@@ -39,11 +30,9 @@ enum BoardCommand {
   }
 
   static func run(_ c: CLI) throws {
-    let db = try Store.open()
-    let st = try step(db, c)
-    var b = try Board.boardData(st, db, c.limits)
-    b["sessions"] = .array(Board.sessionRows(Board.agentList(st["reading"], db.dir, st["waiting"].array + st["running"].array)))
-    let list = st["notes"].array, now = st["now"].jsNum
+    var b = try Link.look(["want": "board"])
+    let list = b["notes"].array, now = b["now"].jsNum
+    b.remove("now")
     b["notes"] = .array(list.map { Notes.noteJson($0, now) })
     let lines = Notes.noteLines(list, 5, now).enumerated().map { i, l in i < list.count && i < 5 ? "\(Notes.scope(list[i])): \(l)" : l }
     c.say(b, text(b, lines))

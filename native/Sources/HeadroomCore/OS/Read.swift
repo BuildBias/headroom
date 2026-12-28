@@ -132,26 +132,6 @@ public enum Read {
     })
   }
 
-  public static func swapSample(_ dir: String?, _ file: String, _ cur: JSON) -> JSON {
-    guard let dir else { return .null }
-    let f = joinPath(dir, file)
-    let prev = readText(f).flatMap { try? JSON.parse($0) } ?? .null
-    try? mkdirp(dir)
-    try? writeAtomic(f, cur.stringify())
-    return prev
-  }
-
-  static func netSample(_ dir: String?, _ iface: String, _ bytes: JSON?, _ at: Double) -> JSON {
-    guard let bytes, bytes.truthy else { return ["inBps": nil, "outBps": nil] }
-    let cur: JSON = ["at": .number(at), "iface": .string(iface), "inBytes": bytes["inBytes"], "outBytes": bytes["outBytes"]]
-    return netRate(swapSample(dir, "net-sample.json", cur), cur)
-  }
-
-  static func procSample(_ dir: String?, _ list: [JSON], _ at: Double) -> JSON {
-    let procs = JSON.object(JSONObject(list.map { ($0["pid"].jsText, [$0["name"], $0["inBytes"], $0["outBytes"]]) }))
-    return netByProcess(swapSample(dir, "nettop-sample.json", ["at": .number(at), "procs": procs]), ["at": .number(at), "procs": .array(list)])
-  }
-
   public static func parsePs(_ text: String, top: Int = 5) -> JSON {
     let r = rx("^\\s*(\\d+)\\s+([\\d.,]+)\\s+(\\d+)\\s+(.+?)\\s*$")
     return summarize(text.components(separatedBy: "\n").dropFirst().compactMap { l -> JSON? in
@@ -196,85 +176,6 @@ public enum Read {
     guard statfs(dir, &s) == 0 else { return nil }
     let total = Double(s.f_blocks) * Double(s.f_bsize), free = Double(s.f_bavail) * Double(s.f_bsize)
     return ["freeBytes": .number(free), "totalBytes": .number(total), "freeGB": .number(roundTo(free / 1e9)), "usedPercent": .number(jsRound((1 - free / total) * 100))]
-  }
-
-  public static func readAll(dir: String? = nil, net: Bool = false) -> (readings: JSON, errors: JSON) {
-    var errors = JSONObject()
-    let q = DispatchQueue.global()
-    let g = DispatchGroup()
-    var ntop: (ok: Bool, out: String, err: String?)? = nil
-    var gpuR: JSON = .null, route: (ok: Bool, iface: String?, err: String?) = (false, nil, nil)
-    if net {
-      g.enter()
-      q.async { ntop = Native.run("/usr/bin/nettop", ["-P", "-L", "1", "-x", "-J", "bytes_in,bytes_out"]); g.leave() }
-    }
-    g.enter()
-    q.async { gpuR = Native.gpu(); g.leave() }
-    g.enter()
-    q.async { route = Native.defaultRoute(); g.leave() }
-    let ps = Native.allProcs()
-    g.wait()
-    let at = nowMs()
-    let procRows = ps.rows
-    var steps: [(String, () throws -> JSON)] = []
-    steps.append(("memory", {
-      let r = Native.memory()
-      if r.entries.allSatisfy({ $0.value.isNull }) { throw JSONError(message: "no memory readings") }
-      if r["freePercent"].isNull { errors["memory"] = "memory_pressure gave no free percentage" }
-      return r
-    }))
-    steps.append(("cpu", { Native.cpu() }))
-    steps.append(("disk", {
-      guard let d = readDisk() else { throw JSONError(message: "statfs failed") }
-      return d
-    }))
-    steps.append(("battery", {
-      guard let b = Native.battery() else { throw JSONError(message: "no power source information") }
-      return b
-    }))
-    steps.append(("thermal", { Native.thermal() }))
-    steps.append(("gpu", { gpuR }))
-    steps.append(("network", {
-      if !route.ok { throw JSONError(message: route.err ?? "route failed") }
-      var r: JSON = ["defaultRoute": .bool(route.iface != nil), "interface": JSON(route.iface)]
-      var rate: JSON = ["inBps": nil, "outBps": nil]
-      if let iface = route.iface { rate = netSample(dir, iface, Native.ifBytes(iface), at) }
-      for (k, v) in rate.entries { r[k] = v }
-      return r
-    }))
-    steps.append(("processes", {
-      if !ps.ok { throw JSONError(message: ps.err ?? "ps failed") }
-      var p = summarize(procRows.map { r -> JSON in var x = r; x["cpu"] = r["pcpu"]; return x })
-      p["groups"] = groups(procRows)
-      p["apps"] = .array(Apps.list(procRows, Apps.sample(dir, procRows, at), owner: Apps.ownerOf))
-      if net {
-        p["byNet"] = .null
-        if let ntop, ntop.ok { p["byNet"] = procSample(dir, parseNettop(ntop.out), at) }
-      }
-      return p
-    }))
-    steps.append(("leftovers", {
-      if !ps.ok { throw JSONError(message: ps.err ?? "ps failed") }
-      let l = Procs.leftovers(procRows)
-      return [
-        "summary": l["summary"], "spinningCount": l["spinningCount"], "cores": l["cores"], "loopCount": l["loopCount"], "oldestS": l["oldestS"],
-        "longLived": .array(l["longLived"].array.map { ["name": $0["name"], "ageS": $0["ageS"], "mb": $0["mb"]] }),
-      ]
-    }))
-    steps.append(("agentProcs", {
-      if !ps.ok { throw JSONError(message: ps.err ?? "ps failed") }
-      return .array(Procs.agentProcs(procRows).map { Procs.dated($0, at / 1000) })
-    }))
-    var readings = JSONObject()
-    for (name, step) in steps {
-      do {
-        readings[name] = try step()
-      } catch {
-        readings[name] = .null
-        errors[name] = .string("\(error)")
-      }
-    }
-    return (.object(readings), .object(errors))
   }
 }
 

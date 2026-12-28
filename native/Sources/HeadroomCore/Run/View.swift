@@ -2,17 +2,6 @@ import Foundation
 
 public enum View {
   public static let CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: 'self'; connect-src 'self'"
-  static let FRESH_MS: Double = 4000
-  static let KEPT_MS: Double = 60000
-  static let HOUR: Double = 3600000
-  static let TOP = 8
-
-  static func woke(_ dir: String) -> Double {
-    var st = stat()
-    guard stat(Store.wakeFile(dir), &st) == 0 else { return 0 }
-    return Double(st.st_mtimespec.tv_sec) * 1000 + Double(st.st_mtimespec.tv_nsec) / 1e6
-  }
-
   static func sid(_ s: JSON) -> JSON { s.truthy ? .string(s.jsText.jsSlice(0, 8)) : .null }
   static func base(_ n: JSON) -> JSON { .string(Procs.cut(n)) }
   static func procRow(_ p: JSON) -> JSON { ["name": base(p["name"]), "count": p["count"], "mb": p["mb"], "cpu": p["cpu"]] }
@@ -34,97 +23,12 @@ public enum View {
     ]
   }
 
-  static func lastRuns(_ db: Database) throws -> [JSON] {
-    try Store.rows(db, "", [], TOP).map { r in
-      [
-        "id": r["id"], "type": r["type"], "label": r["label"], "project": r["project"], "endedAt": r["endedAt"], "status": r["status"], "exitCode": r["exitCode"],
-        "signal": r["signal"], "stoppedBy": r["stoppedBy"], "forced": r["forced"], "overdue": r["overdue"], "tookS": r["durationS"],
-        "usualS": r["estMinutes"].isNull ? .null : .number(jsRound(r["estMinutes"].jsNum * 60)),
-        "usualIsGuess": .bool(!r["estBasis"].truthy || r["estBasis"].jsText.hasPrefix("guess")), "peakMB": r["peakMB"], "leftMB": Report.leftBehind(r),
-        "instantFail": r["instantFail"],
-      ]
-    }
-  }
-
   public static func keptSummary(_ db: Database, _ limits: JSON, env: [String: String] = Env.current) throws -> JSON {
     var capped = limits
     capped["queue"]["walkSeconds"] = .number(min(0.5, limits["queue"]["walkSeconds"].jsNum))
     let list = try Residue.keptFolders(db, capped, env: env)
     let mb = list.reduce(0.0) { $0 + $1["mb"].or(0).jsNum }
     return ["count": .number(Double(list.count)), "mb": .number(jsRound(mb * 10) / 10), "atLeast": .bool(list.contains { $0["atLeast"].truthy })]
-  }
-
-  static func agentsOf(_ r: JSON, _ db: Database, _ jobs: [JSON], _ limits: JSON, _ types: TypeSet, _ estimates: JSON) -> [JSON] {
-    let list = r["readings"]["agentProcs"].array
-    let at = r["at"].asString.flatMap(parseISO) ?? .nan
-    let live = Set(list.map { $0["pid"].jsNum })
-    let recent = try? Recent.recentFn(db, nowMs())
-    let sessions = Sessions.sessionFacts(db.dir, live: { live.contains($0) }, now: at)
-    return Subwork.attachNotes(db, Procs.agents(list, jobs, at: at, sessions: sessions, recent: recent, idleLimit: Idle.limitFn(limits, types, estimates)))
-  }
-
-  public static func state(_ db: Database, _ limits: JSON, _ types: TypeSet, kept: JSON = .null, env: [String: String] = Env.current) throws -> JSON {
-    var lim = limits
-    lim["queue"]["readingMaxAgeSeconds"] = .number(min(FRESH_MS / 1000, limits["queue"]["readingMaxAgeSeconds"].jsNum))
-    let r = try Store.reading(db, lim, net: true, env: env)
-    let now = nowMs()
-    let q = try Store.queue(db)
-    let waiting = q["waiting"].array.filter(Store.supervised), running = q["running"].array.filter(Store.supervised), finishing = q["finishing"].array.filter(Store.supervised)
-    let estimates = try Store.loadEstimates(db, types, limits)
-    let decision = Admit.decide(waiting: waiting, running: running, reading: r["readings"], verdict: r["verdict"], estimates: estimates, limits: limits, now: now)
-    let st: JSON = ["now": .number(now), "waiting": .array(waiting), "running": .array(running), "estimates": estimates, "decision": decision, "reading": r]
-    let p = r["readings"]["processes"], lo = r["readings"]["leftovers"]
-    let h = try Store.history(db, now - HOUR)
-    var notes: [JSON] = []
-    do {
-      try Notes.touch(db, now)
-      notes = try Notes.active(db, everything: true, now: now).map { Notes.noteJson($0, now) }
-    } catch {}
-    var readings = JSON.emptyObject
-    for k in ["memory", "cpu", "disk", "battery", "thermal", "network", "gpu"] { readings[k] = r["readings"][k] }
-    let q2 = limits["queue"]
-    let all = waiting + running + finishing
-    return [
-      "at": r["at"],
-      "now": .number(now),
-      "verdict": r["verdict"],
-      "reasons": r["reasons"],
-      "limits": ["stop": limits["stop"], "light": limits["light"], "queue": ["pollSeconds": q2["pollSeconds"], "overdueFactor": q2["overdueFactor"], "overdueMinSeconds": q2["overdueMinSeconds"], "tmpKeepHours": q2["tmpKeepHours"]]],
-      "readings": readings,
-      "errors": r["errors"].or(.emptyObject),
-      "notes": .array(notes),
-      "headroom": [
-        "running": .array((running + finishing).map { j in
-          var row = Board.runningRow(j, st, q2)
-          row["state"] = j["state"]
-          return job(row)
-        }),
-        "waiting": .array(Board.waitingRows(st).map { waitRow($0, waiting) }),
-        "holders": .array(Board.memoryHolders(st, db.dir, all)),
-        "leftBehind": .array(try Board.leftAlive(db, now).map { l in
-          [
-            "id": l["id"], "type": l["type"], "label": l["label"], "project": l["project"], "session": sid(l["session"]), "endedAt": l["endedAt"],
-            "procs": .array(l["procs"].array.map { ["name": base($0["name"]), "pid": $0["pid"]] }),
-          ]
-        }),
-        "timesScaled": estimates.entries.first?.value["factor"].or(1) ?? 1,
-      ],
-      "processes": [
-        "byMemory": .array(p["groups"]["memory"].array.prefix(TOP).map(procRow)),
-        "byCpu": .array(p["groups"]["cpu"].array.prefix(TOP).map(procRow)),
-        "apps": p["apps"].isArray ? p["apps"] : .null,
-        "byNet": p["byNet"].isArray ? .array(p["byNet"].array.map { ["name": base($0["name"]), "count": $0["count"], "inBps": $0["inBps"], "outBps": $0["outBps"]] }) : .null,
-        "leftovers": lo.truthy ? [
-          "spinningCount": lo["spinningCount"], "cores": lo["cores"], "loopCount": lo["loopCount"], "oldestS": lo["oldestS"],
-          "longLived": .array(lo["longLived"].array.map { ["name": base($0["name"]), "ageS": $0["ageS"], "mb": $0["mb"]] }),
-        ] : .null,
-      ],
-      "agents": .array(agentsOf(r, db, all, limits, types, estimates)),
-      "last": .array(try lastRuns(db)),
-      "today": try Store.today(db, now),
-      "history": ["at": .array(h.map { $0["at"] }), "memoryFree": .array(h.map { $0["memoryFree"] }), "loadPerCore": .array(h.map { $0["loadPerCore"] }), "freeGB": .array(h.map { $0["freeGB"] })],
-      "kept": kept,
-    ]
   }
 
   static let ERRNO: [Int32: (String, String)] = [
@@ -293,23 +197,16 @@ public enum View {
   public final class Server {
     let listener: Listener
     let stay: Bool
-    let limits: JSON
-    let types: TypeSet
-    let db: Database
+    let env: [String: String]
     let idleS: Double
     let hosts: Set<String>
-    let lock = NSLock()
-    var cached: (t: Double, body: [UInt8])? = nil
-    var kept: (t: Double, v: JSON)? = nil
     let page = Array(PAGE.utf8)
     let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "headroom.view.idle"))
 
-    public init(listener: Listener, db: Database, stay: Bool, limits: JSON, types: TypeSet, env: [String: String] = Env.current) {
+    public init(listener: Listener, stay: Bool, env: [String: String] = Env.current) {
       self.listener = listener
-      self.db = db
       self.stay = stay
-      self.limits = limits
-      self.types = types
+      self.env = env
       let raw = Double((env["HEADROOM_VIEW_IDLE_SECONDS"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
       idleS = raw.isNaN || raw == 0 ? 900 : raw
       hosts = ["127.0.0.1:\(listener.port)", "localhost:\(listener.port)"]
@@ -325,24 +222,6 @@ public enum View {
     func arm() {
       if stay { return }
       timer.schedule(deadline: .now() + max(0.001, idleS))
-    }
-
-    func body() throws -> [UInt8] {
-      lock.lock()
-      defer { lock.unlock() }
-      let t = nowMs()
-      if let c = cached, t - c.t < FRESH_MS, View.woke(db.dir) < c.t { return c.body }
-      if kept == nil || t - kept!.t >= KEPT_MS { kept = (t, try keptSummary(db, limits)) }
-      let s = try state(db, limits, types, kept: kept!.v)
-      let b = Array(s.stringify().utf8)
-      cached = (t, b)
-      return b
-    }
-
-    func subagent(_ id: String) throws -> JSON {
-      lock.lock()
-      defer { lock.unlock() }
-      return try Subwork.subwork(db, .string(id))
     }
 
     func handle(_ c: Int32) {
@@ -375,33 +254,29 @@ public enum View {
       if req.method != "GET" { return send(405, text, "GET only\n", [("Allow", "GET")]) }
       let p = String(req.target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
       if p == "/" { return send(200, "text/html; charset=utf-8", page) }
-      if p == "/api/subagent" {
-        let query = req.target.count > p.count ? String(req.target.dropFirst(p.count + 1)) : ""
-        let id = View.searchParam(query, "id") ?? ""
-        if !Subwork.SUB_ID.test(id) { return send(400, text, "bad id\n") }
-        let w: JSON
-        do { w = try subagent(id) } catch { return send(500, json, "{\"error\":\"could not read the subagent\"}") }
-        return w.truthy ? send(200, json, w.stringify()) : send(404, text, "not found\n")
-      }
-      if p == "/api/app" || p == "/api/icon" {
-        let query = req.target.count > p.count ? String(req.target.dropFirst(p.count + 1)) : ""
-        if p == "/api/icon" {
-          guard let png = Apps.icon(View.searchParam(query, "app") ?? "") else { return send(404, text, "not found\n") }
-          return send(200, "image/png", png)
+      let query = req.target.count > p.count ? String(req.target.dropFirst(p.count + 1)) : ""
+      func answer(_ what: String, _ ask: JSON) {
+        do {
+          let v = try Link.look(ask, env)
+          v.truthy ? send(200, json, v.stringify()) : send(404, text, "not found\n")
+        } catch {
+          stderrWrite("headroom: view could not read \(what): \("\(error)".components(separatedBy: "\n")[0].jsSlice(0, 160))\n")
+          send(500, json, "{\"error\":\"could not read \(what)\"}")
         }
+      }
+      if p == "/api/subagent" {
+        let id = View.searchParam(query, "id") ?? ""
+        return Subwork.SUB_ID.test(id) ? answer("the subagent", ["want": "subagent", "id": .string(id)]) : send(400, text, "bad id\n")
+      }
+      if p == "/api/icon" {
+        guard let png = Apps.icon(View.searchParam(query, "app") ?? "") else { return send(404, text, "not found\n") }
+        return send(200, "image/png", png)
+      }
+      if p == "/api/app" {
         let key = View.searchParam(query, "key") ?? ""
-        if key.isEmpty { return send(400, text, "bad key\n") }
-        guard let t = Apps.treeNow(db.dir, key: key) else { return send(404, text, "not found\n") }
-        return send(200, json, t.stringify())
+        return key.isEmpty ? send(400, text, "bad key\n") : answer("the app", ["want": "app", "key": .string(key)])
       }
-      if p != "/api/state" { return send(404, text, "not found\n") }
-      do {
-        send(200, json, try body())
-      } catch {
-        let msg = "\(error)".components(separatedBy: "\n")[0].jsSlice(0, 160)
-        stderrWrite("headroom: view could not read the state: \(msg)\n")
-        send(500, json, "{\"error\":\"could not read the state\"}")
-      }
+      p == "/api/state" ? answer("the state", ["want": "panel"]) : send(404, text, "not found\n")
     }
 
     public func run() -> Never {
@@ -419,12 +294,7 @@ public enum View {
     }
   }
 
-  public static func serve(port: Int, stay: Bool = false, limits: JSON, types: TypeSet, host: String = "127.0.0.1", env: [String: String] = Env.current) -> Never {
-    let db: Database
-    do { db = try Store.open() } catch {
-      stderrWrite("headroom: \(error)\n")
-      exit(1)
-    }
+  public static func serve(port: Int, stay: Bool = false, host: String = "127.0.0.1", env: [String: String] = Env.current) -> Never {
     let listener: Listener
     do { listener = try Listener(port: port, host: host) } catch let e as ListenError {
       stderrWrite(e.code == EADDRINUSE ? "headroom: port \(port) is taken; try headroom view --port N\n" : "headroom: view could not start: \(e)\n")
@@ -433,7 +303,7 @@ public enum View {
       stderrWrite("headroom: view could not start: \(error)\n")
       exit(1)
     }
-    let server = Server(listener: listener, db: db, stay: stay, limits: limits, types: types, env: env)
+    let server = Server(listener: listener, stay: stay, env: env)
     fputs("http://\(host):\(listener.port)/\n", stdout)
     fflush(stdout)
     server.run()

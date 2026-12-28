@@ -890,13 +890,6 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
       "gpu": "no GPU"
     }
   },
-  "latestKeys": [
-    "at",
-    "readings",
-    "verdict",
-    "reasons",
-    "errors"
-  ],
   "readingsRows": [
     {
       "free_gb": 11.7,
@@ -914,8 +907,7 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
       "pageouts": 20,
       "pressure": 2
     }
-  ],
-  "cached": "stop"
+  ]
 }
 """#
 
@@ -993,13 +985,11 @@ subwork:agent_id TEXT*,session TEXT,description TEXT,agent_type TEXT,model TEXT,
     try writeText(fake, Self.FAKE)
     var env = Env.current
     env["HEADROOM_FAKE_READING"] = fake
-    var r = try Store.reading(db, Limits.defaults, fresh: true, env: env)
+    var r = try looked(db, env)
     r.remove("at")
     out["reading"] = r
-    out["latestKeys"] = JSON(try Store.latest(db).keys)
     out["readingsRows"] = .array(try db.prepare("SELECT free_gb, memory_free, load_per_core, verdict, reasons FROM readings").all())
     out["memhist"] = .array(try db.prepare("SELECT free_pct, swap_mb, swapouts, pageouts, pressure FROM memhist").all())
-    out["cached"] = try Store.reading(db, Limits.defaults, env: env)["verdict"]
     #expect(out.stringify(2) == Self.NODE_OUT)
     let last = readText(joinPath(dir, "last.txt")) ?? ""
     #expect(last.hasSuffix(" stop: battery 15% and discharging; memory 20% free; memory pressure warning; swap 5001 MB used; disk 11.7 GB free; load 12.1 on 8 cores; CPU speed limited to 80%; note: 1 process spinning for over 10 min (headroom procs)\n"))

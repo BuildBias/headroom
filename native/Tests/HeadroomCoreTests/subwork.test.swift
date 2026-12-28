@@ -148,9 +148,11 @@ fileprivate func first() -> String {
     #expect(try Subwork.refreshSubwork(db, live: live, now: now + 1000, root: s.root) == 0)
     #expect(try Subwork.refreshSubwork(db, live: live, now: now + 5000, root: s.root) == 0)
     try append(s.file("b2b2b2b2b2"), said([text("Next step.")]))
-    #expect(try Subwork.refreshSubwork(db, live: live, now: now + 10000, root: s.root) == 1)
+    let memory = Subwork.Memory()
+    #expect(try Subwork.refreshSubwork(db, live: live, now: now + 10000, root: s.root, memory: memory) == 1)
+    #expect(try Subwork.refreshSubwork(db, live: live, now: now + 16000, root: s.root, memory: memory) == 0)
     #expect(try Subwork.subwork(db, "b2b2b2b2b2")["notes"] == ["Working on it.", "Next step."])
-    let list = Subwork.attachNotes(db, [["subagents": [["id": "b2b2b2b2b2", "commands": []], ["id": "ffffffffff", "commands": []]]]])
+    let list = Subwork.attachNotes([["subagents": [["id": "b2b2b2b2b2", "commands": []], ["id": "ffffffffff", "commands": []]]]], memory.note)
     #expect(JSON(list[0]["subagents"].array.map { [$0["note"], $0["notesCount"]] as JSON }) == [["Next step.", 2], [nil, 0]])
     var rows: [JSON] = []
     for i in 0..<(Subwork.KEEP_ROWS + 20) {

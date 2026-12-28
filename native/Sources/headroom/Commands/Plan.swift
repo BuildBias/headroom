@@ -42,10 +42,9 @@ enum PlanCommand {
     let types = c.types, limits = c.limits, here = c.here
     let hit = Types.locate(command, types)
     let type = hit?.type ?? types.other
-    let db = try Store.open()
     let key = Hook.seenKey(command, FileManager.default.currentDirectoryPath, hit)
     var me: JSON = ["id": -1, "type": .string(type.name), "heavy": .bool(type.heavy), "project": .string(here), "priority": 0, "key": JSON(key)]
-    let r = try Store.reading(db, limits)
+    let r = try Link.look(["want": "reading"])
     var st = try Link.facts(["me": me, "counted": true, "notes": true, "project": .string(here)])
     st["reading"] = r
     let now = st["now"].jsNum, notes = st["notes"].array, instant = st["instant"].jsNum

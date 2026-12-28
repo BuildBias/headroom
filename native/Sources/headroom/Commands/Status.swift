@@ -55,21 +55,15 @@ enum StatusCommand {
   }
 
   static func result(_ c: CLI) -> JSON {
-    var result: JSON
-    do {
-      let db = try Store.open()
-      result = try Store.reading(db, c.limits, fresh: true)
-      let st = try Link.facts()
-      result["headroom"] = ["running": JSON(st["running"].array.count), "waiting": JSON(st["waiting"].array.count)]
-    } catch {
-      let (readings, errors) = Read.readAll(dir: Store.stateDir())
-      result = ["at": .string(isoString(nowMs())), "readings": readings]
+    do { return try Link.look(["want": "status"]) } catch {
+      var (readings, errors) = Scan().take(.status)
+      readings.remove("agentProcs")
+      var result: JSON = ["at": .string(isoString(nowMs())), "readings": readings]
       for (k, v) in Verdict.judge(readings, c.limits).entries { result[k] = v }
       result["headroomError"] = .string("\(error)")
       if !errors.keys.isEmpty { result["errors"] = errors }
+      return result
     }
-    if result["readings"].isObject { result["readings"].remove("agentProcs") }
-    return result
   }
 
   static func run(_ c: CLI) throws {

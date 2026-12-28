@@ -289,8 +289,8 @@ public enum Run {
     [Int32(0), 1, 2].contains { isatty($0) != 0 && tcgetpgrp($0) == getpgrp() }
   }
 
-  static func spawn(_ argv: [String], _ env: [String: String], keeper: Int32? = nil) -> Result<Child, SysError> {
-    let group = keeper == nil && !ownsTerminal()
+  static func spawn(_ argv: [String], _ env: [String: String], keeper: Int32? = nil, into: [Int32]? = nil) -> Result<Child, SysError> {
+    let quiet = keeper != nil || into != nil, group = !quiet && !ownsTerminal()
     var attr: posix_spawnattr_t? = nil
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
@@ -298,8 +298,9 @@ public enum Run {
     posix_spawn_file_actions_init(&fa)
     defer { posix_spawn_file_actions_destroy(&fa) }
     for fd in Int32(0)...2 {
-      if keeper == nil { posix_spawn_file_actions_addinherit_np(&fa, fd) } else { posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", O_RDWR, 0) }
+      if quiet { posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", O_RDWR, 0) } else { posix_spawn_file_actions_addinherit_np(&fa, fd) }
     }
+    for (n, fd) in (into ?? []).enumerated() { posix_spawn_file_actions_adddup2(&fa, fd, Int32(n + 1)) }
     if let keeper { posix_spawn_file_actions_adddup2(&fa, keeper, 3) }
     var def = sigset_t(), mask = sigset_t()
     sigemptyset(&def)
@@ -490,9 +491,7 @@ public enum Run {
   }
 
   static func holders(_ limits: JSON, _ jobs: [JSON], _ dir: String) -> String? {
-    guard let db = try? Store.open(dir), let r = try? Store.reading(db, limits) else { return nil }
-    defer { db.close() }
-    let all = Holders.holdersFor(r, jobs, dir)
+    guard let all = try? Link.look(["want": "holders", "jobs": .array(jobs)], within: Wire.ANSWER_MS)["holders"].array else { return nil }
     return all.isEmpty ? nil : "headroom: held by: \(all.map(holderText).joined(separator: ", "))"
   }
 

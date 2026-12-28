@@ -61,6 +61,13 @@ public enum Native {
     return Double(bsd.pbi_start_tvsec) * 1000 + Double(bsd.pbi_start_tvusec) / 1000
   }
 
+  static func longName(_ pid: pid_t) -> String? {
+    var bsd = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size, case let name = cString(bsd.pbi_name), !name.isEmpty else { return nil }
+    return name
+  }
+
   public static func footprint(_ pid: pid_t) -> Double? {
     var ri = rusage_info_v2()
     let rc = withUnsafeMutablePointer(to: &ri) { p in
@@ -68,8 +75,6 @@ public enum Native {
     }
     return rc == 0 ? Double(ri.ri_phys_footprint) : nil
   }
-
-  public static func energy(_ pid: pid_t) -> Double? { usage(pid)?.nj }
 
   public static func usage(_ pid: pid_t) -> (nj: Double, foot: Double)? {
     var ri = rusage_info_v6()
@@ -150,7 +155,9 @@ public enum Native {
     }
   }
 
-  static func threadUsage(_ pid: pid_t, _ threads: Int) -> Double? {
+  static func threadUsage(_ pid: pid_t, _ known: Int? = nil) -> Double? {
+    var task = proc_taskinfo()
+    let threads = known ?? (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, Int32(MemoryLayout<proc_taskinfo>.size)) > 0 ? Int(task.pti_threadnum) : 0)
     guard threads > 0 else { return 0 }
     var ids = [UInt64](repeating: 0, count: threads + 8)
     let got = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &ids, Int32(ids.count * 8))
@@ -164,105 +171,41 @@ public enum Native {
     return sum * 100 / Double(TH_USAGE_SCALE)
   }
 
-  public static func procRows(pcpu: Bool = true) -> [JSON] { procList(pcpu: pcpu).rows }
-
-  public static func procList(pcpu: Bool = true) -> (rows: [JSON], blind: Set<Double>) {
-    var blind = Set<Double>()
-    let n = proc_listallpids(nil, 0)
-    guard n > 0 else { return ([], blind) }
-    var pids = [pid_t](repeating: 0, count: Int(n) + 64)
-    let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-    guard got > 0 else { return ([], blind) }
-    let now = Date().timeIntervalSince1970
-    var out: [JSON] = []
-    out.reserveCapacity(Int(got))
-    var bsd = proc_bsdinfo(), task = proc_taskinfo()
-    let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.size), taskSize = Int32(MemoryLayout<proc_taskinfo>.size)
-    var path = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
-    for pid in pids.prefix(Int(got)).sorted() {
-      guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize) == bsdSize else { continue }
-      let start = Double(bsd.pbi_start_tvsec) + Double(bsd.pbi_start_tvusec) / 1e6
-      var rss = 0.0, cpuS: JSON = .null, pc = 0.0
-      if proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, taskSize) == taskSize {
-        rss = jsRound(Double(task.pti_resident_size / 1024) / 1024)
-        cpuS = .number(roundTo(Double(task.pti_total_user + task.pti_total_system) * timebase / 1e9, 2))
-        if pcpu { pc = roundTo(threadUsage(pid, Int(task.pti_threadnum)) ?? 0, 1) }
-      } else { blind.insert(Double(pid)) }
-      var name = ""
-      if proc_pidpath(pid, &path, UInt32(path.count)) > 0 { name = basename(String(cString: path)) }
-      if name.isEmpty { name = cString(bsd.pbi_name) }
-      if name.isEmpty { name = cString(bsd.pbi_comm) }
-      var row: JSON = [
-        "pid": .number(Double(pid)), "ppid": .number(Double(bsd.pbi_ppid)), "pgid": .number(Double(bsd.pbi_pgid)),
-        "ageS": .number(max(0, (now - start).rounded(.down))), "cpuS": cpuS, "pcpu": .number(pc), "rssMB": .number(rss), "name": .string(name),
-      ]
-      if let u = usage(pid) {
-        row["nj"] = .number(u.nj)
-        row["footMB"] = .number(jsRound(u.foot / 1048576))
-        if let r = responsible(pid) { row["resp"] = .number(Double(r)) }
-      }
-      out.append(row)
-    }
-    return (out, blind)
-  }
-
   public static func run(_ file: String, _ args: [String], timeout: Double = 3) -> (ok: Bool, out: String, err: String?) {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: file)
-    p.arguments = args
-    var env = ProcessInfo.processInfo.environment
-    env["LC_ALL"] = "C"
-    p.environment = env
-    let out = Pipe(), err = Pipe()
-    p.standardOutput = out
-    p.standardError = err
-    p.standardInput = FileHandle.nullDevice
-    do { try p.run() } catch { return (false, "", "\(error)") }
-    var outData = Data(), errData = Data()
-    let g = DispatchGroup()
-    g.enter()
-    DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-    g.enter()
-    DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-    let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
-    g.wait()
-    p.waitUntilExit()
-    timer.cancel()
-    let text = String(decoding: outData, as: UTF8.self)
-    if p.terminationReason == .exit && p.terminationStatus == 0 { return (true, text, nil) }
-    let first = String(decoding: errData, as: UTF8.self).jsTrim.components(separatedBy: "\n")[0]
-    return (false, text, first.isEmpty ? "Command failed: \(([file] + args).joined(separator: " "))" : first)
-  }
-
-  public static func allProcs(pcpu: Bool = true) -> (rows: [JSON], ok: Bool, err: String?) {
-    let ps = DispatchQueue.global()
-    var res: (ok: Bool, out: String, err: String?) = (false, "", nil)
-    let g = DispatchGroup()
-    g.enter()
-    ps.async { res = run("/bin/ps", Procs.PROCS_ARGS); g.leave() }
-    let (native, blind) = procList(pcpu: pcpu)
-    g.wait()
-    return (merge(native, blind, res.ok ? Procs.parseProcs(res.out) : []), res.ok || !native.isEmpty, res.ok || !native.isEmpty ? nil : res.err)
-  }
-
-  public static func merge(_ native: [JSON], _ blind: Set<Double>, _ ps: [JSON]) -> [JSON] {
-    var by: [Double: JSON] = [:]
-    for r in native { by[r["pid"].jsNum] = r }
-    for r in ps {
-      let pid = r["pid"].jsNum
-      guard let mine = by[pid] else { by[pid] = r; continue }
-      if blind.contains(pid) {
-        var x = mine
-        for k in ["cpuS", "pcpu", "rssMB", "name"] { x[k] = r[k] }
-        by[pid] = x
+    var ends = [pollfd](), into: [Int32] = [], data: [[UInt8]] = [[], []], part = [UInt8](repeating: 0, count: 1 << 16)
+    for _ in 0..<2 {
+      var p: [Int32] = [0, 0]
+      pipe(&p)
+      for fd in p { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+      ends.append(pollfd(fd: p[0], events: Int16(POLLIN), revents: 0))
+      into.append(p[1])
+    }
+    let made = Run.spawn([file] + args, ProcessInfo.processInfo.environment.merging(["LC_ALL": "C"]) { $1 }, into: into)
+    into.forEach { close($0) }
+    defer { for e in ends where e.fd >= 0 { close(e.fd) } }
+    guard case .success(let child) = made else {
+      if case .failure(let e) = made { return (false, "", "\(e)") }
+      return (false, "", nil)
+    }
+    var until = nowMs() + timeout * 1000, sig = SIGTERM
+    while ends.contains(where: { $0.fd >= 0 }) {
+      if poll(&ends, 2, Int32(max(1, until - nowMs()))) <= 0 {
+        if nowMs() >= until { kill(child.pid, sig); (sig, until) = (SIGKILL, nowMs() + 1000) }
+        continue
+      }
+      for i in 0..<2 where ends[i].fd >= 0 && ends[i].revents != 0 {
+        let n = read(ends[i].fd, &part, part.count)
+        if n > 0 { data[i] += part[0..<n]; continue }
+        close(ends[i].fd)
+        ends[i].fd = -1
       }
     }
-    let live = Set(ps.map { $0["pid"].jsNum })
-    return by.keys.sorted().compactMap { pid in
-      if blind.contains(pid) && !ps.isEmpty && !live.contains(pid) { return nil }
-      return by[pid]
-    }
+    var status: Int32 = 0
+    while waitpid(child.pid, &status, 0) < 0 && errno == EINTR {}
+    let text = String(decoding: data[0], as: UTF8.self)
+    if status == 0 { return (true, text, nil) }
+    let first = String(decoding: data[1], as: UTF8.self).jsTrim.components(separatedBy: "\n")[0]
+    return (false, text, first.isEmpty ? "Command failed: \(([file] + args).joined(separator: " "))" : first)
   }
 
   public static func defaultRoute() -> (ok: Bool, iface: String?, err: String?) {

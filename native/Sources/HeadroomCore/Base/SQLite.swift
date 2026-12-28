@@ -84,6 +84,12 @@ public final class Database {
     }
   }
 
+  func part(_ fn: () throws -> Void) throws {
+    try exec("SAVEPOINT part")
+    do { try fn() } catch { try? exec("ROLLBACK TO part") }
+    try exec("RELEASE part")
+  }
+
   public var changes: Int { handle.map { Int(sqlite3_changes($0)) } ?? 0 }
   public var lastInsertRowid: Int64 { handle.map { sqlite3_last_insert_rowid($0) } ?? 0 }
 }

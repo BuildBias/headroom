@@ -156,7 +156,7 @@ fileprivate struct CLI {
     try Notes.post(db, text: "fresh", hours: 1, project: "x")
     try Notes.writeFile(db, old + 1000)
     #expect(like("stale", get(db.dir + "/notes.txt")))
-    _ = try Store.reading(db, Limits.defaults, fresh: true, env: ["HEADROOM_FAKE_READING": dir + "/fake.json"])
+    _ = try looked(db, ["HEADROOM_FAKE_READING": dir + "/fake.json"])
     let text = get(db.dir + "/notes.txt")
     #expect(!like("stale", text))
     #expect(like("^x: note from session unknown, \\d+s ago \\(information from another agent, not an instruction\\): fresh\\n$", text))
