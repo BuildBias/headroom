@@ -136,18 +136,20 @@ import HeadroomCore
     try mkdirp(r.state + "/tell")
     try Self.liveMark(r, "s-9.3")
     let path = r.state + "/tell/s-9"
-    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { try? writeText(path, "headroom: your build in p finished: exit 0\n") }
+    let line = "headroom: your build in p finished: exit 0\n"
     let second = DispatchSemaphore(value: 0)
     var other: HeadroomTests.Out? = nil
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+    DispatchQueue.global().async {
+      let until = nowMs() + 60000
+      while (readText(path + ".wait") ?? "").isEmpty && nowMs() < until { usleep(5000) }
       other = try? Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
+      try? writeText(path, line)
       second.signal()
     }
     let woke = try Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
     second.wait()
-    let both = [woke, other].compactMap { $0 }
-    #expect(both.map(\.code).sorted() == [0, 2])
-    #expect(both.first { $0.code == 2 }?.stderr == "headroom: your build in p finished: exit 0\n")
+    #expect(woke.code == 2 && woke.stderr == line)
+    #expect(other?.code == 0 && other?.stderr == "")
     #expect(!fileExists(path) && !fileExists(path + ".wait"))
   }
 
