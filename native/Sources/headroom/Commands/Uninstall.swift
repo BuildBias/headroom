@@ -267,23 +267,30 @@ final class UninstallCommand {
   }
 
   func quit(_ app: String, viaBundle: Bool) {
-    var running = Self.pids(app)
-    if running.isEmpty { return }
+    if Self.pids(app).isEmpty { return }
     if dry { return line("would quit \(app)") }
-    if viaBundle { _ = Native.run("/usr/bin/osascript", ["-e", "tell application id \"\(Self.APP_ID)\" to quit"], timeout: 10) }
+    let running = Self.quit(app, viaBundle: viaBundle)
+    if running.isEmpty { line("quit \(app)") } else { failed("\(app) still running: pid \(running.map(String.init).joined(separator: ", "))") }
+  }
+
+  static func quit(_ app: String, viaBundle: Bool) -> [pid_t] {
+    var running = pids(app)
+    if running.isEmpty { return [] }
+    if viaBundle { _ = Native.run("/usr/bin/osascript", ["-e", "tell application id \"\(APP_ID)\" to quit"], timeout: 10) }
     for round in 0..<40 {
-      running = Self.pids(app)
+      running = pids(app)
       if running.isEmpty { break }
       if round == 20 { for p in running { kill(p, SIGTERM) } }
       usleep(250_000)
     }
-    if running.isEmpty { line("quit \(app)") } else { failed("\(app) still running: pid \(running.map(String.init).joined(separator: ", "))") }
+    return running
   }
 
   func apps() {
     let selfApp = Self.appOf(Paths.SELF)
     let cask = brewPrefixes().contains { fileExists(joinPath($0, "Caskroom", "headroom")) }
     if !login && !dry { line("skipped Open at Login and quit: HOME is not the login home") }
+    for rest in PlaceCommand.rests(joinPath(home, "Applications", "Headroom.app")) where remove(rest) { removed(rest) }
     for dir in appDirs() {
       let app = joinPath(dir, "Headroom.app")
       guard fileExists(app) else { continue }
@@ -335,6 +342,7 @@ final class UninstallCommand {
   func cli() {
     let fm = FileManager.default
     let bin = joinPath(home, ".local", "bin"), link = joinPath(bin, "headroom")
+    if !dry { PlaceCommand.clearLinks(link) }
     if let to = try? fm.destinationOfSymbolicLink(atPath: link) {
       if to.contains("/.headroom/") || to.contains("/Headroom.app/") {
         if remove(link) { removed(link) }

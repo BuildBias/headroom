@@ -21,6 +21,7 @@ let commands: [String: (CLI) throws -> Void] = [
   "shadow": ShadowCommand.run,
   "hook": HookCommand.run,
   "view": ViewCommand.run,
+  "place": PlaceCommand.run,
   "install": InstallCommand.run,
   "uninstall": InstallCommand.uninstall,
 ]
