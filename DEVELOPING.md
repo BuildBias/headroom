@@ -4,10 +4,10 @@
 
 - `native/`: the `headroom` binary in Swift; `native/PORT.md` maps each `lib/` file to its Swift file.
 - `headroom.mjs`, `lib/`, `test/`: the Node version, kept as reference until the port is done, then removed.
-- `hooks/pretool.sh`: PreToolUse hook; keyword check in shell built-ins, then `headroom hook`.
-- `hooks/session-start.sh`: tells a new session about Headroom, last verdict, notes.
-- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd events into `events/` in the state folder; hands over `tell/` lines.
-- `hooks/tell.sh`: `tell/` lines on UserPromptSubmit; on Stop waits while the session owns a job (`owned/`), then wakes it (`asyncRewake`).
+- `hooks/*.sh`: doors: each finds the program and `exec`s `headroom hook <its own name>`. Names, paths and arguments stay as they are: Codex trusts a hook by its command text.
+- `hooks/pretool.sh`: PreToolUse; without the program (or with `HEADROOM_NODE`) a keyword check, then `headroom.mjs hook`.
+- `hooks/session-start.sh`: SessionStart; fetches a missing program; without it, says the same text itself.
+- `hooks/event.sh`: PostToolUse, Subagent, Notification, SessionEnd. `hooks/tell.sh`: UserPromptSubmit, Stop.
 - `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
 - `SETUP.md`: setup steps for a user's coding agent.
@@ -54,15 +54,31 @@
 
 ## How a run flows
 
-1. Agent calls a shell command; `hooks/pretool.sh` gets the hook JSON.
+1. Agent calls a shell command; `hooks/pretool.sh` hands the hook JSON to `headroom hook`.
 2. No keyword from `HOOK_KEYWORDS`: exit 0, silent.
-3. Keyword: `headroom hook` classifies (`types.mjs`); heavy or busy: deny with a `headroom run` line.
+3. Keyword: it classifies (`types.mjs`); heavy or busy: deny with a `headroom run` line.
 4. `headroom run` joins the queue of the keeper, which decides with `Admit.decide` and tells it to wait or start.
 5. Runs the command without a shell, own `TMPDIR`, samples every 2 s.
 6. The keeper records time, peaks, disk, leftovers in the ledger; the run prints at most 4 `headroom:` lines.
 7. Next estimates (`estimate.mjs`) use the ledger.
 
 Fail open: any Headroom error before start runs the command directly.
+
+## Agent events
+
+`headroom hook` answers every event by `hook_event_name`. Plain files in the state folder, no keeper needed; only a heavy command asks the keeper.
+
+| File in `native/Sources/HeadroomCore/Run/` | Role |
+| --- | --- |
+| `Event.swift` | finds the fields of an event; large values are skipped, not built |
+| `Record.swift` | a line in `now/` (commands) or `events/`; `sessions/` holds transcript and folder; trims `now/` and `events/` |
+| `Hook.swift` | the answer before a command: `wakes` (keywords), then type, queue and room |
+| `Start.swift` | the text for a new session: last verdict, notes, `tell/` lines |
+| `Tell.swift` | mailboxes `tell/<session>[@<subagent>]`: a reader renames the file, a writer checks under `flock` that it still is the mailbox |
+| `Wait.swift` | Stop: waits with kqueue while the session owns a job (`owned/`), exits 2 with the lines (`asyncRewake`); `tell/<session>.wait` holds the one waiter's pid |
+
+- `headroom hook` without a door's name answers PreToolUse only and records nothing.
+- Any error: silent, exit 0.
 
 ## The keeper
 
@@ -79,7 +95,7 @@ Fail open: any Headroom error before start runs the command directly.
 
 - The first client starts it under `keeper.turn`; `keeper.lock` holds its pid; the socket is `keeper.sock`, or in the user's temp folder when the path is too long.
 - It leaves when its program or state folder is replaced or gone and nobody waits. Running jobs join the next one.
-- It lifts itself out of background; started with a lower priority it cannot lift (`nice`, `taskpolicy -c`), it leaves as soon as nobody is connected.
+- It lifts itself out of background; started with a lower priority it cannot lift (`nice`, `taskpolicy -c`), it leaves one second after the last connection, or when only watchers are connected and one of them can start a better one.
 - A row in `jobs` with `heartbeat` 0 belongs to the keeper: older versions see it as alive and leave it.
 - `beat_gap` 0 on a running row: started by the keeper. Without it, an older version gave the place, and the keeper starts the job.
 - Nothing is told before it is saved. A start is refused when older versions changed the queue since the look it is based on.
@@ -96,7 +112,7 @@ Fail open: any Headroom error before start runs the command directly.
 
 1. Add it to `SEED` in `lib/types.mjs`: `heavy`, `memMB`, `cpu`, `minutes`, `diskMB`, `match`.
 2. Add example commands to `SEED_CASES` in `test/cases.mjs`.
-3. Command lacks every `HOOK_KEYWORDS` entry: add a keyword to `lib/hook.mjs` and the `case` in `hooks/pretool.sh`.
+3. Command lacks every `HOOK_KEYWORDS` entry: add a keyword to `Hook.swift`, `lib/hook.mjs` and the `case` in `hooks/pretool.sh`.
 4. Icon: `TYPE_ICON` in `lib/view.html`, `typeSymbol` in `app/HeadroomBar.swift`.
 
 Personal types belong in `headroom.config.json` (gitignored), same fields.
@@ -142,6 +158,8 @@ cd native && swift test
 node --test test/*.test.js
 ```
 
+- Node tests of the hooks use the newest built `headroom`, or `HEADROOM_BIN`.
+
 - Swift tests compare text with the Node version: Node 24+ on `PATH`.
 
 Test env: `HEADROOM_STATE`, `HEADROOM_FAKE_READING`, `HEADROOM_VM_DIR`, `HEADROOM_POLL_SECONDS`, `HEADROOM_TMP_ROOT`,
@@ -168,6 +186,6 @@ Plugin binary: `packaging/fetch-bin.sh` downloads it once per plugin version, sh
 - Zero dependencies: Swift with system libraries; Node built-ins only in the reference version.
 - No code comments.
 - A test for every rule.
-- Hooks use shell built-ins and always exit 0.
+- Hooks always exit 0, except the Stop waiter with lines: 2.
 - Output goes to stderr; a command's stdout stays untouched.
 - No prompt, code, command or path text stored, except subagent text in `subwork.mjs`.
