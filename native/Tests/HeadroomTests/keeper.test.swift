@@ -14,6 +14,7 @@ import HeadroomCore
       if let pid { kill(pid, SIGCONT) }
       try? FileManager.default.removeItem(atPath: r.dir)
       if let pid { #expect(until { kill(pid, 0) != 0 }, "the keeper leaves with its folder") }
+      unlink(Wire.address(r.state))
     }
     try body(r)
   }
