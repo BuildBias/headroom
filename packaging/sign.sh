@@ -16,7 +16,7 @@ else
 fi
 xattr -cr "$app" "$cli"
 codesign "$@" -s "$id" -i com.buildbias.headroom.cli "$cli"
-codesign "$@" -s "$id" -i com.buildbias.headroom.cli "$app/Contents/Helpers/headroom"
+cp "$cli" "$app/Contents/Helpers/headroom"
 codesign "$@" -s "$id" "$app"
 for f in "$cli" "$app/Contents/Helpers/headroom" "$app"; do
   codesign --verify --deep --strict --verbose=1 "$f"
