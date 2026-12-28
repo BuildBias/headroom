@@ -25,7 +25,7 @@
 > Headroom shows you what this Mac can take right now and queues heavy commands until they fit. As many runs go at
 > once as the Mac can hold, and each one runs on stable ground.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.gif"><img src="docs/hero.gif" width="440" alt="Headroom menu bar item and panel: a benchmark finishes, a queued iPhone build starts when memory frees up"></picture></p>
+<p align="center"><picture><source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="docs/demo-dark.webp"><source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/demo-phone-dark.webp"><source media="(max-width: 600px)" srcset="docs/demo-phone.webp"><img src="docs/demo.webp" width="900" alt="Four agents on one Mac: three tasks fill memory to 93%, the fourth waits in Headroom and starts by itself when memory frees up"></picture></p>
 
 Coding agents start tests, builds and browsers side by side. Too many at once and the Mac runs out of memory: swap,
 out-of-memory kills, frozen apps, crashes, restarts. Headroom shows every agent the memory, CPU, disk and battery left,
@@ -39,10 +39,6 @@ and holds heavy work until it fits.
 - Apps by power and memory, each opening to its processes
 - Leftover processes and temp files, listed per agent
 - Works in every Claude Code and Codex session
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/energy-dark.gif"><img src="docs/energy.gif" width="440" alt="Energy list: apps by power and memory, sorted by Power, one app opened to its processes"></picture></p>
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tooltip-dark.gif"><img src="docs/tooltip.gif" width="440" alt="Hovering an app shows its processes and their share of power; hovering Memory shows what is available"></picture></p>
 
 ## Where it matters
 
