@@ -11,6 +11,7 @@ import { endLines, instantHereText, isInstant } from '../lib/report.mjs'
 import { defaults } from '../lib/limits.mjs'
 import { buildTypes } from '../lib/types.mjs'
 import { estimateOf } from '../lib/estimate.mjs'
+import { BIN } from './bin.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HEADROOM = path.join(ROOT, 'headroom.mjs')
@@ -173,7 +174,7 @@ test('session-start.sh prints notes.txt and how to post', () => {
   assert.equal(lines.at(-2), `code: note from session 92272bf7, 3m ago ${LABEL}: tests broken until 15:00`)
   assert.match(lines.at(-1), /^Warn other agents about a broken folder or a long job: node ".*headroom\.mjs" note "<text>"$/)
   writeFileSync(path.join(state, 'notes.txt'), '')
-  const empty = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, HEADROOM_STATE: state } })
+  const empty = spawnSync('sh', [path.join(ROOT, 'hooks/session-start.sh')], { timeout: 120000, encoding: 'utf8', env: { ...env, HEADROOM_NODE: '', HEADROOM_BIN: BIN, HEADROOM_STATE: state } })
   assert.doesNotMatch(empty.stdout, /note from session/)
   assert.match(empty.stdout.trim().split('\n').at(-1), /^Warn other agents/)
 })
