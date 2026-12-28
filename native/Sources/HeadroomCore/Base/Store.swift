@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
   }
 
   static func writeLast(_ dir: String, _ result: JSON) throws {
-    try writeAtomic(joinPath(dir, "last.txt"), "\(result["at"]) \(verdictLine(result))\n")
+    if fileExists(dir) { try writeAtomic(joinPath(dir, "last.txt"), "\(result["at"]) \(verdictLine(result))\n") }
   }
 
   static func fakeReading(_ env: [String: String] = Env.current) throws -> (readings: JSON, errors: JSON)? {
