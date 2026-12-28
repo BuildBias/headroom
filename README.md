@@ -95,9 +95,8 @@ headroom install
 
 ### Claude Code plugin
 
-```sh
-claude plugin marketplace add BuildBias/headroom
-claude plugin install headroom@headroom
+```text
+/plugin install headroom --marketplace BuildBias/headroom
 ```
 
 - Start a new session.
