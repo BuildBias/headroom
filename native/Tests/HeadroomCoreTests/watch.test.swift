@@ -23,7 +23,10 @@ fileprivate final class Place {
     db.close()
   }
 
-  deinit { try? FileManager.default.removeItem(atPath: dir) }
+  deinit {
+    if keeper > 0 { kill(keeper, SIGKILL) }
+    try? FileManager.default.removeItem(atPath: dir)
+  }
 
   @discardableResult
   func run(_ args: [String]) throws -> String {
