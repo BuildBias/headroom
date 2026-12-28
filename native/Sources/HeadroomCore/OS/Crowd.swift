@@ -53,13 +53,16 @@ public final class Crowd {
         (p.still, p.worked) = (worked == p.worked ? p.still + 1 : 0, worked)
         if whole { p.pcpu = p.still > 1 ? 0 : roundTo(Native.threadUsage(pid, Int(t.pti_threadnum)) ?? 0, 1) }
       }
-      if let u = Native.usage(pid) {
-        (p.nj, p.footMB) = (u.nj, jsRound(u.foot / 1048576))
+      if p.nj == nil || p.still == 0 {
+        let u = Native.usage(pid)
+        (p.nj, p.footMB) = (u?.nj, jsRound((u?.foot ?? 0) / 1048576))
+      }
+      if let nj = p.nj {
         if let last = p.last, sampledAt - last.at >= Crowd.GAP_MS { p.before = last }
-        if p.last == nil || p.before?.at == p.last?.at { p.last = (sampledAt, u.nj) }
-        p.watts = p.before.flatMap { u.nj >= $0.nj ? (u.nj - $0.nj) / 1e6 / (sampledAt - $0.at) : nil }
+        if p.last == nil || p.before?.at == p.last?.at { p.last = (sampledAt, nj) }
+        p.watts = p.before.flatMap { nj >= $0.nj ? (nj - $0.nj) / 1e6 / (sampledAt - $0.at) : nil }
         if whole { p.resp = Native.responsible(pid).map { Double($0) } }
-      } else { p.nj = nil }
+      }
       all[key] = p
     }
     all = all.filter { $0.value.round == round }

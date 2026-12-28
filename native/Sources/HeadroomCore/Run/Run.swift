@@ -460,7 +460,7 @@ public enum Run {
           calls = 0
           ask["quiet"] = true
           var lines = t["lines"].array.map(\.jsText)
-          if t["jobs"].truthy, let held = holders(limits, t["jobs"].array, link.dir) { lines.insert(held, at: 1) }
+          if t["jobs"].truthy, let held = holders(t["jobs"].array) { lines.insert(held, at: 1) }
           lines.forEach(warn)
           (isShown, why) = (true, t["why"])
         case "gaveup":
@@ -490,7 +490,7 @@ public enum Run {
     }
   }
 
-  static func holders(_ limits: JSON, _ jobs: [JSON], _ dir: String) -> String? {
+  static func holders(_ jobs: [JSON]) -> String? {
     guard let all = try? Link.look(["want": "holders", "jobs": .array(jobs)], within: Wire.ANSWER_MS)["holders"].array else { return nil }
     return all.isEmpty ? nil : "headroom: held by: \(all.map(holderText).joined(separator: ", "))"
   }
