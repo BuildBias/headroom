@@ -348,6 +348,32 @@ final class World {
     }
   }
 
+  @Test("a message of a newer version: the keeper saves what it has and leaves, the next command starts another") func newer() throws {
+    let dir = NSTemporaryDirectory() + "headroom-newer-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    func notes() throws -> pid_t {
+      let p = Process()
+      p.executableURL = URL(fileURLWithPath: builtBinary)
+      p.arguments = ["notes"]
+      p.environment = ProcessInfo.processInfo.environment.merging(["HEADROOM_STATE": dir, "HEADROOM_CONFIG": dir + "/none"]) { $1 }
+      p.standardOutput = FileHandle.nullDevice
+      try p.run()
+      p.waitUntilExit()
+      return try #require(readText(dir + "/keeper.lock").flatMap { pid_t($0.jsTrim) })
+    }
+    let first = try notes(), fd = try Wire.connected(Wire.address(dir)).get()
+    defer { close(fd) }
+    let text = Wire.bytes(["v": .number(Wire.VERSION), "ask": "note", "text": "kept", "hours": 1]) + Wire.bytes(["v": .number(Wire.VERSION + 1), "ask": "x"])
+    #expect(text.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == text.count)
+    let until = nowMs() + 10_000
+    while kill(first, 0) == 0 && nowMs() < until { usleep(10_000) }
+    #expect(kill(first, 0) != 0)
+    #expect(try notes() != first)
+    let db = try Store.open(dir)
+    defer { db.close() }
+    #expect(try db.prepare("SELECT text FROM notes").all().map { $0["text"] } == ["kept"])
+  }
+
   @Test("an end that is told twice is one run in the ledger, and a run swept as lost becomes done")
   func endsOnce() throws {
     let dir = NSTemporaryDirectory() + "headroom-book-" + UUID().uuidString

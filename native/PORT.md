@@ -28,7 +28,7 @@ sh build.sh
 | `Sources/HeadroomCore/Logic/` | queue rules, estimates, reports |
 | `Sources/HeadroomCore/Data/` | hints, notes, sessions, subagents, measuring |
 | `Sources/HeadroomCore/OS/` | readings, processes, idle leftovers |
-| `Sources/HeadroomCore/Run/` | run, hook, view |
+| `Sources/HeadroomCore/Run/` | keeper, run, hook, view |
 | `Sources/headroom/main.swift` | router: usage, exit code |
 | `Sources/headroom/CLI.swift` | flags, `say`, `fail`, `opt`, `row`, `sid`, `q`, `short` |
 | `Sources/headroom/Commands/All.swift` | name to command table: every Node command, plus `uninstall` |

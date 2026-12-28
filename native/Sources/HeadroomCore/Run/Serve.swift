@@ -12,7 +12,7 @@ public final class Serve: @unchecked Sendable {
   let lock = NSLock()
   var done: [() -> Void] = []
   var keeper: Keeper, promises = Promises(), conns: [Int: Conn] = [:], count = 0
-  var wants = false, fresh = false, isLooking = false, isTidying = false, asked = 0
+  var wants = false, fresh = false, isLooking = false, isTidying = false, isOld = false, asked = 0
   var lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
   let isNiced = getpriority(PRIO_PROCESS, 0) > 0, programWas: String, databaseWas: String
 
@@ -139,6 +139,7 @@ public final class Serve: @unchecked Sendable {
       if !batch.isEmpty { return store(batch) }
       saved(Saved())
     }
+    if isOld && (promises.isEmpty || promises.isRetry) { leave() }
     if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isNiced && conns.isEmpty && count > 0 || Serve.mark(program) != programWas) { leave() }
   }
 
@@ -260,7 +261,8 @@ public final class Serve: @unchecked Sendable {
   }
 
   func heard(_ id: Int, _ m: JSON) {
-    if m["v"].jsNum > Wire.VERSION { leave() }
+    if m["v"].jsNum > Wire.VERSION { isOld = true }
+    if isOld { return }
     switch m["ask"].asString {
     case "run":
       aside(id) { [self] in sight.greet(m["row"], m) } _: { [self] row, notes in
