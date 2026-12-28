@@ -65,8 +65,10 @@ section[hidden] { display: none; }
 .si { width: 0.75rem; height: 0.75rem; flex: none; display: block; overflow: visible; }
 .qj { position: relative; display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) 3.5rem; column-gap: 0.375rem; align-items: center; height: 1.625rem; padding: 0 0.5rem; }
 .qj > * { position: relative; }
-.qj > .qf { position: absolute; inset: 0.125rem auto 0.125rem 0; background: color-mix(in oklch, var(--k) 20%, transparent); }
-.qj > .qf.over { background: linear-gradient(90deg, color-mix(in oklch, var(--k) 20%, transparent) var(--u), color-mix(in oklch, var(--k) 38%, transparent) 0); }
+.qj.est { height: 1.875rem; padding-bottom: 0.25rem; }
+.qj > .qp { position: absolute; left: 1.75rem; right: 0.5rem; bottom: 0.125rem; height: 0.1875rem; border-radius: 0.09375rem; background: var(--line); overflow: hidden; }
+.qp i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--k); }
+.qp i.over { background: linear-gradient(90deg, var(--k) calc(var(--u) - 2px), var(--surface) 0 var(--u), color-mix(in oklch, var(--k) 45%, transparent) 0); }
 .qj .si { color: var(--k); }
 .qn { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qv { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -101,7 +103,7 @@ section[hidden] { display: none; }
 @keyframes fade { to { opacity: 1; } }
 .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
 .still .fly .lg div, .still .fly .legcap { opacity: 1; transform: none; filter: none; }
-@media (prefers-reduced-motion: reduce) { .qj > .qf, .qdots i { animation: none !important; } .fly .lg div, .fly .legcap { animation: none; opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .qdots i { animation: none !important; } .fly .lg div, .fly .legcap { animation: none; opacity: 1; transform: none; filter: none; } }
 .hist .bar2 { margin-left: 0.25rem; flex: none; width: 3.5rem; height: 0.3125rem; background: var(--track); border-radius: 0.15rem; overflow: hidden; align-self: center; }
 .hist .bar2 i { display: block; height: 100%; background: var(--fill); }
 .hist .bar2 i.b { background: var(--bad); }
@@ -445,8 +447,8 @@ function qRow(o) {
   const wrap = document.createElement('div')
   if (o.key) wrap.dataset.key = o.key
   wrap.style.setProperty('--k', 'var(--' + o.kind + ')')
-  const r = el('div', 'qj' + (o.dim ? ' qd' : ''), null, null, o.copy)
-  if (o.fill != null) { const f = el('span', 'qf'); const at = (n, x) => { n.style.width = Math.min(100, x * 100) + '%'; n.style.setProperty('--u', 100 / Math.max(1, x) + '%'); n.classList.toggle('over', x > 1) }; at(f, o.fill); r.append(f); if (o.grow) live(f, o.grow[0], (n, e) => at(n, e / o.grow[1]), last.now) }
+  const r = el('div', 'qj' + (o.dim ? ' qd' : '') + (o.fill != null ? ' est' : ''), null, null, o.copy)
+  if (o.fill != null) { const b = el('span', 'qp'), f = el('i'), at = (n, x) => { n.style.width = Math.min(100, x * 100) + '%'; n.style.setProperty('--u', 100 / Math.max(1, x) + '%'); n.classList.toggle('over', x > 1) }; at(f, o.fill); b.append(f); r.append(b); if (o.grow) live(f, o.grow[0], (n, e) => at(n, e / o.grow[1]), last.now) }
   const v = el('span', 'qv', null, o.vtip)
   if (o.dots) { const d = el('span', 'qdots'); d.append(el('i'), el('i'), el('i')); v.append(d) }
   v.append(live(document.createTextNode(o.value || ''), o.tick, o.fmt && text(o.fmt), o.t))
@@ -526,7 +528,7 @@ function qRun({ c, w, p, sub }, heavyWaits) {
   else if (job && job.heavy) { note = ['Heavy', memNow >= 10 ? gb(memNow) : null, heavyWaits ? 'other heavy jobs wait' : null, p]; nicon = 'heavy' }
   else { note = [null, w ? w + (sub ? ' › ' + sub : '') : null, usual, memNow >= 10 ? mb(memNow) : null, p]; nicon = 'running' }
   return qRow({
-    key: g && g.jobId != null ? 'j:' + g.jobId : 'c:' + (w || '') + '|' + (sub || '') + '|' + name, kind, icon: kind, name, fill: f, grow: f != null ? [job.elapsedS, job.usualS] : null, value: clock(age), tick: age, t: c.t, fmt: clock, nicon, note,
+    key: g && g.jobId != null ? 'j:' + g.jobId : 'c:' + (w || '') + '|' + (sub || '') + '|' + name, kind, icon: kind, name, fill: job && job.usualIsGuess ? null : f, grow: f != null ? [job.elapsedS, job.usualS] : null, value: clock(age), tick: age, t: c.t, fmt: clock, nicon, note,
     copy: 'Headroom · task "' + name + '" · running ' + dur(age) + (age != null ? ' (since ' + hm(Date.now() - age * 1000) + ')' : '') + (w ? ' · ' + w : '') + (sub ? ' · subagent "' + sub + '"' : '') + (g && g.jobId != null ? ' · Headroom job ' + g.jobId : ''),
     tip: rows(name, [['Agent', nicon !== 'running' && w ? w + (sub ? ' › ' + sub : '') : null], ['CPU', cpu >= 1 ? core(cpu, 1) : null], ['Memory', nicon !== 'running' && nicon !== 'heavy' && memNow >= 10 ? mb(memNow) : null], ...(c.procs || []).slice(0, 2).map(x => [x.name, '×' + x.count, 'top'])].filter(x => x[1] != null).slice(0, 4)),
     vtip: age != null ? rows('Running time', [['Started', hm(Date.now() - age * 1000)], [job && job.usualIsGuess ? 'Guessed' : 'Usually', job && job.usualS ? dur(job.usualS) : null], [f > 1 ? 'Over by' : 'Left', f != null && !job.usualIsGuess ? dur(Math.abs(job.usualS - job.elapsedS)) : null, f > 1 ? 'w' : '']]) : null,
