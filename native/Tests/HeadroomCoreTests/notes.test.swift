@@ -259,6 +259,7 @@ fileprivate struct CLI {
     #expect(native.contains("Run heavy commands (tests, builds, sweeps, benches) through: \"\(binary)\" run -- <command>"))
     #expect(native.hasSuffix("Warn other agents about a broken folder or a long job: \"\(binary)\" note \"<text>\"\n"))
     #expect(!native.contains("node "))
+    #expect(native.replacingOccurrences(of: "\"\(binary)\"", with: "X") == empty.stdout.replacingOccurrences(of: "node \"\(ROOT)/headroom.mjs\"", with: "X"))
   }
 
   @Test("instant failure: the flag and its rule")

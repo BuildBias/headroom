@@ -157,7 +157,7 @@ sh build.sh
 - `headroom uninstall [--claude] [--codex] [--dry-run]`: removes only hooks pointing at this root's `hooks/`.
 - `hooks/pretool.sh`, `session-start.sh`: `HEADROOM_BIN`, `bin/headroom`, `native/build/headroom`, then Node; `HEADROOM_NODE` forces Node.
 - `session-start.sh` starts `packaging/fetch-bin.sh` in the background when `bin/headroom` is missing; `HEADROOM_NO_FETCH=1` stops that.
-- `hooks/event.sh` is shell only: it never runs Node or the binary.
+- `hooks/event.sh` and `hooks/tell.sh` need the binary; without it they do nothing.
 - Menu bar app: starts `headroom view --port 0` (app folder, repo, plugin cache, `~/.headroom`, PATH); Node only as fallback.
 - Universal binary, stripped: 3.0 MB.
 

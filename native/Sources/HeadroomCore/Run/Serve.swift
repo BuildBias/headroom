@@ -14,16 +14,19 @@ public final class Serve: @unchecked Sendable {
   var watch: Watch?
   var keeper: Keeper, promises = Promises(), watchers = Watchers(), conns: [Int: Conn] = [:], count = 0
   var wants = false, fresh = false, isLooking = false, isTidying = false, isOld = false, asked = 0
-  var lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
-  let isSlow = Serve.priority() < Serve.NORMAL, programWas: String, databaseWas: String
+  var leftAt = 0.0, lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
+  let isSlow = Serve.priority() < Serve.NORMAL, nice = Serve.nice(), programWas: String, databaseWas: String
 
   static let NORMAL: Int32 = 31
+  static let ALONE_MS = 1000.0
 
   public static func priority(_ pid: pid_t = getpid()) -> Int32 {
     var info = proc_taskinfo()
     let n = Int32(MemoryLayout<proc_taskinfo>.size)
     return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, n) == n ? info.pti_priority : NORMAL
   }
+
+  static func nice(_ pid: pid_t = getpid()) -> Int32 { getpriority(PRIO_PROCESS, id_t(pid)) }
 
   static func mark(_ file: String) -> String {
     var s = stat()
@@ -133,7 +136,18 @@ public final class Serve: @unchecked Sendable {
     if keeper.isWaiting && !isLooking { at = min(lookedAt + poll, keeper.deadline ?? at) }
     if keeper.isRunning || !keeper.dirty.isEmpty { at = min(at, tickAt) }
     if promises.isRetry { at = min(at, retry.at) }
+    if isSlow && conns.isEmpty && count > 0 && isFree { at = min(at, leftAt + Serve.ALONE_MS) }
     return min(at, watchers.next)
+  }
+
+  var isFree: Bool { promises.isEmpty && asked == 0 && !keeper.isWaiting }
+
+  func canBetter(_ pid: pid_t) -> Bool { nice > 0 ? Serve.nice(pid) < nice : Serve.priority(pid) >= Serve.NORMAL }
+
+  func shouldYield(_ now: Double) -> Bool {
+    if !isSlow || count == 0 { return false }
+    if conns.isEmpty { return now >= leftAt + Serve.ALONE_MS }
+    return conns.keys.allSatisfy { watchers.who[$0] != nil } && conns.values.contains { canBetter(Wire.peer($0.fd)) }
   }
 
   var poll: Double { max(10, keeper.limits["queue"]["pollSeconds"].jsNum * 1000) }
@@ -151,7 +165,7 @@ public final class Serve: @unchecked Sendable {
       saved(Saved())
     }
     if isOld && (promises.isEmpty || promises.isRetry) { leave() }
-    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isSlow && conns.allSatisfy { watchers.who[$0.key] != nil && Serve.priority(Wire.peer($0.value.fd)) >= Serve.NORMAL } && count > 0 || Serve.mark(program) != programWas) { leave() }
+    if isFree && (shouldYield(now) || Serve.mark(program) != programWas) { leave() }
   }
 
   func store(_ batch: [Change]) {
@@ -274,6 +288,7 @@ public final class Serve: @unchecked Sendable {
     if !closed { return }
     close(conns[id]!.fd)
     conns[id] = nil
+    leftAt = nowMs()
     watchers.leave(id)
     promises.forget(id)
     feed(.left(id))

@@ -65,13 +65,13 @@ fileprivate func spawn(_ args: [String], _ input: String, _ extra: [String: Stri
 }
 
 fileprivate func run(_ script: String, _ input: String, _ state: String, _ extra: [String: String] = [:]) throws -> ShOut {
-  var env = ["HEADROOM_STATE": state, "HEADROOM_NODE": "/nonexistent/node"]
+  var env = ["HEADROOM_STATE": state, "HEADROOM_NODE": "", "HEADROOM_BIN": builtBinary]
   for (k, v) in extra { env[k] = v }
   return try spawn(["-c", "bash \"\(script)\""], input, env)
 }
 
 fileprivate func pre(_ input: String, _ state: String) throws -> ShOut {
-  try spawn([PRETOOL], input, ["HEADROOM_STATE": state, "HEADROOM_NODE": "/nonexistent/node"])
+  try spawn([PRETOOL], input, ["HEADROOM_STATE": state, "HEADROOM_NODE": "", "HEADROOM_BIN": builtBinary])
 }
 
 fileprivate func merged(_ a: JSON, _ b: JSON) -> JSON {
@@ -225,7 +225,7 @@ fileprivate func pick(_ o: JSON, _ keys: [String]) -> JSON { .array(keys.map { o
     var times: [Double] = []
     for input in [tail, head] {
       let tf = dir + "/time-\(times.count)"
-      let r = try spawn(["-c", "/usr/bin/time -p -o \"\(tf)\" bash \"\(EVENT)\""], input, ["HEADROOM_STATE": state, "HEADROOM_NODE": "/nonexistent/node"])
+      let r = try spawn(["-c", "/usr/bin/time -p -o \"\(tf)\" bash \"\(EVENT)\""], input, ["HEADROOM_STATE": state, "HEADROOM_NODE": "", "HEADROOM_BIN": builtBinary])
       let cpu = (readText(tf) ?? "").components(separatedBy: "\n").compactMap { l -> Double? in
         let p = l.split(separator: " ")
         return p.count == 2 && (p[0] == "user" || p[0] == "sys") ? Double(p[1]) : nil

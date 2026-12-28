@@ -172,6 +172,30 @@ import HeadroomCore
     }
   }
 
+  @Test("a keeper started by a niced watcher stays while only it watches, and leaves for one that can start a better one") func nicedWatcher() throws {
+    try Self.with { r in
+      let address = try HeadroomTests.exec(["-n", "5", HeadroomTests.binary, "keep", "--address"], r.env, r.dir, exe: "/usr/bin/nice").stdout.jsTrim
+      let watch = "import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'{\"ask\":\"watch\",\"panel\":false,\"v\":2}\\n'); s.settimeout(4)\nwhile s.recv(1<<20): pass"
+      let p = Process()
+      p.executableURL = URL(fileURLWithPath: "/usr/bin/nice")
+      p.arguments = ["-n", "5", "/usr/bin/python3", "-c", watch, address]
+      p.standardError = FileHandle.nullDevice
+      try p.run()
+      let pid = try #require(Self.keeper(r))
+      #expect(getpriority(PRIO_PROCESS, id_t(pid)) == getpriority(PRIO_PROCESS, 0) + 5)
+      sleep(2)
+      #expect(Self.keeper(r) == pid && p.isRunning)
+      let better = Process()
+      better.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+      better.arguments = ["-c", watch, address]
+      better.standardError = FileHandle.nullDevice
+      try better.run()
+      #expect(Self.until { Self.keeper(r) == nil })
+      p.terminate()
+      better.terminate()
+    }
+  }
+
   @Test("a keeper started in the background works at normal priority, or leaves with its command", arguments: [["-b"], ["-c", "utility"], ["-c", "background"]]) func background(_ how: [String]) throws {
     try Self.with { r in
       #expect(try HeadroomTests.exec(how + [HeadroomTests.binary, "run", "--label", "a", "--", "true"], r.env, r.dir, exe: "/usr/sbin/taskpolicy").code == 0)

@@ -730,8 +730,8 @@ extension HeadroomTests {
     let heavy = Self.hookInput(["car", "go build"].joined())
     let r = try sh(heavy, native)
     #expect(try JSON.parse(r.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny")
-    let stale = r0.dir + "/stale.sh"
-    try Data("#!/bin/sh\nexit 2\n".utf8).write(to: URL(fileURLWithPath: stale))
+    let stale = r0.dir + "/stale"
+    try Data([0xCF, 0xFA, 0xED, 0xFE] + [UInt8](repeating: 0, count: 60)).write(to: URL(fileURLWithPath: stale))
     chmod(stale, 0o755)
     let fallback = try sh(heavy, ["HEADROOM_BIN": stale])
     #expect(fallback.code == 0)

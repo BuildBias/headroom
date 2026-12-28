@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { open } from '../lib/store.mjs'
 import { chain, job, ownerOf, target } from '../lib/tell.mjs'
+import { BIN } from './bin.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const HEADROOM = path.join(ROOT, 'headroom.mjs')
@@ -24,7 +25,7 @@ before(() => {
   env = {
     ...process.env, HOME: path.join(dir, 'home'), HEADROOM_STATE: path.join(dir, 'state'), HEADROOM_TMP_ROOT: path.join(dir, 'gtmp'), HEADROOM_CONFIG: path.join(dir, 'config.json'),
     HEADROOM_CLAUDE_PROJECTS: path.join(dir, 'projects'), HEADROOM_FAKE_READING: path.join(dir, 'fake.json'), HEADROOM_POLL_SECONDS: '0.3', HEADROOM_QUIET: '', HEADROOM_NO_FETCH: '1',
-    HEADROOM_NODE: process.execPath, CLAUDE_CODE_SESSION_ID: '',
+    HEADROOM_NODE: '', HEADROOM_BIN: BIN, CLAUDE_CODE_SESSION_ID: '',
   }
 })
 after(() => rmSync(dir, { recursive: true, force: true }))

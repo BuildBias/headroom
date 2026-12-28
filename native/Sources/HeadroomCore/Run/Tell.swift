@@ -2,9 +2,10 @@ import Foundation
 
 public enum Tell {
   public static let OWNED_DIR = "owned"
-  static let SID = re("^[A-Za-z0-9_-]{1,64}$")
-  static let AGENT = re("^[A-Za-z0-9_-]{1,80}$")
+  static let SID_LEN = 64, AGENT_LEN = 80
   static let SCHEMA = "CREATE TABLE IF NOT EXISTS jobtold (job_id INTEGER NOT NULL, arrived_at INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (job_id, arrived_at, kind));"
+  static let PREFIX = "headroom: "
+  static let odd = re("[\"\\\\\\u0000-\\u001f\\u007f\\u2028\\u2029]")
   static let unsafe = re("[\"\\\\\\u0000-\\u001f\\u007f\\u2028\\u2029]", "g")
 
   public struct Owner: Equatable {
@@ -18,7 +19,11 @@ public enum Tell {
     }
   }
 
-  public static func validSid(_ s: String?) -> String? { s.flatMap { SID.test($0) ? $0 : nil } }
+  static func isId(_ s: String, _ most: Int, _ also: String = "_-") -> Bool {
+    1...most ~= s.utf8.count && s.utf8.allSatisfy { 48...57 ~= $0 || 65...90 ~= $0 & 0xDF || also.utf8.contains($0) }
+  }
+
+  public static func validSid(_ s: String?) -> String? { s.flatMap { isId($0, SID_LEN) ? $0 : nil } }
 
   public static func chain(_ rows: [Run.PsRow], _ from: Double) -> [(pid: Double, start: Double?)] {
     var byPid: [Double: Run.PsRow] = [:]
@@ -48,7 +53,7 @@ public enum Tell {
 
   public static func records(_ dir: String, sid: String?) -> [JSON] {
     let nowDir = joinPath(dir, Now.NOW_DIR)
-    let files = sid.map { [$0] } ?? (Sessions.listDir(nowDir) ?? []).filter { SID.test($0) }
+    let files = sid.map { [$0] } ?? (Sessions.listDir(nowDir) ?? []).filter { isId($0, SID_LEN) }
     return files.flatMap { f in
       Now.parseNames(Sessions.readUTF8(joinPath(nowDir, f))).map { r -> JSON in
         var x = r
@@ -89,17 +94,52 @@ public enum Tell {
   }
 
   public static func target(_ dir: String, _ sid: String, _ agent: String?) -> String {
-    let name = agent.flatMap { AGENT.test($0) && !stopped(dir, sid, $0) ? "\(sid)@\($0)" : nil } ?? sid
+    let name = agent.flatMap { isId($0, AGENT_LEN) && !stopped(dir, sid, $0) ? "\(sid)@\($0)" : nil } ?? sid
     return joinPath(dir, Idle.TELL_DIR, name)
   }
 
   public static func append(_ path: String, _ line: String) throws {
     try mkdirp((path as NSString).deletingLastPathComponent)
-    let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
-    guard fd >= 0 else { throw Run.SysError(code: errno, message: "cannot open \(path)") }
-    defer { close(fd) }
     let data = Array((line + "\n").utf8)
-    _ = data.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+    while true {
+      let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o644)
+      guard fd >= 0 else { throw Run.SysError(code: errno, message: "cannot open \(path)") }
+      defer { close(fd) }
+      flock(fd, LOCK_EX)
+      var mine = stat(), there = stat()
+      if fstat(fd, &mine) == 0, stat(path, &there) != 0 || mine.st_ino != there.st_ino { continue }
+      _ = data.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+      return
+    }
+  }
+
+  static func isFull(_ path: String) -> Bool {
+    var s = stat()
+    return stat(path, &s) == 0 && s.st_mode & S_IFMT == S_IFREG && s.st_size > 0
+  }
+
+  static func take(_ path: String) -> [String]? {
+    let mine = "\(path).\(getpid())"
+    guard isFull(path), rename(path, mine) == 0 else { return nil }
+    let fd = open(mine, O_RDONLY | O_CLOEXEC)
+    defer { close(fd) }
+    flock(fd, LOCK_EX)
+    var text: [UInt8] = [], part = [UInt8](repeating: 0, count: 1 << 16)
+    func rest() { while case let n = read(fd, &part, part.count), n > 0 { text += part[..<n] } }
+    rest()
+    unlink(mine)
+    rest()
+    return String(decoding: text, as: UTF8.self).jsSplit("\n").filter { !$0.isEmpty }
+  }
+
+  static func safe(_ lines: [String]) -> [String] { lines.filter { $0.hasPrefix(PREFIX) && !odd.test($0) } }
+
+  static func box(_ dir: String, _ sid: String, _ agent: String?) -> String { joinPath(dir, Idle.TELL_DIR, agent.map { "\(sid)@\($0)" } ?? sid) }
+
+  public static func told(_ dir: String, _ sid: String, _ agent: String? = nil) -> [String] { safe(take(box(dir, sid, agent)) ?? []) }
+
+  public static func handBack(_ dir: String, _ sid: String, _ agent: String) {
+    if let lines = take(box(dir, sid, agent)), !lines.isEmpty { try? append(box(dir, sid, nil), lines.joined(separator: "\n")) }
   }
 
   public static func clean(_ line: String) -> String { unsafe.replace(line, "'") }
