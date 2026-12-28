@@ -106,7 +106,7 @@ public final class Sight {
   public let db: Database
   let env: [String: String]
   var limits = Limits.defaults, types = Types.defaultTypes
-  var stamp = "", taken: (at: Double, result: JSON) = (0, .null), kept = 0.0, onsets: [JSON] = [], seen = 0.0
+  var stamp = "", taken: (at: Double, result: JSON) = (0, .null), kept = 0.0, onsets: [(at: Double, mb: Double)] = [], seen = 0.0
 
   public init(_ db: Database, env: [String: String] = Env.current) {
     self.db = db
@@ -127,9 +127,9 @@ public final class Sight {
 
   func onsets(_ now: Double) throws -> [JSON] {
     let keep = now - Limits.MEMORY_HISTORY["keepDays"].jsNum * 86400000
-    onsets = onsets.filter { $0["at"].jsNum >= keep && $0["at"].jsNum < seen } + (try Store.onsets(db, now, after: seen))
+    onsets = (onsets.filter { $0.at >= keep && $0.at < seen } + (try Store.onsets(db, now, after: seen)).map { ($0["at"].jsNum, $0["onset_mb"].jsNum) }).sorted { $0.mb < $1.mb }
     seen = now - Limits.MEMORY_HISTORY["gapSeconds"].jsNum * 1000
-    return onsets
+    return onsets.map { .number($0.mb) }
   }
 
   func reading(_ now: Double, maxAge: Double) throws -> JSON {

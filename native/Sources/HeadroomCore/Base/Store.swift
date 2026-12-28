@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
 
   public static func memoryFacts(_ db: Database, _ m: JSON, _ limits: JSON, _ t: Double, onsets known: [JSON]? = nil) throws -> JSON {
     let q = limits["queue"], windowMs = (q["readingMaxAgeSeconds"].jsNum + q["pollSeconds"].jsNum) * 1000
-    let onsets = try (known ?? onsets(db, t)).map { $0["onset_mb"] }
+    let onsets = try known ?? onsets(db, t).map { $0["onset_mb"] }
     let since = try db.prepare("SELECT swapouts FROM memhist WHERE at >= ? AND at < ? AND swapouts IS NOT NULL ORDER BY at LIMIT 1").get(.number(t - windowMs), .number(t))
     let settleS = Limits.MEMORY_HISTORY["settleSeconds"].jsNum
     let low = try db.prepare("SELECT MIN(avail_mb) AS mb FROM memhist WHERE at >= ? AND at < ? AND avail_mb IS NOT NULL").get(.number(t - settleS * 1000), .number(t))?["mb"] ?? .null
