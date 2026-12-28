@@ -172,6 +172,17 @@ import HeadroomCore
     }
   }
 
+  @Test("a keeper started in the background works at normal priority, or leaves with its command", arguments: [["-b"], ["-c", "utility"], ["-c", "background"]]) func background(_ how: [String]) throws {
+    try Self.with { r in
+      #expect(try HeadroomTests.exec(how + [HeadroomTests.binary, "run", "--label", "a", "--", "true"], r.env, r.dir, exe: "/usr/sbin/taskpolicy").code == 0)
+      #expect(Self.until { Self.keeper(r).map { Serve.priority($0) == 31 } ?? true })
+      #expect(try r.run(["run", "--label", "b", "--", "true"]).code == 0)
+      let pid = try #require(Self.keeper(r))
+      #expect(Serve.priority(pid) == 31)
+      #expect(try r.ledger().map { $0["label"] } == ["a", "b"])
+    }
+  }
+
   @Test("a run whose stderr nobody reads any more still runs its command and is recorded") func brokenPipe() throws {
     try Self.with { r in
       let o = try HeadroomTests.exec(["-c", "{ \"$0\" run --label a -- sh -c 'sleep 0.3; exit 6'; echo $? > code; } 2>&1 | true", HeadroomTests.binary], r.env, r.dir, exe: "/bin/sh")

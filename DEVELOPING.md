@@ -78,7 +78,7 @@ Fail open: any Headroom error before start runs the command directly.
 
 - The first client starts it under `keeper.turn`; `keeper.lock` holds its pid; the socket is `keeper.sock`, or in the user's temp folder when the path is too long.
 - It leaves when its program or state folder is replaced or gone and nobody waits. Running jobs join the next one.
-- Started by a niced command it keeps that priority, so it leaves as soon as nobody is connected.
+- It lifts itself out of background; started with a lower priority it cannot lift (`nice`, `taskpolicy -c`), it leaves as soon as nobody is connected.
 - A row in `jobs` with `heartbeat` 0 belongs to the keeper: older versions see it as alive and leave it.
 - `beat_gap` 0 on a running row: started by the keeper. Without it, an older version gave the place, and the keeper starts the job.
 - Nothing is told before it is saved. A start is refused when older versions changed the queue since the look it is based on.

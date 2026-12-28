@@ -14,7 +14,15 @@ public final class Serve: @unchecked Sendable {
   var keeper: Keeper, promises = Promises(), conns: [Int: Conn] = [:], count = 0
   var wants = false, fresh = false, isLooking = false, isTidying = false, isOld = false, asked = 0
   var lookedAt = 0.0, tickAt = 0.0, wokeAt = 0.0, retry = (at: 0.0, wait: 0.0)
-  let isNiced = getpriority(PRIO_PROCESS, 0) > 0, programWas: String, databaseWas: String
+  let isSlow = Serve.priority() < Serve.NORMAL, programWas: String, databaseWas: String
+
+  static let NORMAL: Int32 = 31
+
+  public static func priority(_ pid: pid_t = getpid()) -> Int32 {
+    var info = proc_taskinfo()
+    let n = Int32(MemoryLayout<proc_taskinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, n) == n ? info.pti_priority : NORMAL
+  }
 
   static func mark(_ file: String) -> String {
     var s = stat()
@@ -34,6 +42,7 @@ public final class Serve: @unchecked Sendable {
     guard fcntl(answer, F_GETFD) >= 0 else { exit(2) }
     _ = fcntl(answer, F_SETFD, FD_CLOEXEC)
     signal(SIGPIPE, SIG_IGN)
+    setpriority(PRIO_DARWIN_PROCESS, 0, 0)
     chdir("/")
     var files = rlimit()
     getrlimit(RLIMIT_NOFILE, &files)
@@ -140,7 +149,7 @@ public final class Serve: @unchecked Sendable {
       saved(Saved())
     }
     if isOld && (promises.isEmpty || promises.isRetry) { leave() }
-    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isNiced && conns.isEmpty && count > 0 || Serve.mark(program) != programWas) { leave() }
+    if promises.isEmpty && asked == 0 && !keeper.isWaiting && (isSlow && conns.isEmpty && count > 0 || Serve.mark(program) != programWas) { leave() }
   }
 
   func store(_ batch: [Change]) {
