@@ -61,9 +61,9 @@ section[hidden] { display: none; }
 .qh { display: flex; align-items: center; gap: 0.3125rem; padding: 0.3125rem 0.5rem 0.1875rem; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .qh .qc { margin-left: auto; font-variant-numeric: tabular-nums; }
 .qh .si { width: 0.6875rem; height: 0.6875rem; }
-.qg.run .qh, .qg.left .qh { color: var(--build); } .qg.q .qh { color: var(--ink-2); } .qg.wait .qh, .qg.you .qh { color: var(--red); }
+.qg.run .qh, .qg.left .qh { color: var(--build); } .qg.srv { --server: var(--ok-ink); } .qg.srv .qh { color: var(--ok-ink); } .qg.srv .qn { font-weight: 500; } .qg.srv .qv { font-weight: 500; color: var(--ink-2); } .qg.q .qh { color: var(--ink-2); } .qg.wait .qh, .qg.you .qh { color: var(--red); }
 .si { width: 0.75rem; height: 0.75rem; flex: none; display: block; overflow: visible; }
-.qj { position: relative; display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) 3.5rem; column-gap: 0.375rem; align-items: center; height: 1.625rem; padding: 0 0.5rem; }
+.qj { position: relative; display: grid; grid-template-columns: 0.875rem minmax(0, 1fr) minmax(3.5rem, auto); column-gap: 0.375rem; align-items: center; height: 1.625rem; padding: 0 0.5rem; }
 .qj > * { position: relative; }
 .qj > .qf { position: absolute; inset: 0.125rem auto 0.125rem 0; background: color-mix(in oklch, var(--k) 20%, transparent); border-right: 2px solid var(--k); }
 .qj > .qf:not(.over) { animation: alive 2s ease-in-out infinite; }
@@ -427,6 +427,9 @@ const SVG = {
   disk: '<rect x="1" y="3" width="10" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="8.5" cy="6" r=".9" fill="' + RED + '"/>',
   hand: '<circle cx="6" cy="6" r="5.5" fill="' + RED + '"/><path d="M4 7V4.5m1.3 2V3.6m1.3 3V3.9m1.3 3.1V5" stroke="#fff" stroke-width="1" stroke-linecap="round"/>',
   leftover: '<circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 3v3l2 1.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round"/>',
+  server: '<rect x="1" y="1.5" width="10" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><rect x="1" y="6.5" width="10" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="3.4" cy="3.5" r=".8" fill="currentColor"/><circle cx="3.4" cy="8.5" r=".8" fill="currentColor"/>',
+  database: '<ellipse cx="6" cy="2.7" rx="4.3" ry="1.7" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M1.7 2.7v6.6c0 .95 1.9 1.7 4.3 1.7s4.3-.75 4.3-1.7V2.7M1.7 6c0 .95 1.9 1.7 4.3 1.7S10.3 6.95 10.3 6" fill="none" stroke="currentColor" stroke-width="1.1"/>',
+  up: '<circle cx="6" cy="6" r="3" fill="currentColor"/>',
   running: '<path d="M3 2l7 4-7 4z" fill="currentColor"/>',
 }
 function svg(name) {
@@ -474,12 +477,13 @@ function qGroup(cls, icon, title, list) {
   return g
 }
 function renderQueue(s) {
-  const box = $('queue'), H = s.headroom || {}, items = [], seen = new Set()
+  const box = $('queue'), H = s.headroom || {}, items = [], servers = H.servers || [], serving = new Set(servers.map(j => j.id)), seen = new Set(serving)
+  const isTask = c => !c.loop && !c.server && !(c.headroom && (c.headroom.state === 'waiting' || serving.has(c.headroom.jobId)))
   for (const a of s.agents || []) {
     const w = who(a)
-    for (const c of a.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting') && !c.agentId) items.push({ c, w, p: a.project })
-    for (const g of a.groups || []) if (g.headroom && g.headroom.state !== 'waiting') items.push({ c: { ...g, name: null, ageS: g.oldestS, procs: [{ name: g.name, count: g.count }] }, w, p: a.project })
-    for (const sub of a.subagents || []) for (const c of sub.commands || []) if (!c.loop && !(c.headroom && c.headroom.state === 'waiting')) items.push({ c, w, p: a.project, sub: sub.description })
+    for (const c of a.commands || []) if (isTask(c) && !c.agentId) items.push({ c, w, p: a.project })
+    for (const g of a.groups || []) if (g.headroom && isTask(g)) items.push({ c: { ...g, name: null, ageS: g.oldestS, procs: [{ name: g.name, count: g.count }] }, w, p: a.project })
+    for (const sub of a.subagents || []) for (const c of sub.commands || []) if (isTask(c)) items.push({ c, w, p: a.project, sub: sub.description })
   }
   for (const it of items) if (it.c.headroom && it.c.headroom.jobId != null) seen.add(it.c.headroom.jobId)
   for (const j of H.running || []) if (!seen.has(j.id)) items.push({ c: { name: null, ageS: j.elapsedS, t: s.now, headroom: { jobId: j.id, type: j.type, label: j.label, state: 'running' } }, w: null, p: j.project })
@@ -499,6 +503,7 @@ function renderQueue(s) {
     qGroup('wait', 'stuck', 'Waiting for resources', held.map(j => qHeld(j, s))),
     qGroup('you', 'hand', 'Needs you', you.map(qYou)),
     qGroup('left', 'leftover', 'Leftovers', left),
+    qGroup('srv', 'server', 'Servers', servers.map(qServer)),
   ].filter(Boolean)
   const had = new Map([...box.children].filter(n => n.classList.contains('slot') && !n.dataset.gone).map(n => [n.dataset.key, n.firstChild.firstChild]))
   keyed(box, groups.map(g => {
@@ -534,6 +539,14 @@ function qRun({ c, w, p, sub }, heavyWaits) {
     vtip: age != null ? rows('Running time', [['Started', hm(Date.now() - age * 1000)], [job && job.usualIsGuess ? 'Guessed' : 'Usually', job && job.usualS ? dur(job.usualS) : null], [f > 1 ? 'Over by' : 'Left', f != null && !job.usualIsGuess ? dur(Math.abs(job.usualS - job.elapsedS)) : null, f > 1 ? 'w' : '']]) : null,
   })
 }
+function qServer(j) {
+  const w = agentOf(j.session), ports = j.ports.join(', ')
+  return qRow({
+    key: 's:' + j.id, kind: 'server', icon: j.db ? 'database' : 'server', name: j.label, value: ':' + j.ports[0], nicon: 'up', note: ['Up ' + short(j.elapsedS), j.mb == null ? null : mb(j.mb), j.project],
+    copy: 'Headroom · server "' + j.label + '" · port ' + ports + ' · up ' + dur(j.elapsedS) + (w ? ' · ' + w : '') + (j.project ? ' · folder ' + j.project : ''),
+    tip: rows(j.label, [['Agent', w], ['Ports', ports], ['Folder', j.project]]),
+  })
+}
 function needRows(n) {
   if (!n) return []
   return [['Needs', mb(n.needMB)], ['Free', mb(Math.max(0, n.roomMB))], ['Short by', mb(Math.max(0, n.needMB - n.roomMB)), 'w']]
@@ -541,7 +554,7 @@ function needRows(n) {
 function qWhy(j) {
   const n = j.need, why = j.why || ''
   if (n) return 'needs ' + mb(n.needMB) + ', room ' + mb(Math.max(0, n.roomMB))
-  if (/heavy job/.test(why)) { const all = (last && last.headroom && last.headroom.running) || [], r = all.find(x => x.heavy) || all[0]; if (r) return 'after ' + jobName(r) }
+  if (/heavy job/.test(why)) { const all = ((last && last.headroom && last.headroom.running) || []).filter(x => x.standing !== 'server'), r = all.find(x => x.heavy) || all[0]; if (r) return 'after ' + jobName(r) }
   return why
 }
 function jobName(r) {
@@ -887,7 +900,7 @@ function renderUpd() {
   box.hidden = !upd.state
   if (box.hidden) return
   const busy = upd.state === 'updating', act = upd.state === 'ready' || upd.state === 'failed' && upd.v
-  const b = el('button', 'upbtn', upd.state === 'ready' ? 'Update' : upd.state === 'after' ? 'After jobs' : busy ? 'Updating…' : 'Retry')
+  const b = el('button', 'upbtn', upd.state === 'ready' ? 'Update' : busy ? 'Updating…' : 'Retry')
   b.disabled = !act
   b.addEventListener('click', () => { try { window.webkit.messageHandlers.headroom.postMessage('update') } catch {} })
   box.append(put(el('div', 'row sm upd' + (upd.state === 'failed' ? ' wi' : '')), icon('arrow.down.circle') || el('span', null, '↓'),
