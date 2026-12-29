@@ -564,7 +564,7 @@ public enum Run {
     var swapAtPeak: JSON = 0
     var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false, stalls = 0
     let mayServe = !Servers.ends(o.type.name)
-    var isCalm = server == true, ports: [Int] = [], isServer = false
+    var isCalm = server == true, ports: [Int] = [], isServer = false, listened = -Double.infinity
     let usualS = estimate["usualMinutes"].or(estimate["minutes"]).or(0).jsNum * 60
     let guessed = !estimate.truthy || estimate["source"].asString == "guess"
     var env = Env.current
@@ -613,15 +613,16 @@ public enum Run {
       let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
       if mayServe && isCalm && (server != false || isServer || ov["overdue"].truthy), let rows { ports = Set(tree(rows, exited ? nil : childPid, members).flatMap { Native.ports(pid_t($0)) }).sorted() }
       isServer = isServer || !ports.isEmpty
-      let stalled = isQuiet && ports.isEmpty
+      if !ports.isEmpty { listened = now }
+      let serves = now - listened < q["stallSeconds"].jsNum * 1000, stalled = isQuiet && !serves
       if stalled && !warned {
         stalls += 1
         warn("headroom: this command used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled or waiting on something; Headroom leaves it running")
         tell(link.dir, job, "stalled\(stalls)", "headroom: \(Tell.who(job)) used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled; slot freed, Headroom leaves it running")
       }
-      if !isQuiet && warned && ports.isEmpty { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
+      if !isQuiet && warned && !serves { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
       warned = stalled
-      let isOver = ov["overdue"].truthy && ports.isEmpty
+      let isOver = ov["overdue"].truthy && !serves
       if isOver && !late {
         warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running")
         tell(link.dir, job, "overdue", "headroom: \(Tell.who(job)) is \(Report.overdueText(ov)); slot freed, Headroom leaves it running")

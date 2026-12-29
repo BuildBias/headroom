@@ -3,7 +3,7 @@ import Testing
 import HeadroomCore
 
 @Suite struct ServerRunTests {
-  static let CONFIG = #"{"queue":{"stallSeconds":1,"sampleSeconds":0.2}}"#
+  static let CONFIG = #"{"queue":{"stallSeconds":1,"sampleSeconds":0.02}}"#
 
   static func free() throws -> Int {
     let l = try View.Listener(port: 0)
@@ -88,7 +88,7 @@ import HeadroomCore
   }
 
   @Test("run: a command that finished well before is a server once it listens, is quiet and far past that time") func pastItsEnd() throws {
-    try KeeperProcessTests.with(#"{"queue":{"stallSeconds":1,"sampleSeconds":0.2,"overdueMinSeconds":3}}"#) { r in
+    try KeeperProcessTests.with(#"{"queue":{"stallSeconds":2,"sampleSeconds":0.2,"overdueMinSeconds":5}}"#) { r in
       let port = try Self.free(), stop = r.dir + "/stop"
       let cmd = ["run", "--type", "other", "--label", "x", "--", "/bin/sh", "-c", "[ -e \(stop) ] || exec /bin/sleep 1; exec /usr/bin/nc -lk 127.0.0.1 \(port)"]
       #expect(try r.run(cmd).code == 0)
