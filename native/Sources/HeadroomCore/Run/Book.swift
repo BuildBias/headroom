@@ -29,7 +29,10 @@ public enum Book {
             continue
           }
           try put(db, row)
-          if basis != nil, let n = Store.commandId(db, row["cmd_key"].asString) { out.more[conn] = ["command": JSON(n)] }
+          if basis != nil, let n = Store.commandId(db, row["cmd_key"].asString) {
+            out.more[conn] = ["command": JSON(n)]
+            if Store.wasServer(db, row["cmd_key"].asString) { out.more[conn]!["server"] = true }
+          }
         case .drop(let row):
           queue = true
           try remove(db, row)
@@ -71,7 +74,7 @@ public enum Book {
   }
 
   static let COLUMNS = ["state", "type", "heavy", "label", "project", "session", "agent", "bg", "cmd", "priority", "forced", "pid", "pid_start", "arrived_at", "started_at", "heartbeat", "cmd_key",
-                        "child_pid", "child_start", "free_before", "peak_mb", "cpu_s", "quiet_s", "foot_mb", "queue_wait_s", "tmp_dir", "beat_gap"]
+                        "child_pid", "child_start", "free_before", "peak_mb", "cpu_s", "quiet_s", "foot_mb", "queue_wait_s", "tmp_dir", "beat_gap", "ports"]
 
   static let KEPT = ["state": "CASE excluded.state WHEN 'waiting' THEN state ELSE excluded.state END", "started_at": "COALESCE(excluded.started_at, started_at)"]
 
@@ -80,6 +83,7 @@ public enum Book {
       INSERT INTO jobs (id, \(COLUMNS.joined(separator: ", "))) VALUES (?\(String(repeating: ", ?", count: COLUMNS.count)))
           ON CONFLICT (id) DO UPDATE SET \(COLUMNS.map { "\($0) = \(KEPT[$0] ?? "excluded.\($0)")" }.joined(separator: ", "))
       """).run([row["id"]] + COLUMNS.map { row[$0] })
+    if row["ports"].truthy { try db.prepare("UPDATE commands SET server = 1 WHERE key = ? AND server IS NULL").run(row["cmd_key"]) }
   }
 
   @discardableResult

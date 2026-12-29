@@ -38,6 +38,16 @@ public enum Shell {
     return out
   }
 
+  static let SESSION = ["CLAUDE_CODE_SESSION_ID=", "CODEX_THREAD_ID="].map { Array($0.utf8) }
+
+  public static func sessions(_ pid: Double) -> [String] {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)], size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return [] }
+    return buf[4..<size].split(separator: 0).compactMap { s in SESSION.first { s.starts(with: $0) }.map { String(decoding: s.dropFirst($0.count), as: UTF8.self) } }
+  }
+
   static let FLAG = dataRe("^-[a-z]*c$")
 
   public static func command(_ argv: [String]) -> (String?, wrapped: Bool) {

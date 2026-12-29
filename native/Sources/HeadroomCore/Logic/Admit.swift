@@ -32,6 +32,7 @@ public enum Admit {
   public static func standing(_ j: JSON, _ estimates: JSON, _ q: JSON, _ now: Double) -> JSON {
     let usual = estOf(estimates, j)["minutes"].jsNum * 60, elapsed = (now - j["startedAt"].jsNum) / 1000
     if let age = Store.beatAge(j, now) { return ["state": "stopped", "counted": false, "forS": .number(jsRound(age))] }
+    if j["ports"].truthy { return ["state": "server", "counted": false, "ports": j["ports"], "upS": .number(jsRound(elapsed))] }
     if let quiet = j["quietS"].asDouble, quiet >= q["stallSeconds"].jsNum { return ["state": "stalled", "counted": false, "forS": .number(quiet)] }
     if Report.overdueOf(elapsed, usual, .null, q)["overdue"].truthy { return ["state": "overdue", "counted": false, "overS": .number(jsRound(elapsed - usual))] }
     if estOf(estimates, j)["first"].truthy { return ["state": "first", "counted": true] }
@@ -43,6 +44,7 @@ public enum Admit {
   public static func standingText(_ s: JSON) -> String {
     switch s["state"].asString {
     case "stopped": return "no heartbeat for \(Format.span(s["forS"])), slot freed"
+    case "server": return "server \(Servers.line(s["ports"], s["upS"]))"
     case "stalled": return "stalled \(Format.roughSpan(s["forS"])), slot freed"
     case "overdue": return "overdue by \(Format.span(s["overS"])), slot freed"
     case "first": return "duration unknown, never finished here before (not late, not stuck)"

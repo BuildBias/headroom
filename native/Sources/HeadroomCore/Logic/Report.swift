@@ -68,13 +68,14 @@ public enum Report {
     let load = r["loadAvg"].or(1).jsNum
     let o = overdueOf(r["durationS"].jsNum, usual * min(q["maxSlowdown"].jsNum, load.isNaN ? .nan : max(1, load)), .bool(guess), q)
     let dur = r["durationS"].jsNum
-    if !r["estMinutes"].isNull && o["overdue"].truthy { w.append(overdueText(o, "ran")) }
-    else if !guess && usual > 0 && dur > 2 * usual { w.append("took \(x(dur / usual)) its usual time") }
+    let isServer = r["server"].truthy
+    if !isServer && !r["estMinutes"].isNull && o["overdue"].truthy { w.append(overdueText(o, "ran")) }
+    else if !isServer && !guess && usual > 0 && dur > 2 * usual { w.append("took \(x(dur / usual)) its usual time") }
     if !r["estMemMB"].isNull {
       let peak = r["peakMB"].jsNum, est = r["estMemMB"].jsNum
       if peak > est * 1.1 && peak > est + 50 { w.append("peak memory \(Format.size(r["peakMB"])) above the \(Format.size(r["estMemMB"])) estimate") }
     }
-    if !r["quietMaxS"].isNull && r["quietMaxS"].jsNum >= q["stallSeconds"].jsNum { w.append("looked stalled for \(Format.roughSpan(r["quietMaxS"]))") }
+    if !isServer && !r["quietMaxS"].isNull && r["quietMaxS"].jsNum >= q["stallSeconds"].jsNum { w.append("looked stalled for \(Format.roughSpan(r["quietMaxS"]))") }
     let left = r["leftProcs"].array
     if !left.isEmpty { w.append("this command left \(left.count) process\(left.count == 1 ? "" : "es") running: \(procList(left)) (Headroom leaves them alone; headroom board lists them)") }
     if r["tmpState"].truthy && !["removed", "kept"].contains(r["tmpState"].jsText) { w.append("temp folder kept on disk: \(r["tmpPath"]) (headroom residue --clean-headroom-tmp removes it once nothing uses it)") }

@@ -474,7 +474,7 @@ public enum Run {
           let w = (nowMs() - row["arrived_at"].jsNum) / 1000
           if isShown && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(why.truthy ? " (was held: \(why))" : "")") }
           if row["label"].isNull { row["label"] = t["label"] }
-          return supervise(link, limits, o, row, Store.withCommand(t["estimate"], t["command"].asInt))
+          return supervise(link, limits, o, row, Store.withCommand(t["estimate"], t["command"].asInt), wasServer: t["server"].truthy)
         case "fail":
           Tell.disown(link.dir, row)
           return failOpen("Headroom failed while queueing: \(t["error"].jsText)", o.argv, link)
@@ -541,7 +541,7 @@ public enum Run {
     URL(fileURLWithPath: p, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).standardizedFileURL.path
   }
 
-  static func supervise(_ link: Link, _ limits: JSON, _ o: Options, _ job0: JSON, _ estimate: JSON) -> Int32 {
+  static func supervise(_ link: Link, _ limits: JSON, _ o: Options, _ job0: JSON, _ estimate: JSON, wasServer: Bool) -> Int32 {
     let q = limits["queue"], argv = o.argv, cwd = FileManager.default.currentDirectoryPath, note: (String) -> Void = o.quiet ? { _ in } : warn
     var job = job0
     let watch = limits["watch"].array.map { (name: $0.jsText, dir: resolve(cwd, $0.jsText)) }
@@ -563,6 +563,8 @@ public enum Run {
     var minFree = free0
     var swapAtPeak: JSON = 0
     var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false, stalls = 0
+    let mayServe = !Servers.ends(o.type.name) && !Servers.isKnown(estimate, job["cmd_key"])
+    var isCalm = wasServer, ports: [Int] = [], isServer = false
     let usualS = estimate["usualMinutes"].or(estimate["minutes"]).or(0).jsNum * 60
     let guessed = !estimate.truthy || estimate["source"].asString == "guess"
     var env = Env.current
@@ -606,21 +608,26 @@ public enum Run {
       loadN += 1
       let quiet = Measure.quietFor(samples)
       quietMax = Swift.max(quietMax, quiet)
-      let stalled = quiet >= q["stallSeconds"].jsNum
+      let isQuiet = quiet >= q["stallSeconds"].jsNum
+      isCalm = isCalm || isQuiet
+      if mayServe && isCalm, let rows { ports = Set(tree(rows, exited ? nil : childPid, members).flatMap { Native.ports(pid_t($0)) }).sorted() }
+      isServer = isServer || !ports.isEmpty
+      let stalled = isQuiet && ports.isEmpty
       if stalled && !warned {
         stalls += 1
         warn("headroom: this command used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled or waiting on something; Headroom leaves it running")
         tell(link.dir, job, "stalled\(stalls)", "headroom: \(Tell.who(job)) used almost no CPU for \(Format.roughSpan(quiet)): it may be stalled; slot freed, Headroom leaves it running")
       }
-      if !stalled && warned { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
+      if !isQuiet && warned && ports.isEmpty { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
       warned = stalled
       let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
-      if ov["overdue"].truthy && !late {
+      let isOver = ov["overdue"].truthy && ports.isEmpty
+      if isOver && !late {
         warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running")
         tell(link.dir, job, "overdue", "headroom: \(Tell.who(job)) is \(Report.overdueText(ov)); slot freed, Headroom leaves it running")
       }
-      late = late || ov["overdue"].truthy
-      update(["peak_mb": .number(peak), "cpu_s": .number(cpuS), "quiet_s": stalled ? .number(jsRound(quiet)) : .null, "foot_mb": foot])
+      late = late || isOver
+      update(["peak_mb": .number(peak), "cpu_s": .number(cpuS), "quiet_s": isQuiet ? .number(jsRound(quiet)) : .null, "foot_mb": foot, "ports": Servers.text(ports)])
     }
     func treeNow() -> Set<Double> {
       guard let p = childPid else { return [] }
@@ -708,6 +715,7 @@ public enum Run {
       "estMinutes": estimate["usualMinutes"].or(estimate["minutes"]), "estMemMB": estimate["memMB"], "estBasis": estimate["basis"],
       "leftAlive": JSON(left.count), "leftProcs": left.isEmpty ? .null : .array(left), "overdue": .bool(late),
     ]
+    if isServer { stats["server"] = true }
     stats["instantFail"] = .bool(Report.isInstant(stats, q))
     stats["endedAt"] = .number(nowMs())
     stats["instantMinutes"] = q["instantFailWindowMinutes"]
