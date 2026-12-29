@@ -86,4 +86,19 @@ import HeadroomCore
       #expect(a.finish().contains("may be stalled"))
     }
   }
+
+  @Test("run: a command that finished well before is a server once it listens, is quiet and far past that time") func pastItsEnd() throws {
+    try KeeperProcessTests.with(#"{"queue":{"stallSeconds":1,"sampleSeconds":0.2,"overdueMinSeconds":3}}"#) { r in
+      let port = try Self.free(), stop = r.dir + "/stop"
+      let cmd = ["run", "--type", "other", "--label", "x", "--", "/bin/sh", "-c", "[ -e \(stop) ] || exec /bin/sleep 1; exec /usr/bin/nc -lk 127.0.0.1 \(port)"]
+      #expect(try r.run(cmd).code == 0)
+      try writeText(stop, "")
+      let a = try r.start(cmd)
+      #expect(try KeeperProcessTests.until { try KeeperProcessTests.jobs(r).contains { !$0["quiet_s"].isNull } })
+      #expect(try Self.ports(r, "x") == nil)
+      #expect(try KeeperProcessTests.until { try Self.ports(r, "x") == "\(port)" })
+      a.p.terminate()
+      #expect(!a.finish().contains("longer than usual"))
+    }
+  }
 }

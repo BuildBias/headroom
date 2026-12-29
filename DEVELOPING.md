@@ -115,7 +115,7 @@ Fail open: any Headroom error before start runs the command directly.
 A job or command that listens on a TCP port and does not end is a server: own group in the panel, `server :8080, up 13h` on `headroom board`, slot freed, never stalled or overdue.
 
 - Read by `Native.ports` in our own process; about 1.4 ms for all 500 processes of a Mac, no `lsof`.
-- `Logic/Servers.swift`: a type from `SEED` ends, and so does an exact command with a good finish (done, exit 0) that was never quiet for `stallSeconds`; they stay tasks. A server stopped politely also exits 0, but was quiet.
+- `Logic/Servers.swift`: a type from `SEED` ends, and so does an exact command with a good finish (done, exit 0) that was never quiet for `stallSeconds`; they stay tasks, the command until it is overdue. A server stopped politely also exits 0, but was quiet.
 - All others: a server once they listen and were quiet for `stallSeconds`; from then on also when busy, until nothing listens. The same exact command is one at once the next time (`commands.server`), whatever it finished before.
 - `Servers.isKnown` answers both for a command: yes, no or unknown; the keeper sends it with the start, its look asks it for runs of older versions.
 - A job: `headroom run` looks at its own tree and writes the ports to `jobs.ports`; for runs of older versions the keeper's look does it. Its ledger row has `server` 1 and teaches no time.

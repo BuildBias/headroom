@@ -563,7 +563,7 @@ public enum Run {
     var minFree = free0
     var swapAtPeak: JSON = 0
     var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false, stalls = 0
-    let mayServe = !Servers.ends(o.type.name) && server != false
+    let mayServe = !Servers.ends(o.type.name)
     var isCalm = server == true, ports: [Int] = [], isServer = false
     let usualS = estimate["usualMinutes"].or(estimate["minutes"]).or(0).jsNum * 60
     let guessed = !estimate.truthy || estimate["source"].asString == "guess"
@@ -610,7 +610,8 @@ public enum Run {
       quietMax = Swift.max(quietMax, quiet)
       let isQuiet = quiet >= q["stallSeconds"].jsNum
       isCalm = isCalm || isQuiet
-      if mayServe && isCalm, let rows { ports = Set(tree(rows, exited ? nil : childPid, members).flatMap { Native.ports(pid_t($0)) }).sorted() }
+      let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
+      if mayServe && isCalm && (server != false || isServer || ov["overdue"].truthy), let rows { ports = Set(tree(rows, exited ? nil : childPid, members).flatMap { Native.ports(pid_t($0)) }).sorted() }
       isServer = isServer || !ports.isEmpty
       let stalled = isQuiet && ports.isEmpty
       if stalled && !warned {
@@ -620,7 +621,6 @@ public enum Run {
       }
       if !isQuiet && warned && ports.isEmpty { tell(link.dir, job, "resumed\(stalls)", "headroom: \(Tell.who(job)) uses CPU again; slot taken again") }
       warned = stalled
-      let ov = Report.overdueOf((now - start) / 1000, usualS * Swift.min(q["maxSlowdown"].jsNum, Swift.max(1, load)), .bool(guessed), q)
       let isOver = ov["overdue"].truthy && ports.isEmpty
       if isOver && !late {
         warn("headroom: this command is \(Report.overdueText(ov)); Headroom leaves it running")
