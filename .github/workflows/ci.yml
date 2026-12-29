@@ -3,25 +3,17 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore: ["Casks/**", "docs/**", "**.md"]
   pull_request:
 
-jobs:
-  swift:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Test
-        working-directory: native
-        run: swift test
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
-  node:
-    runs-on: macos-latest
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -32,22 +24,25 @@ jobs:
           node-version: 24
       - name: Build
         working-directory: native
-        run: swift build
-      - name: Test
+        run: swift build --build-tests
+      - name: Swift tests
+        working-directory: native
+        env:
+          NSUnbufferedIO: "YES"
+        run: |
+          swift test --skip-build & t=$!
+          for i in $(seq 120); do kill -0 $t 2>/dev/null || break; sleep 5; done
+          if kill -0 $t 2>/dev/null; then for p in $(pgrep -f swiftpm-testing-helper); do sample $p 5 -mayDie || true; kill $p; done; fi
+          wait $t
+      - name: Node tests
+        if: success() || failure()
         run: node --test test/*.test.js
 
   scripts:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Syntax
         run: |
-          sh -n install.sh
-          sh -n packaging/package.sh
-          sh -n packaging/fetch-bin.sh
-          sh -n packaging/homebrew/update.sh
-          sh -n packaging/sign.sh
-          sh -n packaging/notarize.sh
-          sh -n packaging/release.sh
-          sh -n app/build.sh
+          for f in install.sh hooks/*.sh packaging/*.sh packaging/homebrew/*.sh app/build.sh native/build.sh; do echo "$f"; sh -n "$f"; done
           ruby -c Casks/headroom.rb

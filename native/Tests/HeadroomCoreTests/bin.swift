@@ -41,9 +41,18 @@ extension Recent {
   }
 }
 
+let isNormalPriority = Serve.priority() == 31 && getpriority(PRIO_PROCESS, 0) == 0
+
+let isVirtualMac: Bool = {
+  var v: Int32 = 0, n = MemoryLayout<Int32>.size
+  return sysctlbyname("kern.hv_vmm_present", &v, &n, nil, 0) == 0 && v == 1
+}()
+
 let HOOK_LIMIT_S: Double = 120
+
+private let watchdog = DispatchQueue(label: "watchdog")
 
 func bound(_ p: Process, _ seconds: Double = HOOK_LIMIT_S) {
   let pid = p.processIdentifier
-  DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { if p.isRunning { kill(pid, SIGKILL) } }
+  watchdog.asyncAfter(deadline: .now() + seconds) { if p.isRunning { kill(pid, SIGKILL) } }
 }

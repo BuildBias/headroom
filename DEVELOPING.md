@@ -11,15 +11,17 @@
 - `hooks/hooks.json`: the Claude Code plugin's hooks; equals `hookConfig(PLUGIN_HOOKS)` in `lib/hook.mjs`.
 - `.claude-plugin/`: `plugin.json` and `marketplace.json`; bump `version` there to ship a plugin update.
 - `SETUP.md`: setup steps for a user's coding agent.
-- `install.sh`: the one-line installer; `~/.headroom/{bin,hooks}`, link in `~/.local/bin`, `~/Applications/Headroom.app`,
-  then `headroom install`.
+- `install.sh`: the one-line installer: downloads, checks the sum, then runs the release's own `install.sh --from <folder>`:
+  `headroom place`, then `headroom install`. The app's update runs the same `--from`, also from older versions.
 - `packaging/release.sh`: the whole release, up to the printed publish steps.
 - `packaging/sign.sh`: Developer ID signing, hardened runtime, for `bin/headroom` and `Headroom.app`.
 - `packaging/notarize.sh`: notarize a `.zip` or `.app`; staples the app.
 - `packaging/package.sh`: release tarball (`bin/`, `hooks/`, `Headroom.app`) and `.sha256` into `dist/`.
-- `packaging/fetch-bin.sh`: puts the release binary into the plugin folder's `bin/`, the app into `~/Applications` once.
+- `packaging/fetch-bin.sh`: downloads the plugin's release, then `headroom place <folder> --plugin <plugin folder>`: the command into its `bin/`, the app into `~/Applications` once.
 - `Casks/headroom.rb`: Homebrew cask, tapped from this repo; `packaging/homebrew/update.sh` fills version and sha256.
 - `.github/workflows/ci.yml`: Swift and Node tests, script syntax.
+- `.github/workflows/again.yml`: starts a run again, up to 5 times, when GitHub had no Mac free for it.
+- Tests that wait give their helper its own thread, never `DispatchQueue.global()`: on a Mac with 3 cores, 3 waiting tests stop that queue.
 - `app/`: Swift menu bar app (`HeadroomBar.swift`, `Info.plist`, `build.sh`).
 - `test/`: `node:test` files; `cases.mjs` holds shared fixtures.
 - State folder: `~/Library/Application Support/Headroom` (`HEADROOM_STATE` overrides); SQLite (`headroom.db`) and small text files.
@@ -108,6 +110,18 @@ Fail open: any Headroom error before start runs the command directly.
 - Everything that shows a decision stays `JSON`, as in `Admit`; the keeper's events, effects and changes are typed.
 - `HEADROOM_WALKS=1500 swift test --filter KeeperTests`: 12,000 random queues.
 
+## Placing files
+
+`Commands/Place.swift` is the only code that places files: `~/.headroom/{bin,hooks,LICENSE,README.md}`, `~/Applications/Headroom.app`, the link `~/.local/bin/headroom`.
+
+- Order: check the release is whole, copy every changed part beside its target (`.new-<pid>`), start the new program once, quit the app, swap each part with `renamex_np(RENAME_SWAP)`, remove the old. The command goes first: it understands older hooks, not the other way round.
+- macOS checks a program at its first start; moved or removed meanwhile, that start is killed or hangs. So the copy starts once before the swap, and the old one stays as long as that start took.
+- Stopped at any moment, every part is there, old or new; the next run removes `.new*` and `.old*` and starts again.
+- A part that is already the same is left alone, so a second run changes nothing.
+- One at a time: `flock` on the home folder.
+- `HEADROOM_NO_OPEN` neither quits nor opens the app.
+- `bin/headroom` and the app's `Contents/Helpers/headroom` are one file, signed once and hard-linked in the tarball; copies are APFS clones.
+
 ## Adding a job type
 
 1. Add it to `SEED` in `lib/types.mjs`: `heavy`, `memMB`, `cpu`, `minutes`, `diskMB`, `match`.
@@ -175,6 +189,7 @@ CI cannot sign, so releases are built on a Mac with the Developer ID in the keyc
 3. Run the steps it prints: tag and push, `gh release create`, cask update, commit and push.
 4. Check: `install.sh` on a clean user, `brew upgrade --cask headroom`, a new plugin session.
 
+- `packaging/fetch-bin.sh` on `main` needs a release that knows `headroom place`: push it together with that release.
 - `HEADROOM_SIGN_ID`: signing identity; default: the first "Developer ID Application" in the keychain.
 - `HEADROOM_NOTARY_PROFILE`: `notarytool` keychain profile.
 - Local test builds: `HEADROOM_ADHOC=1 sh packaging/sign.sh <dir>`.

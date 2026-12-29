@@ -1,4 +1,5 @@
 import Foundation
+import HeadroomCore
 
 private final class Marker {}
 
@@ -13,9 +14,13 @@ let builtBinary: String = {
   return exe
 }()
 
+let isNormalPriority = Serve.priority() == 31 && getpriority(PRIO_PROCESS, 0) == 0
+
 let HOOK_LIMIT_S: Double = 120
+
+private let watchdog = DispatchQueue(label: "watchdog")
 
 func bound(_ p: Process, _ seconds: Double = HOOK_LIMIT_S) {
   let pid = p.processIdentifier
-  DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { if p.isRunning { kill(pid, SIGKILL) } }
+  watchdog.asyncAfter(deadline: .now() + seconds) { if p.isRunning { kill(pid, SIGKILL) } }
 }

@@ -68,7 +68,11 @@ fileprivate func call(_ command: String, _ more: JSON = .emptyObject) -> Event {
     let box = dir + "/s", writers = DispatchGroup()
     var got: [String] = []
     for w in 0..<4 {
-      DispatchQueue.global().async(group: writers) { for i in 0..<500 { try? Tell.append(box, "headroom: \(w) \(i)") } }
+      writers.enter()
+      Thread.detachNewThread {
+        for i in 0..<500 { try? Tell.append(box, "headroom: \(w) \(i)") }
+        writers.leave()
+      }
     }
     while writers.wait(timeout: .now() + 0.001) == .timedOut { got += Tell.take(box) ?? [] }
     got += Tell.take(box) ?? []
