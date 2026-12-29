@@ -13,6 +13,7 @@ concurrency:
 jobs:
   test:
     runs-on: macos-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -26,7 +27,13 @@ jobs:
         run: swift build --build-tests
       - name: Swift tests
         working-directory: native
-        run: swift test --skip-build
+        env:
+          NSUnbufferedIO: "YES"
+        run: |
+          swift test --skip-build & t=$!
+          for i in $(seq 120); do kill -0 $t 2>/dev/null || break; sleep 5; done
+          if kill -0 $t 2>/dev/null; then for p in $(pgrep -f swiftpm-testing-helper); do sample $p 5 -mayDie || true; kill $p; done; fi
+          wait $t
       - name: Node tests
         if: success() || failure()
         run: node --test test/*.test.js
