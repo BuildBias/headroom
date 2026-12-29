@@ -169,9 +169,9 @@ public final class Serve: @unchecked Sendable {
   }
 
   func store(_ batch: [Change]) {
-    let idle = keeper.seats.isEmpty
+    let idle = keeper.seats.isEmpty, limits = keeper.limits
     storing.async { [self] in
-      let r = Result { try Book.apply(db, batch) }
+      let r = Result { try Book.apply(db, batch, limits: limits) }
       let woke = Serve.changed(Store.wakeFile(dir))
       post { [self] in
         wokeAt = woke

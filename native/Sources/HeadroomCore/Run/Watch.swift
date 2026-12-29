@@ -128,8 +128,7 @@ public final class Watch {
     for j in running where !j["ports"].truthy && !Servers.ends(j["type"].jsText) {
       guard let id = j["id"].asDouble, let child = j["childPid"].asDouble, served[id] != nil || (j["quietS"].asDouble ?? 0) >= limits["queue"]["stallSeconds"].jsNum,
             case let ports = Set(scan.crowd.family([child]).flatMap { Native.ports(pid_t($0)) }).sorted(), !ports.isEmpty else { continue }
-      let e = served[id] != nil ? .null : Estimate.estimateOf(try Store.estimates(db, types, limits, for: [j], counted: false), j["type"].jsText, j["project"], key: j["key"].asString)
-      if !Servers.isKnown(e, j["key"]) { out[id] = JSON(ports) }
+      if try served[id] != nil || Servers.isKnown(db, j["type"].jsText, j["key"].asString, limits) != false { out[id] = JSON(ports) }
     }
     return out
   }

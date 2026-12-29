@@ -5,7 +5,15 @@ public enum Servers {
 
   public static func ends(_ type: String) -> Bool { Types.SEED.contains { $0.0 == type } }
 
-  public static func isKnown(_ estimate: JSON, _ key: JSON) -> Bool { key.truthy && estimate["source"].asString == "measured" }
+  static func isKnown(_ db: Database, _ type: String, _ key: String?, _ limits: JSON) throws -> Bool? {
+    if ends(type) { return false }
+    guard let key else { return nil }
+    if try db.prepare("SELECT 1 FROM commands WHERE key = ? AND server = 1").get(.string(key)) != nil { return true }
+    let finish = try db.prepare("""
+      SELECT 1 FROM ledger WHERE cmd_key = ? AND status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 AND server IS NULL AND COALESCE(quiet_max_s, 0) < ? LIMIT 1
+      """).get(.string(key), limits["queue"]["stallSeconds"])
+    return finish == nil ? nil : false
+  }
 
   public static func text(_ ports: [Int]) -> JSON { ports.isEmpty ? .null : .string(ports.map(String.init).joined(separator: ",")) }
 

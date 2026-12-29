@@ -474,7 +474,7 @@ public enum Run {
           let w = (nowMs() - row["arrived_at"].jsNum) / 1000
           if isShown && w >= 2 { warn("headroom: starting after \(Format.span(w)) waiting\(why.truthy ? " (was held: \(why))" : "")") }
           if row["label"].isNull { row["label"] = t["label"] }
-          return supervise(link, limits, o, row, Store.withCommand(t["estimate"], t["command"].asInt), wasServer: t["server"].truthy)
+          return supervise(link, limits, o, row, Store.withCommand(t["estimate"], t["command"].asInt), server: t["server"].asBool)
         case "fail":
           Tell.disown(link.dir, row)
           return failOpen("Headroom failed while queueing: \(t["error"].jsText)", o.argv, link)
@@ -541,7 +541,7 @@ public enum Run {
     URL(fileURLWithPath: p, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).standardizedFileURL.path
   }
 
-  static func supervise(_ link: Link, _ limits: JSON, _ o: Options, _ job0: JSON, _ estimate: JSON, wasServer: Bool) -> Int32 {
+  static func supervise(_ link: Link, _ limits: JSON, _ o: Options, _ job0: JSON, _ estimate: JSON, server: Bool?) -> Int32 {
     let q = limits["queue"], argv = o.argv, cwd = FileManager.default.currentDirectoryPath, note: (String) -> Void = o.quiet ? { _ in } : warn
     var job = job0
     let watch = limits["watch"].array.map { (name: $0.jsText, dir: resolve(cwd, $0.jsText)) }
@@ -563,8 +563,8 @@ public enum Run {
     var minFree = free0
     var swapAtPeak: JSON = 0
     var loadSum = loadStart, loadN = 1.0, quietMax = 0.0, warned = false, late = false, stalls = 0
-    let mayServe = !Servers.ends(o.type.name) && !Servers.isKnown(estimate, job["cmd_key"])
-    var isCalm = wasServer, ports: [Int] = [], isServer = false
+    let mayServe = !Servers.ends(o.type.name) && server != false
+    var isCalm = server == true, ports: [Int] = [], isServer = false
     let usualS = estimate["usualMinutes"].or(estimate["minutes"]).or(0).jsNum * 60
     let guessed = !estimate.truthy || estimate["source"].asString == "guess"
     var env = Env.current
@@ -713,7 +713,7 @@ public enum Run {
       "loadStart": .number(jsRound(loadStart * 100) / 100), "loadAvg": .number(jsRound((loadSum / loadN) * 100) / 100),
       "coresUsed": durationS > 0 ? .number(jsRound((cpuS / durationS) * 10) / 10) : .null, "quietMaxS": .number(jsRound(quietMax)),
       "estMinutes": estimate["usualMinutes"].or(estimate["minutes"]), "estMemMB": estimate["memMB"], "estBasis": estimate["basis"],
-      "leftAlive": JSON(left.count), "leftProcs": left.isEmpty ? .null : .array(left), "overdue": .bool(late),
+      "leftAlive": JSON(left.count), "leftProcs": left.isEmpty ? .null : .array(left), "overdue": .bool(late && !isServer),
     ]
     if isServer { stats["server"] = true }
     stats["instantFail"] = .bool(Report.isInstant(stats, q))

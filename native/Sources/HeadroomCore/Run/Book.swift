@@ -13,7 +13,7 @@ public enum Book {
     }
   }
 
-  public static func apply(_ db: Database, _ changes: [Change], _ now: Double = nowMs()) throws -> Saved {
+  public static func apply(_ db: Database, _ changes: [Change], _ now: Double = nowMs(), limits: JSON = Limits.defaults) throws -> Saved {
     var out = Saved(), queue = false
     if changes.isEmpty { return out }
     try db.tx {
@@ -31,7 +31,7 @@ public enum Book {
           try put(db, row)
           if basis != nil, let n = Store.commandId(db, row["cmd_key"].asString) {
             out.more[conn] = ["command": JSON(n)]
-            if Store.wasServer(db, row["cmd_key"].asString) { out.more[conn]!["server"] = true }
+            if let known = try Servers.isKnown(db, row["type"].jsText, row["cmd_key"].asString, limits) { out.more[conn]!["server"] = .bool(known) }
           }
         case .drop(let row):
           queue = true

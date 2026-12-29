@@ -39,6 +39,40 @@ import HeadroomCore
     }
   }
 
+  @Test("run: a server that ended politely in an older version: its time is known, yet it is a server when quiet, at once after that") func polite() throws {
+    try KeeperProcessTests.with(Self.CONFIG) { r in
+      let port = try Self.free(), cmd = ["run", "--type", "other", "--label", "p", "--", "/usr/bin/nc", "-lk", "127.0.0.1", "\(port)"]
+      func start() throws -> HeadroomTests.Started {
+        let a = try r.start(cmd)
+        #expect(try KeeperProcessTests.until { try Self.ports(r, "p") == "\(port)" })
+        return a
+      }
+      func sql(_ s: String) throws {
+        let db = try Store.open(r.state)
+        defer { db.close() }
+        try db.exec(s)
+      }
+      func stop(_ a: HeadroomTests.Started, _ n: Int) throws -> String {
+        a.p.terminate()
+        let said = a.finish()
+        #expect(try KeeperProcessTests.until { try r.ledger().count == n })
+        return said
+      }
+      _ = try stop(try start(), 1)
+      try sql("UPDATE ledger SET exit_code = 0, signal = NULL, stopped_by = NULL, server = NULL, duration_s = 0.1, quiet_max_s = 228; UPDATE commands SET server = NULL")
+      let a = try start()
+      #expect(try !KeeperProcessTests.jobs(r)[0]["quiet_s"].isNull)
+      let board = try r.run(["board"]).stdout.components(separatedBy: "\n")[0]
+      #expect(board.contains("server :\(port), up ") && !board.contains("left") && !board.contains("over") && !board.contains("stalled"), "\(board)")
+      let said = try stop(a, 2)
+      #expect(!said.contains("stalled") && !said.contains("longer than usual"), "\(said)")
+      try sql("UPDATE ledger SET exit_code = 0, signal = NULL, stopped_by = NULL, server = NULL, quiet_max_s = 0")
+      let b = try start()
+      #expect(try KeeperProcessTests.jobs(r)[0]["quiet_s"].isNull)
+      _ = try stop(b, 3)
+    }
+  }
+
   @Test("run: a command that finished well before stays a task") func finishes() throws {
     try KeeperProcessTests.with(Self.CONFIG) { r in
       let port = try Self.free(), stop = r.dir + "/stop"

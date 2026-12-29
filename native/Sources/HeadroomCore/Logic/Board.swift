@@ -31,7 +31,7 @@ public enum Board {
     return [
       "id": j["id"], "type": j["type"], "project": j["project"], "session": j["session"], "label": j["label"], "shape": j["shape"], "heavy": .bool(j["heavy"].truthy), "forced": j["force"], "orphan": j["orphan"],
       "elapsedS": .number(elapsedS), "remainingS": s["state"].asString == "running" ? .number(jsRound(s["leftS"].jsNum)) : .null, "quietSeconds": j["quietS"],
-      "overdue": o["overdue"], "usualS": .number(jsRound(o["usualS"].jsNum)), "usualIsGuess": o["guess"], "peakMB": j["peakMB"], "footMB": j["footMB"],
+      "overdue": .bool(o["overdue"].truthy && s["state"] != "server"), "usualS": .number(jsRound(o["usualS"].jsNum)), "usualIsGuess": o["guess"], "peakMB": j["peakMB"], "footMB": j["footMB"],
       "standing": s["state"], "counted": s["counted"], "overS": s["overS"], "standingText": s.truthy ? .string(Admit.standingText(s)) : .null,
     ]
   }

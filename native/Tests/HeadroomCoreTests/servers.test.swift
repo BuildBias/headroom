@@ -182,7 +182,6 @@ fileprivate func socketOn(_ family: Int32) -> (fd: Int32, port: Int) {
   @Test("types that end stay tasks, as does a command that finished well before") func tasks() {
     for t in ["test-file", "test-suite", "rust-build", "js-build", "browser-sweep", "bench", "xcode", "install"] { #expect(Servers.ends(t)) }
     #expect(!Servers.ends("other") && !Servers.ends("my-own"))
-    #expect(Servers.isKnown(["source": "measured"], "k") && !Servers.isKnown(["source": "measured"], .null) && !Servers.isKnown(["source": "guess", "first": true], "k"))
     #expect(Procs.dated(["pid": 1], 0, argv: { _ in ["/bin/zsh", "-lc", "node --test a.test.js"] })["ends"] == true)
     #expect(Procs.dated(["pid": 1], 0, argv: { _ in ["/bin/zsh", "-lc", "node server.js"] })["ends"] == .null)
   }
@@ -202,16 +201,43 @@ fileprivate func socketOn(_ family: Int32) -> (fd: Int32, port: Int) {
     #expect(try estimate()["first"] == true)
     #expect(try Store.runs(db, Limits.defaults) == .emptyObject)
     try Store.record(db, row, done)
-    #expect(try estimate()["minutes"] == 1 && Servers.isKnown(try estimate(), "k"))
+    #expect(try estimate()["minutes"] == 1)
     #expect(Store.lost(["started_at": 1, "ports": "80"], 5)["server"] == true && Store.lost(["started_at": 1], 5)["server"] == .null)
     try db.prepare("INSERT INTO commands (key, dir, command) VALUES ('k', '/', 'x')").run()
     var live: JSON = ["id": 9, "state": "running", "type": "other", "heavy": 0, "pid": 1, "arrived_at": 1, "heartbeat": 0, "cmd_key": "k", "priority": 0, "forced": 0]
     try Book.put(db, live)
-    #expect(!Store.wasServer(db, "k") && !Store.wasServer(db, nil))
+    func known(_ key: String? = "k", _ type: String = "other") throws -> Bool? { try Servers.isKnown(db, type, key, Limits.defaults) }
+    #expect(try known() == false && known("other") == nil && known(nil) == nil)
     live["ports"] = Servers.text([80, 443])
     try Book.put(db, live)
-    #expect(Store.wasServer(db, "k") && !Store.wasServer(db, "other"))
+    #expect(try known() == true && known("other") == nil && known("k", "test-file") == false)
     #expect(Store.asJob(try db.prepare("SELECT * FROM jobs").get()!)["ports"] == [80, 443])
+  }
+
+  @Test("a finish says that a command ends only when it was good, no server's and never quiet for long") func finishes() throws {
+    let dir = NSTemporaryDirectory() + "headroom-servers-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let db = try Store.open(dir), stall = q["stallSeconds"].jsNum
+    defer { db.close() }
+    let good: JSON = ["status": "done", "durationS": 1111, "peakMB": 10, "cpuS": 1, "exitCode": 0, "quietMaxS": .number(stall - 1)]
+    let cases: [(JSON, Bool?)] = [(.emptyObject, false), (["quietMaxS": .null], false), (["quietMaxS": .number(stall)], nil), (["exitCode": 1], nil), (["status": "lost"], nil), (["instantFail": true], nil), (["server": true], nil)]
+    for (i, (more, want)) in cases.enumerated() {
+      var r = good
+      for (k, v) in more.entries { r[k] = v }
+      try Store.record(db, ["type": "other", "project": "p", "cmd_key": .string("k\(i)")], r)
+      #expect(try Servers.isKnown(db, "other", "k\(i)", Limits.defaults) == want, "\(more)")
+    }
+  }
+
+  @Test("a server with a measured time: no time left, not overdue, on the board only its ports and age") func measured() {
+    let e: JSON = ["other//k": ["source": "measured", "minutes": 18.5, "usualMinutes": 18.5, "memMB": 10, "cpu": 1, "diskMB": 0]]
+    for age in [60.0, 1200, 50000] {
+      let j = job(["key": "k", "ports": [8080], "startedAt": .number(T0 - age * 1000)])
+      let decision = Admit.decide(running: [j], reading: .emptyObject, verdict: "go", estimates: e, limits: Limits.defaults, now: T0)
+      let row = Board.runningRow(j, ["now": .number(T0), "estimates": e, "decision": decision], q)
+      #expect(row["standing"] == "server" && row["overdue"] == false && row["remainingS"] == .null && row["overS"] == .null)
+      #expect(row["standingText"] == .string("server :8080, up \(Format.roughSpan(age))"))
+    }
   }
 
   @Test("the end of a server says nothing of overdue or stalled") func report() {

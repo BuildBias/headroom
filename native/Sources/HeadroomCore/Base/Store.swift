@@ -374,10 +374,6 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     return Int(row["id"].jsNum)
   }
 
-  static func wasServer(_ db: Database, _ key: String?) -> Bool {
-    key.flatMap { try? db.prepare("SELECT 1 FROM commands WHERE key = ? AND server = 1").get(.string($0)) } != nil
-  }
-
   public static func withCommand(_ e: JSON, _ id: Int?) -> JSON {
     guard let id, e.truthy else { return e }
     var out = e
