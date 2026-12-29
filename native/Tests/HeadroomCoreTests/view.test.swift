@@ -150,7 +150,7 @@ fileprivate struct Fixture {
     #expect(s["history"]["at"].array.count >= 1)
     #expect(s["history"]["loadPerCore"].array.last == 0.25)
     #expect(s["history"]["memoryFree"].array.last == 60)
-    #expect(s["headroom"] == ["running": [], "waiting": [], "holders": [], "leftBehind": [], "timesScaled": 1])
+    #expect(s["headroom"] == ["running": [], "waiting": [], "servers": [], "holders": [], "leftBehind": [], "timesScaled": 1])
     #expect(s["last"] == [])
     #expect(s["kept"] == ["count": 0, "mb": 0, "atLeast": false])
     #expect(s["limits"]["queue"]["pollSeconds"] == 5)

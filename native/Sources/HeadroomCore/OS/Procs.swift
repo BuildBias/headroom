@@ -93,6 +93,7 @@ public enum Procs {
     let (command, wrapped) = Shell.command(list)
     r["print"] = command.map { .string(Shell.print($0)) } ?? .null
     r["wrapped"] = .bool(wrapped)
+    if let command, Types.locate(command) != nil { r["ends"] = true }
     return r
   }
 
@@ -310,6 +311,11 @@ public enum Procs {
     init(_ n: Int, _ top: JSON?) { self.n = n; self.top = top }
   }
 
+  static func serverOf(_ c: Cmd) -> JSON {
+    guard let top = c.top, top["calm"].truthy, !top["ends"].truthy, let first = c.list.first(where: { $0.r["ports"].truthy })?.r else { return .null }
+    return ["pid": top["pid"], "ports": JSON(Set(c.list.flatMap { $0.r["ports"].array.compactMap(\.asInt) }).sorted()), "program": first["name"]]
+  }
+
   static func programOf(_ c: Cmd) -> String? {
     if let job = c.list.first(where: { $0.job.truthy })?.job {
       if job["label"].truthy { return job["label"].jsText }
@@ -453,10 +459,13 @@ public enum Procs {
         let n = records[c.n]
         let rs = c.list.map(\.r)
         let job = c.list.first { $0.job.truthy }?.job
-        return [
+        var x: JSON = [
           "name": n["name"].or(JSON(programOf(c) ?? "command")), "ageS": ranFor(job, atS, c.ageS), "count": JSON(rs.count), "mb": .number(sum(rs, "rssMB")), "cpu": .number(round1(sum(rs, "pcpu"))),
           "procs": counted(rs), "headroom": headroomOf(job), "agentId": n["agentId"].or(.null), "loop": .bool(c.loop),
         ]
+        let server = job.map { $0["ports"].truthy ? ["ports": $0["ports"]] : .null } ?? serverOf(c)
+        if server.truthy { x["server"] = server }
+        return x
       }) { $1["ageS"].jsNum - $0["ageS"].jsNum }
       let work = desc.filter { $0.job["state"].asString != "waiting" }.map(\.r)
       let f = pickSession(sessions, chainPids)

@@ -62,6 +62,7 @@ public final class Watch {
   let db: Database, env: [String: String], settings: Settings, scan = Scan()
   var seen = Seen(), onsets = Onsets(), files = Sessions.Memory(), work = Subwork.Memory(), recent = Recent.Memory(), idle = Idle.Memory()
   var sessions: (at: Double, list: [JSON]) = (0, []), ledger: (stamp: JSON, day: Double, last: [JSON], today: JSON, left: [JSON]) = (.null, 0, [], .null, [])
+  var detached: [JSON] = [], served: [Double: JSON] = [:]
   var past: [JSON] = [], limitOf: [String: Double] = [:], limitStamp = "", estimated: (key: String, v: JSON) = ("", .null), kept: (at: Double, stamp: JSON, v: JSON) = (0, .null, .null)
   var savedAt = 0.0, isLoaded = false
 
@@ -109,7 +110,10 @@ public final class Watch {
       sessions = (t, loaded.map { Sessions.facts($0, t) })
       if isTime || depth == .panel, let rows = try? Subwork.collect(db, loaded, t, memory: work), isTime || !rows.isEmpty { learned.subs = rows }
       try? recent.refresh(db, t, stamp: ledger.stamp)
-      let jobs = Watch.all(try Book.queue(db, mine))
+      let queue = try Book.queue(db, mine)
+      served = try serving(queue["running"].array)
+      let jobs = Watch.all(marked(queue))
+      if depth != .icon && !isFake { detached = scan.crowd.detached(live.sorted(), jobs: jobs.filter { $0["state"].asString != "waiting" }, sids: Set(sessions.list.map { $0["sid"].jsText })) }
       seen.agents = (jobs, agents(jobs, recently: depth == .panel) { [self] f, now in recent.saw(Recent.running(f, now), t) })
       learned.peaks = recent.due(t, every: q["historyEverySeconds"].jsNum * 1000)
       let tells = try? Idle.left(db, Idle.TellCtx(rows: procs, sessions: { [self] in sessions.list }, agents: { [self] _ in seen.agents.list }, limits: limits, at: t, dir: db.dir))
@@ -117,6 +121,39 @@ public final class Watch {
       if isTime { (learned.idle, savedAt) = (idle, t) }
     }
     return [.learned(learned)]
+  }
+
+  func serving(_ running: [JSON]) throws -> [Double: JSON] {
+    var out: [Double: JSON] = [:]
+    for j in running where !j["ports"].truthy && !Servers.ends(j["type"].jsText) {
+      guard let id = j["id"].asDouble, let child = j["childPid"].asDouble, served[id] != nil || (j["quietS"].asDouble ?? 0) >= limits["queue"]["stallSeconds"].jsNum,
+            case let ports = Set(scan.crowd.family([child]).flatMap { Native.ports(pid_t($0)) }).sorted(), !ports.isEmpty else { continue }
+      if try served[id] != nil || Servers.isKnown(db, j["type"].jsText, j["key"].asString, limits) != false { out[id] = JSON(ports) }
+    }
+    return out
+  }
+
+  func marked(_ queue: JSON) -> JSON {
+    if served.isEmpty { return queue }
+    var out = queue
+    out["running"] = .array(queue["running"].array.map { j in
+      guard !j["ports"].truthy, let ports = served[j["id"].jsNum] else { return j }
+      var x = j
+      x["ports"] = ports
+      return x
+    })
+    return out
+  }
+
+  func servers(_ st: JSON, _ agents: [JSON]) -> [JSON] { Servers.list(jobs: st["running"].array, agents: agents, detached: detached, now: st["now"].jsNum) }
+
+  func left(_ now: Double) -> [JSON] {
+    let serving = Set(detached.flatMap { $0["pids"].array.map(\.jsNum) })
+    return Board.stillAlive(ledger.left, now).compactMap { l in
+      var x = l
+      x["procs"] = .array(l["procs"].array.filter { !serving.contains($0["pid"].jsNum) })
+      return x["procs"].array.isEmpty ? nil : x
+    }
   }
 
   func limit(_ name: String, _ project: JSON) -> Double {
@@ -158,7 +195,7 @@ public final class Watch {
   func step(_ mine: [JSON]?, adjusted: Bool, extra: [JSON] = []) throws -> (st: JSON, all: [JSON]) {
     let now = nowMs(), r = seen.result
     try refreshLedger(now)
-    var st = try Book.queue(db, mine)
+    var st = marked(try Book.queue(db, mine))
     st["now"] = .number(now)
     st["reading"] = r
     let waiting = st["waiting"].array, running = st["running"].array, all = Watch.all(st)
@@ -173,7 +210,7 @@ public final class Watch {
 
   public func icon(_ mine: [JSON]?) throws -> JSON {
     let (st, all) = try step(mine, adjusted: false), q = limits["queue"], r = seen.result
-    func commands(_ list: JSON) -> JSON { .array(list.array.map { Watch.pick($0, ["name", "ageS", "headroom", "loop"]) }) }
+    func commands(_ list: JSON) -> JSON { .array(list.array.map { Watch.pick($0, ["name", "ageS", "headroom", "loop", "server"]) }) }
     return [
       "at": r["at"], "now": st["now"], "limits": ["light": Watch.pick(limits["light"], ["diskFreeGB"]), "queue": Watch.pick(q, ["pollSeconds"])],
       "readings": Watch.pick(r["readings"], ["memory", "cpu", "disk", "battery"]),
@@ -212,9 +249,11 @@ public final class Watch {
   public func panel(_ mine: [JSON]?) throws -> JSON {
     let (st, all) = try step(mine, adjusted: false), now = st["now"].jsNum, r = seen.result, q = limits["queue"]
     let p = r["readings"]["processes"], lo = r["readings"]["leftovers"], h = try history(now)
+    let list = agents(all)
     var headroom = Watch.queue(st, q)
+    headroom["servers"] = .array(servers(st, list))
     headroom["holders"] = .array(holders(st, all))
-    headroom["leftBehind"] = .array(Board.stillAlive(ledger.left, now).map { l in
+    headroom["leftBehind"] = .array(left(now).map { l in
       [
         "id": l["id"], "type": l["type"], "label": l["label"], "project": l["project"], "session": View.sid(l["session"]), "endedAt": l["endedAt"],
         "procs": .array(l["procs"].array.map { ["name": View.base($0["name"]), "pid": $0["pid"]] }),
@@ -241,7 +280,7 @@ public final class Watch {
           "longLived": .array(lo["longLived"].array.map { ["name": View.base($0["name"]), "ageS": $0["ageS"], "mb": $0["mb"]] }),
         ] : .null,
       ],
-      "agents": .array(Subwork.attachNotes(agents(all), work.note)),
+      "agents": .array(Subwork.attachNotes(list, work.note)),
       "last": .array(ledger.last),
       "today": ledger.today,
       "history": Watch.columns(h, ["at", "memoryFree", "loadPerCore", "freeGB"]),
@@ -299,8 +338,9 @@ public final class Watch {
     case "board":
       try young(.status, within: maxAge)
       let (st, all) = try step(mine, adjusted: true), now = st["now"].jsNum
-      var b = Board.boardData(st, holders: holders(st, st["waiting"].array + st["running"].array), left: Board.stillAlive(ledger.left, now), limits)
-      b["sessions"] = .array(Board.sessionRows(agents(all)))
+      var b = Board.boardData(st, holders: holders(st, st["waiting"].array + st["running"].array), left: left(now), limits), list = agents(all)
+      b["servers"] = .array(servers(st, list))
+      b["sessions"] = .array(Board.sessionRows(list))
       b["notes"] = .array(try Notes.active(db, everything: true, now: now))
       b["now"] = st["now"]
       return (b, changes)

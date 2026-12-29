@@ -171,7 +171,7 @@ struct BarState: Equatable {
         named[id] = n
       }
     }
-    for (i, j) in (headroom["running"] as? [[String: Any]] ?? []).enumerated() {
+    for (i, j) in (headroom["running"] as? [[String: Any]] ?? []).enumerated() where j["standing"] as? String != "server" {
       let type = j["type"] as? String ?? "other"
       let given = (j["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       let cmd = (j["shape"] as? String).flatMap(display) ?? (j["cmd"] as? String).flatMap(shape).flatMap(display)
@@ -187,7 +187,7 @@ struct BarState: Equatable {
       var cmds = a["commands"] as? [[String: Any]] ?? []
       for sub in a["subagents"] as? [[String: Any]] ?? [] { cmds += sub["commands"] as? [[String: Any]] ?? [] }
       for c in cmds where c["headroom"] == nil || c["headroom"] is NSNull {
-        if c["loop"] as? Bool == true { continue }
+        if c["loop"] as? Bool == true || c["server"] is [String: Any] { continue }
         guard let n = c["name"] as? String, !n.isEmpty else { continue }
         plain.append((BarJob(kind: "other", heavy: false, label: n, elapsed: num(c["ageS"]) ?? 0, usual: 0, overdue: false, quiet: false), jobs.count + plain.count))
       }
@@ -802,8 +802,6 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var updateLatest: String?
   var updateFailed: String?
   var updating = false
-  var updatePending = false
-  var jobsRunning = 0
   var updateTimer: Timer?
   let updateWork = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-update")
   var onTop: Bool {
@@ -1112,10 +1110,9 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       var line: NSMenuItem?
       if let reason = updateFailed { line = NSMenuItem(title: "Update failed: \(reason)", action: nil, keyEquivalent: "") }
       else if let v = updateLatest {
-        line = NSMenuItem(title: updating ? "Updating to \(v)…" : jobsRunning > 0 ? "Update to \(v) after running jobs" : "Update to \(v)",
+        line = NSMenuItem(title: updating ? "Updating to \(v)…" : "Update to \(v)",
                           action: updating ? nil : #selector(installUpdate), keyEquivalent: "")
         line?.target = self
-        line?.state = updatePending ? .on : .off
       }
       if let line {
         line.isEnabled = line.action != nil
@@ -1234,7 +1231,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var d: [String: Any] = [:]
     if updatesOn {
       if let reason = updateFailed { d = ["state": "failed", "reason": reason]; if let v = updateLatest { d["v"] = v } }
-      else if let v = updateLatest { d = ["v": v, "state": updating ? "updating" : updatePending || jobsRunning > 0 ? "after" : "ready"] }
+      else if let v = updateLatest { d = ["v": v, "state": updating ? "updating" : "ready"] }
     }
     guard let j = try? JSONSerialization.data(withJSONObject: d), let t = String(data: j, encoding: .utf8) else { return }
     web.evaluateJavaScript("window.headroomUpdate && window.headroomUpdate(\(t))", completionHandler: nil)
@@ -1258,8 +1255,6 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   @objc func installUpdate() {
     guard updatesOn, updateLatest != nil, !updating else { return }
-    if jobsRunning > 0 { updatePending = true; pushUpdate(); return }
-    updatePending = false
     updateFailed = nil
     updating = true
     pushUpdate()
@@ -1641,10 +1636,7 @@ final class HeadroomBar: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let working = ((s["agents"] as? [[String: Any]]) ?? []).contains { a in
       a["ended"] as? Bool != true && a["idle"] as? Bool == false && (a["waiting"] == nil || a["waiting"] is NSNull)
     }
-    let was = jobsRunning
-    jobsRunning = jobs
     keepAwake(jobs > 0 || working)
-    if updatePending && jobs == 0 { installUpdate() } else if (was > 0) != (jobs > 0) { pushUpdate() }
     show(BarState.parse(s))
     if isPanel {
       if page.take(raw) { pageDrawn = true; watch() } else if panel.isVisible { pushPage() }

@@ -110,6 +110,19 @@ Fail open: any Headroom error before start runs the command directly.
 - Everything that shows a decision stays `JSON`, as in `Admit`; the keeper's events, effects and changes are typed.
 - `HEADROOM_WALKS=1500 swift test --filter KeeperTests`: 12,000 random queues.
 
+## Servers
+
+A job or command that listens on a TCP port and does not end is a server: own group in the panel, `server :8080, up 13h` on `headroom board`, slot freed, never stalled or overdue.
+
+- Read by `Native.ports` in our own process; about 1.4 ms for all 500 processes of a Mac, no `lsof`.
+- `Logic/Servers.swift`: a type from `SEED` ends, and so does an exact command with a good finish (done, exit 0) that was never quiet for `stallSeconds`; they stay tasks, the command until it is overdue. A server stopped politely also exits 0, but was quiet.
+- All others: a server once they listen and were quiet for `stallSeconds`; from then on also when busy, until nothing listens. The same exact command is one at once the next time (`commands.server`), whatever it finished before.
+- `Servers.isKnown` answers both for a command: yes, no or unknown; the keeper sends it with the start, its look asks it for runs of older versions.
+- A job: `headroom run` looks at its own tree and writes the ports to `jobs.ports`; for runs of older versions the keeper's look does it. Its ledger row has `server` 1 and teaches no time.
+- An agent's own command: `Idle.Memory` adds up the CPU of each process with all below it; `calm` is kept in the table `idle`.
+- Detached (`Crowd.detached`): at once, when its responsible process is an agent, or, for agents in a terminal, when its environment holds the session's id. It is read and compared, never kept.
+- `headroom.servers` in the panel's state lists all three; jobs also stay in `headroom.running` with `standing` `server`, for older readers.
+
 ## Placing files
 
 `Commands/Place.swift` is the only code that places files: `~/.headroom/{bin,hooks,LICENSE,README.md}`, `~/Applications/Headroom.app`, the link `~/.local/bin/headroom`.
@@ -147,6 +160,8 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 - Finds the config beside the tool: `HEADROOM_DIR`, up from the app, newest Claude plugin cache, `~/.headroom/headroom`.
 - `Feed.swift`: runs `headroom keep --address` (makes sure a keeper runs, prints its socket), connects and watches; waits 1, 2, 4 … 60 s between attempts; three missed states mean not connected.
 - `Page.swift`: serves `lib/view.html`, the last state and icons under `headroom://panel/`; a new state tells the page to draw (`headroomPush`). The page polls only in the browser.
+- Servers are not in the icon; a job that is one keeps the Mac awake.
+- An update starts at once: placing files disturbs no run.
 - Watches as panel until the page has drawn once and while the panel is open, as icon otherwise.
 - Open in Browser starts `headroom view --port 0`, which leaves after 15 minutes without a request.
 - Battery hold menu writes `hold.batteryPercent` to the config file the CLI reads.

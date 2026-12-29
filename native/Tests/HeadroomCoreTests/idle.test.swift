@@ -95,10 +95,10 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let db = try Store.open(dir + "/a")
     defer { db.close() }
-    let look: ([Double]) -> Set<Double>? = { pids in Set(pids.filter { $0 == 7301 }) }
-    let first = byPid(try Idle.idleRows(db, rows(0), T0, defaults, look: look))
+    let look: (Double) -> [Int] = { $0 == 7301 ? [3000] : [] }
+    let first = byPid(try Idle.idleRows(db, rows(0), T0, defaults, ports: look))
     #expect([first[7102]!["idleS"], first[7602]!["idleS"], first[7402]!["idleS"], first[7000]!["idleS"]] == [0, 9982, 0, .null])
-    let second = try Idle.idleRows(db, rows(400), T0 + 400000, defaults, look: look)
+    let second = try Idle.idleRows(db, rows(400), T0 + 400000, defaults, ports: look)
     let at2 = byPid(second)
     #expect([at2[7102]!["idleS"], at2[7101]!["idleS"], at2[7402]!["idleS"], at2[7301]!["listen"], at2[7102]!["listen"]] == [400, 400, 0, true, false])
     let a = Procs.agents(second, JOBS, at: T0 + 400000, sessions: [session()], idleLimit: Idle.limitFn(defaults, types))[0]
@@ -110,7 +110,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
       if r["pid"] == 7102 { x["cpuS"] = 1.3 }
       return x
     }
-    let short = try Idle.idleRows(db, shortRows, T0 + 500000, defaults, look: look)
+    let short = try Idle.idleRows(db, shortRows, T0 + 500000, defaults, ports: look)
     let b = Procs.agents(short, JOBS, at: T0 + 500000, sessions: [session()], idleLimit: Idle.limitFn(defaults, types))[0]
     #expect(b["idleLeft"].array.map { $0["pid"] } == [7601])
     let text = Idle.idleText([a], defaults["queue"]).joined(separator: "\n")
@@ -155,7 +155,6 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     _ = m.mark([["pid": 1, "ageS": 100, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 50, "cpuS": 0, "name": "y"]], T0, defaults)
     let rows = m.mark([["pid": 1, "ageS": 10, "cpuS": 0.5, "name": "x"], ["pid": 2, "ageS": 150, "cpuS": 0, "name": "y"]], T0 + 100000, defaults)
     #expect(rows.map { $0["idleS"] } == [0, 150])
-    #expect(Idle.parseListen("p12\nf3\np40\n") == [12, 40])
   }
 
   @Test("idle: processes started as daemons are never leftovers") func daemons() {
@@ -179,9 +178,9 @@ fileprivate func spawn(_ exe: String, _ args: [String], _ input: String, _ env: 
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let state = dir + "/c"
     let db = try Store.open(state)
-    let look: ([Double]) -> Set<Double>? = { _ in [7301] }
-    _ = try Idle.idleRows(db, rows(0), T0, defaults, look: look)
-    let second = try Idle.idleRows(db, rows(400), T0 + 400000, defaults, look: look)
+    let look: (Double) -> [Int] = { $0 == 7301 ? [3000] : [] }
+    _ = try Idle.idleRows(db, rows(0), T0, defaults, ports: look)
+    let second = try Idle.idleRows(db, rows(400), T0 + 400000, defaults, ports: look)
     let ctx = Idle.TellCtx(rows: second, jobs: JOBS, sessions: { [session()] }, estimates: { .null }, types: types, limits: defaults, at: T0 + 400000, dir: state)
     let told = try Idle.tellIdle(db, ctx)
     #expect(told.map { $0["line"].jsText } == [

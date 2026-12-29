@@ -4,11 +4,14 @@ public enum Idle {
   public static let TELL_DIR = "tell"
   static let SID = re("^[A-Za-z0-9_-]{1,64}$")
   static let SCHEMA = """
-CREATE TABLE IF NOT EXISTS idle (pid INTEGER PRIMARY KEY, start INTEGER NOT NULL, cpu_s REAL NOT NULL, since INTEGER NOT NULL, listen INTEGER);
+CREATE TABLE IF NOT EXISTS idle (pid INTEGER PRIMARY KEY, start INTEGER NOT NULL, cpu_s REAL NOT NULL, since INTEGER NOT NULL, listen INTEGER, calm INTEGER);
 CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sid, pid, start));
 """
 
-  static func ensure(_ db: Database) throws { try db.exec(SCHEMA) }
+  static func ensure(_ db: Database) throws {
+    try db.exec(SCHEMA)
+    if (try? db.prepare("SELECT calm FROM idle")) == nil { try db.exec("ALTER TABLE idle ADD COLUMN calm INTEGER") }
+  }
 
   public static func idleLimit(_ name: String, _ project: JSON, estimates: JSON = .null, types: TypeSet, queue q: JSON) -> Double {
     let t = Types.locate(name, types)?.type ?? types.other
@@ -22,38 +25,50 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
   }
 
   public struct Memory {
-    struct Kept: Equatable { var start: Double, cpuS: Double, since: Double, listen: Double? }
+    struct Kept: Equatable { var start: Double, cpuS: Double, since: Double, ports: [Int] = [], used = 0.0, calmAt: Double? = nil, isCalm = false }
 
     var known: [Double: Kept] = [:]
     public init() {}
 
     public init(_ db: Database) throws {
       try ensure(db)
-      for r in try db.prepare("SELECT pid, start, cpu_s AS cpuS, since, listen FROM idle").all() {
-        known[r["pid"].jsNum] = Kept(start: r["start"].jsNum, cpuS: r["cpuS"].jsNum, since: r["since"].jsNum, listen: r["listen"].asDouble)
+      for r in try db.prepare("SELECT pid, start, cpu_s AS cpuS, since, calm FROM idle").all() {
+        known[r["pid"].jsNum] = Kept(start: r["start"].jsNum, cpuS: r["cpuS"].jsNum, since: r["since"].jsNum, isCalm: r["calm"].truthy)
       }
     }
 
-    mutating func track(_ rows: [JSON], _ at: Double) {
+    mutating func track(_ rows: [JSON], _ at: Double, calm calmS: Double) {
       let old = known
+      var up: [Double: Double] = [:], used: [(Double, Double)] = []
       known = [:]
       for r in rows {
         guard let ageS = r["ageS"].asDouble, let cpuS = r["cpuS"].asDouble, Procs.AGENTS[Procs.cut(r["name"])] == nil else { continue }
         let pid = r["pid"].jsNum, seen = jsRound(at / 1000 - ageS)
         let o = old[pid].flatMap { abs($0.start - seen) <= 2 ? $0 : nil }, start = o?.start ?? seen
-        known[pid] = Kept(start: start, cpuS: cpuS, since: o.flatMap { $0.cpuS == cpuS ? $0.since : nil } ?? (cpuS == 0 ? start * 1000 : at), listen: o?.listen)
+        known[pid] = Kept(start: start, cpuS: cpuS, since: o.flatMap { $0.cpuS == cpuS ? $0.since : nil } ?? (cpuS == 0 ? start * 1000 : at), used: o?.used ?? 0, calmAt: o?.calmAt ?? at, isCalm: o?.isCalm ?? false)
+        up[pid] = r["ppid"].jsNum
+        if case let more = cpuS - (o?.cpuS ?? (old.isEmpty ? cpuS : 0)), more > 0 { used.append((pid, more)) }
+      }
+      for (pid, more) in used {
+        var p = pid, hop = 0
+        while known[p] != nil, hop < 64 { (known[p]!.used, p, hop) = (known[p]!.used + more, up[p]!, hop + 1) }
+      }
+      for (pid, k) in known {
+        if k.used >= 1 { (known[pid]!.used, known[pid]!.calmAt) = (0, at) }
+        else if at - k.calmAt! >= calmS * 1000 { known[pid]!.isCalm = true }
       }
     }
 
-    mutating func mark(_ rows: [JSON], _ at: Double, _ limits: JSON, look: ([Double]) -> Set<Double>? = listening) -> [JSON] {
-      track(rows, at)
-      func idleS(_ k: Kept) -> Double { max(0, jsRound((at - k.since) / 1000)) }
-      let ask = known.filter { $0.value.listen == nil && idleS($0.value) >= limits["queue"]["overdueMinSeconds"].jsNum }.keys.sorted()
-      if !ask.isEmpty, let on = look(ask) { for pid in ask { known[pid]!.listen = on.contains(pid) ? 1 : 0 } }
+    mutating func mark(_ rows: [JSON], _ at: Double, _ limits: JSON, ports: (Double) -> [Int] = listening) -> [JSON] {
+      track(rows, at, calm: limits["queue"]["stallSeconds"].jsNum)
       return rows.map { r in
-        guard let k = known[r["pid"].jsNum] else { return r }
+        guard var k = known[r["pid"].jsNum] else { return r }
+        if r["name"].asString != "headroom" { k.ports = ports(r["pid"].jsNum) }
+        known[r["pid"].jsNum] = k
         var o = r
-        (o["start"], o["idleS"], o["listen"]) = (.number(k.start), .number(idleS(k)), .bool(k.listen == 1))
+        (o["start"], o["idleS"], o["listen"]) = (.number(k.start), .number(max(0, jsRound((at - k.since) / 1000))), .bool(!k.ports.isEmpty))
+        if !k.ports.isEmpty { o["ports"] = JSON(k.ports) }
+        if k.isCalm { o["calm"] = true }
         return o
       }
     }
@@ -62,52 +77,18 @@ CREATE TABLE IF NOT EXISTS told (sid TEXT NOT NULL, pid INTEGER NOT NULL, start 
       try ensure(db)
       try db.tx {
         try db.exec("DELETE FROM idle")
-        let put = try db.prepare("INSERT OR REPLACE INTO idle (pid, start, cpu_s, since, listen) VALUES (?, ?, ?, ?, ?)")
-        for (pid, k) in known { try put.run(.number(pid), .number(k.start), .number(k.cpuS), .number(k.since), JSON(k.listen)) }
+        let put = try db.prepare("INSERT OR REPLACE INTO idle (pid, start, cpu_s, since, listen, calm) VALUES (?, ?, ?, ?, ?, ?)")
+        for (pid, k) in known { try put.run(.number(pid), .number(k.start), .number(k.cpuS), .number(k.since), k.ports.isEmpty ? 0 : 1, k.isCalm ? 1 : 0) }
       }
     }
   }
 
-  public static func parseListen(_ text: String?) -> [Double] {
-    var seen = Set<Double>(), out: [Double] = []
-    for l in (text ?? "").components(separatedBy: "\n") where re("^p\\d+$").test(l) {
-      let p = JSON.string(l.jsSlice(1)).jsNum
-      if seen.insert(p).inserted { out.append(p) }
-    }
-    return out
-  }
+  public static func listening(_ pid: Double) -> [Int] { Native.ports(pid_t(pid)) }
 
-  public static func listening(_ pids: [Double]) -> Set<Double>? {
-    if pids.isEmpty { return [] }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-    p.arguments = ["-nP", "-a", "-p", pids.map { jsNumber($0) }.joined(separator: ","), "-iTCP", "-sTCP:LISTEN", "-Fp"]
-    var env = Env.current
-    env["LC_ALL"] = "C"
-    p.environment = env
-    let out = Pipe()
-    p.standardOutput = out
-    p.standardError = FileHandle.nullDevice
-    p.standardInput = FileHandle.nullDevice
-    do { try p.run() } catch { return nil }
-    var data = Data()
-    let g = DispatchGroup()
-    g.enter()
-    DispatchQueue.global().async { data = out.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-    let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: timer)
-    g.wait()
-    p.waitUntilExit()
-    timer.cancel()
-    let text = String(decoding: data, as: UTF8.self)
-    let ok = p.terminationReason == .exit && (p.terminationStatus == 0 || (p.terminationStatus == 1 && text.jsTrim.isEmpty))
-    return ok ? Set(parseListen(text)) : nil
-  }
-
-  public static func idleRows(_ db: Database, _ rows: [JSON], _ at: Double, _ limits: JSON, look: ([Double]) -> Set<Double>? = listening) throws -> [JSON] {
+  public static func idleRows(_ db: Database, _ rows: [JSON], _ at: Double, _ limits: JSON, ports: (Double) -> [Int] = listening) throws -> [JSON] {
     var m = try Memory(db)
     defer { try? m.save(db) }
-    return m.mark(rows, at, limits, look: look)
+    return m.mark(rows, at, limits, ports: ports)
   }
 
   static let unsafeName = re("[^\\w.+-]", "g")

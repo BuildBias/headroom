@@ -8,13 +8,13 @@ public final class Crowd {
     var cpuS: Double?, worked: UInt64 = 0, still = 0, pcpu = 0.0, rssMB = 0.0
     var path: String?, name = "", told: String?
     var nj: Double?, footMB = 0.0, resp: Double?, before: (at: Double, nj: Double)?, last: (at: Double, nj: Double)?, watts: Double?
-    var command: (print: JSON, wrapped: JSON)?
+    var command: (print: JSON, wrapped: JSON, ends: Bool)?
   }
 
   static let GAP_MS = 1000.0
   static let SETTLED_S = 10.0
 
-  private(set) var all: [Double: One] = [:]
+  var all: [Double: One] = [:]
   var round = 0, sampledAt = 0.0
 
   public init() {}
@@ -118,7 +118,7 @@ public final class Crowd {
       guard var p = all[pid] else { return nil }
       if !whole && !p.isHidden { p.pcpu = roundTo(Native.threadUsage(pid_t(pid)) ?? 0, 1) }
       if p.command == nil, case let d = Procs.dated(["pid": .number(pid)], 0), d.has("wrapped") {
-        p.command = (d["print"], d["wrapped"])
+        p.command = (d["print"], d["wrapped"], d["ends"].truthy)
         all[pid]!.command = p.command
       }
       var r: JSON = [
@@ -126,7 +126,42 @@ public final class Crowd {
         "name": .string(Procs.cut(.string(p.isHidden ? p.told ?? p.name : p.name))), "start": .number(jsRound(sampledAt / 1000 - p.ageS)),
       ]
       if let c = p.command { (r["print"], r["wrapped"]) = (c.print, c.wrapped) }
+      if p.command?.ends == true { r["ends"] = true }
       return r
+    }
+  }
+
+  func up(_ pid: Double, _ isMore: (Double, One) -> Bool = { _, _ in true }) -> [Double] {
+    var out = [pid]
+    while out.count < 64, let p = all[out.last!], p.ppid > 1, let next = all[p.ppid], isMore(p.ppid, next) { out.append(p.ppid) }
+    return out
+  }
+
+  func family(_ roots: [Double]) -> [Double] {
+    var kids: [Double: [Double]] = [:], seen = Set<Double>(), todo = roots
+    for (pid, p) in all where p.ppid != pid { kids[p.ppid, default: []].append(pid) }
+    while let pid = todo.popLast() { if all[pid] != nil, seen.insert(pid).inserted { todo += kids[pid] ?? [] } }
+    return seen.sorted()
+  }
+
+  func detached(_ mine: [Double], jobs: [JSON], sids: Set<String>, sessions: (Double) -> [String] = Shell.sessions, ports: (Double) -> [Int] = Idle.listening) -> [JSON] {
+    let agents = mine.filter { Procs.AGENTS[all[$0]?.name ?? ""] != nil }, terminals = Set(agents.compactMap { all[$0]?.resp })
+    let taken = Set(mine + family(jobs.flatMap { [$0["pid"], $0["childPid"]] }.compactMap(\.asDouble))), groups = Set(jobs.compactMap { $0["childPid"].asDouble })
+    var found: [Double: [(pid: Double, ports: [Int], sid: String?)]] = [:]
+    for (pid, p) in all {
+      guard !p.isHidden, p.name != "headroom", !taken.contains(pid), !groups.contains(p.pgid), let r = p.resp, r != pid, terminals.contains(r) || taken.contains(r),
+            case let open = ports(pid), !open.isEmpty else { continue }
+      let sid = taken.contains(r) ? nil : sessions(pid).first(where: sids.contains)
+      if !taken.contains(r), sid == nil { continue }
+      found[up(pid) { $0 != r && $1.resp == r }.last!, default: []].append((pid, open, sid))
+    }
+    return found.keys.sorted().map { root in
+      let list = found[root]!.sorted { $0.pid < $1.pid }, first = list[0], pids = family([root])
+      return [
+        "pid": .number(root), "program": .string(Procs.cut(.string(all[first.pid]!.name))), "ports": JSON(Set(list.flatMap(\.ports)).sorted()), "project": JSON(Native.folder(pid_t(first.pid))),
+        "ageS": .number(all[root]!.ageS), "mb": .number(pids.reduce(0) { $0 + all[$1]!.footMB }), "session": JSON(first.sid), "owners": first.sid == nil ? JSON(up(all[first.pid]!.resp!)) : [],
+        "pids": JSON(pids),
+      ]
     }
   }
 }

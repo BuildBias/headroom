@@ -33,17 +33,18 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
 """
 
   static let ADDED: [(String, [(String, String)])] = [
-    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL"), ("agent", "TEXT"), ("bg", "INTEGER"), ("cmd_key", "TEXT")]),
+    ("jobs", [("tmp_dir", "TEXT"), ("quiet_s", "REAL"), ("queue_wait_s", "REAL"), ("pid_start", "REAL"), ("child_start", "REAL"), ("beat_every", "REAL"), ("beat_gap", "REAL"), ("foot_mb", "REAL"), ("agent", "TEXT"), ("bg", "INTEGER"), ("cmd_key", "TEXT"), ("ports", "TEXT")]),
     ("readings", [("load_per_core", "REAL")]),
     ("ledger", [
       ("disk_peak_mb", "REAL"), ("disk_peak_swap_mb", "REAL"), ("swap_grew_mb", "REAL"), ("tmp_left_mb", "REAL"), ("tmp_files", "INTEGER"), ("tmp_at_least", "INTEGER"),
       ("tmp_state", "TEXT"), ("tmp_path", "TEXT"), ("cwd_grew_mb", "REAL"), ("watch_grew", "TEXT"), ("load_start", "REAL"), ("load_avg", "REAL"), ("cores_used", "REAL"),
       ("quiet_max_s", "REAL"), ("signal", "TEXT"), ("pgid", "INTEGER"), ("est_minutes", "REAL"), ("est_mem_mb", "REAL"), ("est_basis", "TEXT"), ("measure_ms", "TEXT"),
       ("left_alive", "INTEGER"), ("left_procs", "TEXT"), ("overdue", "INTEGER"), ("stopped_by", "TEXT"), ("instant_fail", "INTEGER"), ("job_id", "INTEGER"), ("job_arrived_at", "INTEGER"),
-      ("mem_basis", "TEXT"), ("cmd_key", "TEXT"),
+      ("mem_basis", "TEXT"), ("cmd_key", "TEXT"), ("server", "INTEGER"),
     ]),
     ("memhist", [("avail_mb", "REAL"), ("onset_mb", "REAL")]),
     ("cmdpeaks", [("headroom", "INTEGER")]),
+    ("commands", [("server", "INTEGER")]),
   ]
 
   public static let FIELDS: [(String, String)] = [
@@ -51,7 +52,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     ("tmpAtLeast", "tmp_at_least"), ("tmpState", "tmp_state"), ("tmpPath", "tmp_path"), ("cwdGrewMB", "cwd_grew_mb"), ("watchGrew", "watch_grew"), ("loadStart", "load_start"),
     ("loadAvg", "load_avg"), ("coresUsed", "cores_used"), ("quietMaxS", "quiet_max_s"), ("signal", "signal"), ("pgid", "pgid"), ("estMinutes", "est_minutes"),
     ("estMemMB", "est_mem_mb"), ("estBasis", "est_basis"), ("measureMs", "measure_ms"), ("leftAlive", "left_alive"), ("leftProcs", "left_procs"), ("overdue", "overdue"), ("stoppedBy", "stopped_by"),
-    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"), ("memBasis", "mem_basis"), ("cmdKey", "cmd_key"),
+    ("instantFail", "instant_fail"), ("jobId", "job_id"), ("jobArrivedAt", "job_arrived_at"), ("memBasis", "mem_basis"), ("cmdKey", "cmd_key"), ("server", "server"),
   ]
 
   static func addColumns(_ db: Database) throws {
@@ -245,10 +246,12 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
   }
 
   public static func lost(_ j: JSON, _ now: Double) -> JSON {
-    [
+    var out: JSON = [
       "status": "lost", "endedAt": .number(now), "durationS": j["started_at"].truthy ? .number((now - j["started_at"].jsNum) / 1000) : .null,
       "peakMB": j["peak_mb"], "cpuS": j["cpu_s"], "pgid": j["child_pid"], "tmpPath": j["tmp_dir"], "tmpState": j["tmp_dir"].truthy ? "kept (run lost)" : .null,
     ]
+    if j["ports"].truthy { out["server"] = true }
+    return out
   }
 
   @discardableResult
@@ -289,6 +292,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     ]
     if let shape = Types.shape(j["cmd"].asString) { x["shape"] = .string(shape) }
     if j["cmd_key"].isString { x["key"] = j["cmd_key"] }
+    if j["ports"].truthy { x["ports"] = Servers.ports(j["ports"]) }
     return x
   }
 
@@ -313,7 +317,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     }
     let rows = try db.prepare("""
       SELECT id, cmd_key AS key, type, project, cmd, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB,
-          load_avg AS loadAvg FROM ledger WHERE status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC
+          load_avg AS loadAvg FROM ledger WHERE status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 AND server IS NULL ORDER BY id DESC
       """).all()
     let keep = limits["queue"]["measuredLastRuns"].jsNum
     var shapes: [String: String?] = [:]
@@ -354,7 +358,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
       }
       by[type]["projects"][p] = s
     }
-    for r in try db.prepare("SELECT type, project, cmd FROM ledger WHERE status = 'done' AND exit_code != 0 AND COALESCE(instant_fail, 0) = 0").all() {
+    for r in try db.prepare("SELECT type, project, cmd FROM ledger WHERE status = 'done' AND exit_code != 0 AND COALESCE(instant_fail, 0) = 0 AND server IS NULL").all() {
       let type = r["type"].jsText, p = r["project"].isNull ? "" : r["project"].jsText
       ensure(type, p)
       by[type]["projects"][p]["failed"] = .number(by[type]["projects"][p]["failed"].jsNum + 1)
@@ -386,7 +390,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     func runs(_ type: String, _ match: String, _ value: String) throws -> [JSON] {
       try db.prepare("""
         SELECT id, duration_s AS durationS, peak_mb AS peakMB, mem_basis AS memBasis, cpu_s AS cpuS, disk_peak_mb AS diskPeakMB, disk_peak_swap_mb AS diskPeakSwapMB, load_avg AS loadAvg
-            FROM ledger WHERE type = ? AND \(match) = ? AND status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 ORDER BY id DESC LIMIT ?
+            FROM ledger WHERE type = ? AND \(match) = ? AND status = 'done' AND exit_code = 0 AND COALESCE(instant_fail, 0) = 0 AND server IS NULL ORDER BY id DESC LIMIT ?
         """).all(.string(type), .string(value), keep)
     }
     var keys: [String: JSON] = [:], projects: [String: JSON] = [:], counting: Set<String> = []
@@ -406,7 +410,7 @@ CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY, key TEXT NOT NULL U
     for type in counting {
       let rows = try db.prepare("""
         SELECT COALESCE(project, '') AS project, SUM(exit_code = 0) AS n, SUM(exit_code != 0) AS failed
-            FROM ledger WHERE type = ? AND status = 'done' AND COALESCE(instant_fail, 0) = 0 GROUP BY 1
+            FROM ledger WHERE type = ? AND status = 'done' AND COALESCE(instant_fail, 0) = 0 AND server IS NULL GROUP BY 1
         """).all(.string(type))
       for r in rows {
         let p = r["project"].jsText
