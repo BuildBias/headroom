@@ -20,6 +20,8 @@
 - `packaging/fetch-bin.sh`: downloads the plugin's release, then `headroom place <folder> --plugin <plugin folder>`: the command into its `bin/`, the app into `~/Applications` once.
 - `Casks/headroom.rb`: Homebrew cask, tapped from this repo; `packaging/homebrew/update.sh` fills version and sha256.
 - `.github/workflows/ci.yml`: Swift and Node tests, script syntax.
+- `.github/workflows/again.yml`: starts a run again, up to 5 times, when GitHub had no Mac free for it.
+- Tests that wait give their helper its own thread, never `DispatchQueue.global()`: on a Mac with 3 cores, 3 waiting tests stop that queue.
 - `app/`: Swift menu bar app (`HeadroomBar.swift`, `Info.plist`, `build.sh`).
 - `test/`: `node:test` files; `cases.mjs` holds shared fixtures.
 - State folder: `~/Library/Application Support/Headroom` (`HEADROOM_STATE` overrides); SQLite (`headroom.db`) and small text files.
