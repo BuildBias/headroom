@@ -45,7 +45,7 @@ fileprivate func spawn(_ exe: String, _ args: [String], env: [String: String], i
   var out = Data(), err = Data()
   let g = DispatchGroup()
   g.enter()
-  DispatchQueue.global().async { out = o.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+  Thread.detachNewThread { out = o.fileHandleForReading.readDataToEndOfFile(); g.leave() }
   err = e.fileHandleForReading.readDataToEndOfFile()
   g.wait()
   p.waitUntilExit()

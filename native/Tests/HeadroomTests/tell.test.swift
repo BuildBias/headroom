@@ -139,7 +139,7 @@ import HeadroomCore
     let line = "headroom: your build in p finished: exit 0\n"
     let second = DispatchSemaphore(value: 0)
     var other: HeadroomTests.Out? = nil
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
       let until = nowMs() + 60000
       while (readText(path + ".wait") ?? "").isEmpty && nowMs() < until { usleep(5000) }
       other = try? Self.hook(r, "tell.sh", stop, shell: "/bin/bash", args: ["600"])
@@ -179,7 +179,7 @@ import HeadroomCore
 
   static func waiting(_ r: HeadroomTests.RunEnv, _ after: @escaping () throws -> Void) throws -> (out: HeadroomTests.Out, ms: Double) {
     let t = nowMs()
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
       let until = nowMs() + 20000
       while !fileExists(r.state + "/tell/s-7.wait") && nowMs() < until { usleep(5000) }
       usleep(300_000)

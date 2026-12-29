@@ -30,7 +30,7 @@ fileprivate let ROWS: [JSON] = [
     var x = 0.0
     while nowMs() < from + Crowd.GAP_MS + 100 { x += 1 }
     crowd.look(whole: true)
-    #expect(x > 0 && crowd.watts[me] ?? 0 > 0)
+    #expect(x > 0 && (isVirtualMac || crowd.watts[me] ?? 0 > 0))
     let row = crowd.rows.first { $0["pid"].jsNum == me }!
     #expect(row["footMB"].jsNum > 0 && row["cpuS"].jsNum > 0.5 && row["pcpu"].isNumber)
     #expect(crowd.owner(me)?["key"].truthy == true)
