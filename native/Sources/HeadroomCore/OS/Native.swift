@@ -98,6 +98,26 @@ public enum Native {
     return proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
   }
 
+  public static func ports(_ pid: pid_t) -> [Int] {
+    let one = MemoryLayout<proc_fdinfo>.stride, need = Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)) / one
+    guard need > 0 else { return [] }
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: need), s = socket_fdinfo(), out = Set<Int>()
+    let got = Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(need * one))) / one, size = Int32(MemoryLayout<socket_fdinfo>.size)
+    for fd in fds.prefix(max(0, got)) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+      guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &s, size) == size, s.psi.soi_kind == Int32(SOCKINFO_TCP),
+            case let tcp = s.psi.soi_proto.pri_tcp, tcp.tcpsi_state == Int32(TSI_S_LISTEN) else { continue }
+      out.insert(Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport))))
+    }
+    return out.sorted()
+  }
+
+  static func folder(_ pid: pid_t) -> String? {
+    var v = proc_vnodepathinfo()
+    let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &v, size) == size, case let name = basename(cString(v.pvi_cdir.vip_path)), !name.isEmpty, name != "/" else { return nil }
+    return name
+  }
+
   public static func cpu() -> JSON {
     let cores = Double(sysctlNum("hw.ncpu") ?? Int64(ProcessInfo.processInfo.processorCount))
     var l = [Double](repeating: 0, count: 3)
