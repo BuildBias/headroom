@@ -32,5 +32,9 @@ cp "$root/install.sh" "$APP/Contents/Resources/install.sh"
 ln -s ../../Helpers/headroom "$APP/Contents/Resources/bin/headroom"
 codesign --force -s - -i com.buildbias.headroom.cli "$APP/Contents/Helpers/headroom"
 codesign --force -s - "$APP"
+rm -rf build/bin build/hooks
+mkdir -p build/bin
+cp "$APP/Contents/Helpers/headroom" build/bin/headroom
+cp -R "$root/hooks" build/hooks
 lipo -info "$APP/Contents/MacOS/Headroom"
 echo "$PWD/$APP"

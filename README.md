@@ -102,6 +102,19 @@ headroom install
 - Start a new session.
 - App: `~/Applications/Headroom.app`, after the first session.
 
+### Build from source
+
+```sh
+git clone https://github.com/BuildBias/headroom.git
+cd headroom
+sh app/build.sh
+sh install.sh --from app/build
+```
+
+- Needs Xcode with Swift 6.
+- App: `~/Applications/Headroom.app`, opens at login.
+- Update: `git pull`, then the last two lines again.
+
 ### Uninstall
 
 ```sh

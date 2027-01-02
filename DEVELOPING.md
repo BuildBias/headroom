@@ -154,6 +154,7 @@ Personal types belong in `headroom.config.json` (gitignored), same fields.
 ## Menu bar app
 
 - `sh app/build.sh` builds `app/build/Headroom.app`: arm64 + x86_64, ad-hoc signed; `HEADROOM_CLI` skips the CLI build.
+- `app/build` also gets `bin` and `hooks`, so `sh install.sh --from app/build` installs it.
 - Bundle: `Contents/Helpers/headroom`, `Contents/Resources/hooks`, `Contents/Resources/bin/headroom` (link).
 - Finds the CLI: bundled, `~/.headroom/bin/headroom`, then `PATH`.
 - First launch turns on Open at Login once; the menu toggle keeps working.
